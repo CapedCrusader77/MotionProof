@@ -1,6 +1,7 @@
 <p align="center">
-  <img src="docs/images/title.gif" alt="MotionProof replaying a real 1000-assembly experiment: each virtual assembly lands on a backlash versus direction-error plot, failures in red, while the pass rate and its 95 % interval settle" width="100%">
+  <img src="docs/images/demo.gif" alt="45-second demo: a fresh MotionProof workspace simulates 64 virtual assemblies of a robot elbow, Robustness shows 17 of them failing the 2 mm direction-error limit, and a replay shows one failing assembly reversing; it ends with the separate 1000-assembly simulation result, 259 of 261 failures above 2 mm of direction error on reversal (a simulation result, not a hardware test)" width="100%">
 </p>
+<p align="center"><sub>The 64-scenario demo, recorded from a fresh start (<a href="#quick-start">quick start</a>, then Robustness). Simulation results, not hardware tests.</sub></p>
 
 <p align="center">
   <b>What happens to your mechanism's motion when the parts come off the machine slightly wrong?</b>
@@ -10,7 +11,7 @@
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2f6f4f"></a>
   <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3b5b92">
   <img alt="MuJoCo 3.14" src="https://img.shields.io/badge/physics-MuJoCo%203.14-555">
-  <img alt="tests" src="https://img.shields.io/badge/tests-300%20%2B%2014%20e2e-2f6f4f">
+  <img alt="tests" src="https://img.shields.io/badge/tests-322%20%2B%2014%20e2e-2f6f4f">
   <img alt="benchmarks" src="https://img.shields.io/badge/benchmarks-13%2F14%20pass-2f6f4f">
 </p>
 
@@ -28,6 +29,8 @@ friction, and tells you **which copies fail, how often, and which tolerances are
 > physical measurement has been made yet; see [verification](docs/verification.md).
 
 ## A real run
+
+<p align="center"><img src="docs/images/title.gif" alt="MotionProof replaying a real 1000-assembly experiment: each virtual assembly lands on a backlash versus direction-error plot, failures in red, while the pass rate and its 95 % interval settle" width="100%"></p>
 
 <p align="center"><img src="docs/images/results.png" alt="Results of a 1000-assembly reversal experiment: scatter of backlash against direction error with failures in red, input sensitivity ranking, and the error distribution against its 2 mm limit" width="100%"></p>
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* README opens with a 45-second demo (`docs/images/demo.gif`): a fresh workspace, the
+  64-scenario Robustness result, the failed assemblies, the replay of one reversing, and the
+  1000-assembly simulation result. Recorded with `frontend/tools/record-demo.mjs` and
+  assembled by `frontend/tools/demo_gif.py`.
+
 * X12, a blind test: the X11 v2 servo-plus-gravity model, unchanged, on six Unitree G1 leg
   joints, committed (d79dd36) before any leg file was downloaded. PASS on all six: hip pitch
   0.32×, hip roll 0.42×, hip yaw 0.50×, knee 0.23×, ankle pitch 0.21×, ankle roll 0.25×. The
