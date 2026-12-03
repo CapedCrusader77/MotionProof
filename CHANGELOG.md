@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* X11, a blind test: the X3 servo model, unchanged, on four Unitree G1 arm joints (Anchor-Lab
+  single-joint trials), committed (4c15035) before any G1 file was downloaded. FAIL: elbow
+  0.24×, shoulder roll 0.52×, shoulder yaw 0.48× pass; shoulder pitch 0.67× does not (needs
+  ≤ 0.6×). The servo loop is compiled with numba when it is installed (`external` extra),
+  bit-identical to the Python loop and about 45 times faster; X3 and X10 results unchanged.
+
 * `motionproof external benchmark` runs independent protocols in worker processes, and the
   SO-101 servo simulation loop no longer calls numpy per step: the full external suite takes
   about 2 minutes instead of over 10, with bit-identical results.

@@ -340,19 +340,13 @@ def validate_h1_friction(root: Path) -> dict[str, Any]:
 
 # ---- X3 SO-101 servo tracking -------------------------------------------------------------
 
-def _servo_sim(p: np.ndarray, t: np.ndarray, t_cmd: np.ndarray, cmd: np.ndarray,
-               q0: float, dt: float = 0.001) -> np.ndarray:
-    wn, zeta, vmax, b, off = p
-    tt = np.arange(t[0], t[-1] + dt, dt)
-    idx = np.clip(np.searchsorted(t_cmd, tt, side="right") - 1, 0, len(cmd) - 1)
-    u = (cmd[idx] + off).tolist()  # zero-order hold of the recorded command
-    # plain Python floats in the loop: numpy scalar calls per step dominated the run time;
-    # the arithmetic and its order are unchanged, so results are identical
-    kp, kd, vm, half, h = float(wn * wn), float(2 * zeta * wn), float(vmax), float(b / 2), dt
-    x, v, q = float(q0), 0.0, float(q0)
-    out = [0.0] * len(u)
-    for i, ui in enumerate(u):
-        acc = kp * (ui - x) - kd * v
+def _servo_loop_py(u: np.ndarray, kp: float, kd: float, vm: float, half: float, h: float,
+                   q0: float) -> np.ndarray:
+    """Second-order position loop with speed limit, through a dead band; explicit Euler."""
+    x, v, q = q0, 0.0, q0
+    out = np.empty(u.shape[0])
+    for i in range(u.shape[0]):
+        acc = kp * (u[i] - x) - kd * v
         v = min(max(v + acc * h, -vm), vm)
         x += v * h
         if x - q > half:            # dead band between servo output and joint
@@ -360,7 +354,26 @@ def _servo_sim(p: np.ndarray, t: np.ndarray, t_cmd: np.ndarray, cmd: np.ndarray,
         elif x - q < -half:
             q = x + half
         out[i] = q
-    return np.asarray(np.interp(t, tt, np.asarray(out)), dtype=float)
+    return out
+
+
+try:  # compiled when numba is installed (same IEEE arithmetic in the same order: identical)
+    from numba import njit
+
+    _servo_loop: Callable[..., np.ndarray] = njit(cache=True)(_servo_loop_py)
+except ImportError:  # pragma: no cover - plain Python fallback
+    _servo_loop = _servo_loop_py
+
+
+def _servo_sim(p: np.ndarray, t: np.ndarray, t_cmd: np.ndarray, cmd: np.ndarray,
+               q0: float, dt: float = 0.001) -> np.ndarray:
+    wn, zeta, vmax, b, off = p
+    tt = np.arange(t[0], t[-1] + dt, dt)
+    idx = np.clip(np.searchsorted(t_cmd, tt, side="right") - 1, 0, len(cmd) - 1)
+    u = np.ascontiguousarray(cmd[idx] + off, dtype=float)  # zero-order hold of the command
+    out = _servo_loop(u, float(wn * wn), float(2 * zeta * wn), float(vmax), float(b / 2),
+                      float(dt), float(q0))
+    return np.asarray(np.interp(t, tt, out), dtype=float)
 
 
 def parallel_map(fn: Callable[..., Any], items: list[tuple[Any, ...]]) -> list[Any]:

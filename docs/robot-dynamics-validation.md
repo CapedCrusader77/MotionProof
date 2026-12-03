@@ -37,6 +37,17 @@ to the MotionProof reference gearbox.
   each fitted on its own single-joint train trial and validated on the heldout trials that
   move it. PASS: 0.273×, 0.349×, 0.107× baseline; fitted dead bands 0.024, 0.020, 0.012 rad.
 
+* Blind follow-up X11 (`g1-arm-servo`, committed in 4c15035 before any G1 file was
+  downloaded): the same model on another robot, the Unitree G1 arm. Per joint (elbow, shoulder
+  pitch, roll, yaw) it is fitted on the multisine trial in the neutral pose and simulated on the
+  other 20 single-joint trials (seven excitations, three poses). FAIL: elbow 0.24×, shoulder
+  roll 0.52×, shoulder yaw 0.48× pass; shoulder pitch 0.67× does not. No parameter at a bound.
+  Shoulder pitch fits its identification trial to 7 mrad but validates at 84 mrad: in the
+  neutral pose the chirp trial gives 0.19× baseline, in the two other poses 0.76× and 0.54×,
+  and on the bookend trials the model is worse than the baseline. The joint that carries the
+  arm's weight changes its tracking with pose, which a single-joint servo model without gravity
+  does not represent.
+
 ## X4. KUKA KR300 R2500 ultra SE, per-axis inverse dynamics
 
 * Quantity: motor torque of each axis (N·m), on the benchmark's test set.

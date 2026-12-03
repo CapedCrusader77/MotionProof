@@ -1407,6 +1407,7 @@ dependencies = [
 
 [package.optional-dependencies]
 external = [
+    { name = "numba" },
     { name = "pyarrow" },
 ]
 hardware = [
@@ -1430,6 +1431,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "mujoco", specifier = "==3.14.0" },
+    { name = "numba", marker = "extra == 'external'", specifier = ">=0.68" },
     { name = "numpy", specifier = ">=2.5.4" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "pyarrow", marker = "extra == 'external'", specifier = ">=21" },
