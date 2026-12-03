@@ -193,6 +193,30 @@ def test_08_tighter_specification_narrows_the_spread(client: TestClient, state: 
     assert new["constraint_pass_fraction"]["mesh_clearance"] >=         cur["constraint_pass_fraction"]["mesh_clearance"]
 
 
+def test_08b_parts_choice_with_an_uploaded_batch(client: TestClient, state: dict) -> None:
+    eid = state["experiment"]
+    batch = "part_id,tolerance,value,unit\n" + "\n".join(
+        f"P{i},output_friction,{v},N*m" for i, v in enumerate((0.03, 0.04, 0.05)))
+    cfg = {"name": "api parts", "costs_are_synthetic": True, "samples": 12, "seed": 1,
+           "budget": 30, "target": {"constraint": "bidirectional_positioning",
+                                    "min_pass": 0.5},
+           "slots": {"gearbox": [{"name": "A", "cost": 10},
+                                 {"name": "B", "cost": 20, "scales": {"s1_backlash_sp": 0.5}},
+                                 {"name": "C", "cost": 40}]}}
+    bad = client.post(f"{API}/experiments/{eid}/optimise", json={
+        "kind": "procurement", "procurement": cfg, "batches": {"gearbox/Z": batch}})
+    assert bad.status_code in (400, 422) and "no option" in bad.text
+    wait(client, client.post(f"{API}/experiments/{eid}/optimise", json={
+        "kind": "procurement", "procurement": cfg, "batches": {"gearbox/B": batch}}).json())
+    rec = client.get(f"{API}/experiments/{eid}/analyses/procurement").json()["result"]
+    assert rec["status"] == "completed" and rec["costs_are_synthetic"] is True
+    by = {r["parts"]["gearbox"]: r for r in rec["options"]}
+    assert by["C"]["verdict"] == "OVER BUDGET" and "pass_rate" not in by["C"]
+    assert all(by[k]["scenarios"] == 12 for k in "AB")
+    assert len(rec["reproduce"]["measurement_files_sha256"]) == 1
+    assert rec["recommended"] is None or rec["recommended"]["gearbox"] in "AB"
+
+
 def test_09_reports_in_all_formats(client: TestClient, state: dict, tmp_path: Path) -> None:
     eid = state["experiment"]
     rep = client.get(f"{API}/reports/{eid}").json()

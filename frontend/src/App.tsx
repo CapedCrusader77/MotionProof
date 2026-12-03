@@ -3,7 +3,7 @@ import {
   Activity, BarChart3, Boxes, ChevronsLeft, ChevronsRight, Cog, Command as CommandIcon, Cpu, Crosshair,
   FileText, FlaskConical, FolderOpen, Gauge, GitCompare, Hourglass, Layers, ListChecks, Map, Moon, Radar,
   Ruler, Scale, ScanLine, Search, Settings, ShieldCheck, Sun, Target, TrendingUp, Trophy, Upload,
-  Wrench, Factory, FlaskRound, LogOut,
+  Wrench, Factory, FlaskRound, LogOut, ShoppingCart,
 } from "lucide-react";
 import { api, auth } from "./lib/api";
 import { useAsync } from "./hooks/useAsync";
@@ -20,6 +20,7 @@ import { AdaptiveScreen, DegradationScreen, FidelityScreen, InvestigationScreen,
 import { CommandPalette } from "./components/CommandPalette";
 import { PublicSite } from "./features/home";
 import { ExternalValidationScreen } from "./features/external";
+import { ProcurementScreen } from "./features/procurement";
 
 type Need = "project" | "model" | "experiment" | null;
 const NAV: { group: string; items: [Route, string, typeof Cog, Need][] }[] = [
@@ -30,7 +31,7 @@ const NAV: { group: string; items: [Route, string, typeof Cog, Need][] }[] = [
   { group: "Experiments", items: [["builder", "Experiment builder", FlaskConical, "model"], ["monitor", "Live monitor", Activity, "project"], ["adaptive", "Adaptive experiment", Radar, "model"]] },
   { group: "Reliability", items: [["robustness", "Robustness", BarChart3, "experiment"], ["sensitivity", "Sensitivity", TrendingUp, "experiment"], ["investigate", "Failure investigation", Search, "experiment"],
     ["worstcase", "Worst case", Target, "experiment"], ["workspace", "Workspace analysis", Map, "model"], ["degradation", "Degradation", Hourglass, "model"], ["fidelity", "Model fidelity", Gauge, "model"]] },
-  { group: "Optimisation", items: [["challenge", "Engineering Challenge", Trophy, "model"], ["optimisation", "Tolerance optimisation", Scale, "experiment"], ["comparison", "Design comparison", GitCompare, "experiment"]] },
+  { group: "Optimisation", items: [["challenge", "Engineering Challenge", Trophy, "model"], ["optimisation", "Tolerance optimisation", Scale, "experiment"], ["parts", "Parts choice", ShoppingCart, "experiment"], ["comparison", "Design comparison", GitCompare, "experiment"]] },
   { group: "Evidence", items: [["trust", "Model trust", ShieldCheck, "model"], ["reports", "Reports", FileText, "project"], ["benchmarks", "Benchmarks", ListChecks, null], ["external", "External validation", FlaskRound, null]] },
 ];
 // Screens with a 3D viewport load three.js; split them out so the first load stays small.
@@ -59,7 +60,7 @@ const SCREENS: Record<Route, React.ComponentType> = {
   calibration: CalibrationScreen, reports: ReportsScreen, settings: SettingsScreen, asbuilt: AsBuiltScreen, process: ProcessScreen,
   hardware: HardwareScreen, adaptive: AdaptiveScreen, workspace: WorkspaceScreen, degradation: DegradationScreen, fidelity: FidelityScreen,
   investigate: InvestigationScreen, challenge: ChallengeScreen, trust: TrustScreen, benchmarks: BenchmarksScreen,
-  external: ExternalValidationScreen,
+  external: ExternalValidationScreen, parts: ProcurementScreen,
 };
 
 export default function App() {

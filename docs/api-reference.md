@@ -24,5 +24,7 @@ account works in its own workspace and sees only its own jobs.
 | Optional AI | `POST /ai/explain` |
 
 `POST .../optimise` takes `kind`: `worst_case`, `minimise`, `allocation`, `sobol`,
-`one_at_a_time` or `comparison`. Long work runs as a background job on one worker; poll
+`one_at_a_time`, `comparison` or `procurement` (parts choice: `procurement` holds the options
+configuration of [parts choice](parts-choice.md), `batches` maps `"slot/option"` to batch CSV
+text). Long work runs as a background job on one worker; poll
 `/jobs/{id}` or the experiment's `/progress`.

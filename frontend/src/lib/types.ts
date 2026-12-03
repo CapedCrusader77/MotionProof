@@ -255,3 +255,23 @@ export interface Report {
   synthetic_notice: string | null; assumptions: string[]; limitations: string[]; versions: Dict<string>;
   failure_count: number; reproduce: string; summary: Summary;
 }
+
+export interface ProcurementRow {
+  parts: Record<string, string>; cost: number;
+  verdict: "QUALIFIES" | "FAILS" | "UNDECIDED" | "OVER BUDGET"; note?: string;
+  scenarios?: number; passed?: number; invalid?: number; pass_rate?: number; interval?: [number, number];
+  constraint_pass_rate?: Record<string, number>;
+  metric?: { name: string; mean: number; p95: number; max: number };
+}
+export interface Procurement {
+  name: string; status: "completed" | "cancelled"; decision: string;
+  recommended: Record<string, string> | null;
+  target: { constraint: string; min_pass: number; confidence: number };
+  budget: number | null; currency: string; costs_are_synthetic: boolean;
+  options: ProcurementRow[];
+  slot_effects: Record<string, { mean_pass_rate: Record<string, number | null>; compared_over: number; spread: number }>;
+  reproduce: { motionproof: string; seed: number; scenarios: number; model: string; model_sha256: string };
+  method: string;
+  config?: { samples: number; seed: number; slots: Record<string, { name: string; cost: number; scales: Record<string, number>;
+    distributions: Record<string, { type: string; low?: number; high?: number }>; measurements?: string | null }[]> };
+}

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* Parts choice in the web app (Optimisation, Parts choice): a catalogue editor with per-option
+  tolerance changes and batch CSV upload; a verdict panel; each combination's pass-rate interval
+  drawn against the target; cost against pass rate; and paired slot effects. It runs through
+  `POST /experiments/{id}/optimise` with `kind: "procurement"`. Combinations now run in
+  parallel with per-combination progress and cancellation (CLI too), and the record keeps the
+  catalogue it ran with. The web run reproduces the CLI numbers of docs/parts-choice.md
+  exactly (runs 1 and 4 checked).
+
 * `motionproof procure`: parts choice. Give it part options per slot (bearings, gearbox
   supplier, ...) with costs per assembly, a budget and a motion target; it simulates every
   affordable combination on shared seeded scenarios and reports cost, pass rate, Wilson

@@ -122,3 +122,22 @@ def test_slot_effects_compare_options_over_the_same_partner_parts() -> None:
     assert e["bearings"]["mean_pass_rate"] == {"CN": 0.6, "C2": 0.8}
     assert e["bearings"]["compared_over"] == 1
     assert e["gearbox"]["mean_pass_rate"] == {"A": 0.6, "B": 0.9}
+
+
+def test_parallel_run_reports_progress_and_matches_serial(model: MechanicalModel,
+                                                          tmp_path: Path) -> None:
+    cfg = _cfg(samples=10)
+    seen: list[str] = []
+    par = pc.run(cfg, model, _experiment(10), tmp_path, workers=2, progress=seen.append)
+    ser = pc.run(cfg, model, _experiment(10), tmp_path)
+    assert len(seen) == 4 and par["status"] == "completed"
+    assert [r["passed"] for r in par["options"]] == [r["passed"] for r in ser["options"]]
+
+
+def test_cancel_returns_no_decision(model: MechanicalModel, tmp_path: Path) -> None:
+    import threading
+
+    stop = threading.Event()
+    stop.set()
+    out = pc.run(_cfg(), model, _experiment(), tmp_path, cancel=stop)
+    assert out["status"] == "cancelled" and out["recommended"] is None

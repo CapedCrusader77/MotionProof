@@ -290,7 +290,7 @@ On top of the results:
   (scrypt password hashes, HttpOnly session cookie; see `SECURITY.md`).
 * **Python SDK**: `motionproof.ManufacturingExperiment`. The example in `docs/python-sdk.md` is executed as a
   test.
-* **Web application** (React 19, three.js, Recharts), 29 screens grouped as Models,
+* **Web application** (React 19, three.js, Recharts), 30 screens grouped as Models,
   Manufacturing, Inspection and test, Experiments, Reliability, Optimisation and Evidence. It
   includes a 3D assembly workbench, a scan viewer, a live monitor, a command palette (Ctrl+K), a
   model trust panel showing which values are assumed, a chooser that lists the workspace's real projects, models and experiments when a screen needs one, a sign-in and account page, and dark (default) and light themes. It is served
@@ -304,7 +304,7 @@ On top of the results:
 | `mypy --strict` (engine and benchmark scripts) | clean, 99 files |
 | `ruff` | clean |
 | Frontend `tsc` (application and E2E sources) and `vite build` | clean |
-| Playwright E2E against the real backend and a fresh workspace | 14 passed: sign-in checked against the server, a process batch, an adaptive experiment and a degradation projection launched from their screens, a password changed in Settings, shell, project and reference design created through the UI, all 29 screens render, the chooser opens a screen from a pick, command palette, theme persistence, bad input rejected, no horizontal overflow at 390 px |
+| Playwright E2E against the real backend and a fresh workspace | 14 passed: sign-in checked against the server, a process batch, an adaptive experiment and a degradation projection launched from their screens, a password changed in Settings, shell, project and reference design created through the UI, all 30 screens render, the chooser opens a screen from a pick, command palette, theme persistence, bad input rejected, no horizontal overflow at 390 px |
 | API contract | no route answers 5xx to invalid input; collection routes succeed on an empty workspace |
 | CLI contract | every one of the 56 commands answers `--help` |
 | Accounts | 10 tests: sessions required, wrong password and unknown email answer alike, throttling, no clear-text passwords or tokens stored, per-account workspaces and jobs |

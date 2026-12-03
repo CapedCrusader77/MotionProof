@@ -9,7 +9,7 @@ import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Spinner, S
 import { HBars, Histogram, Lines, Points } from "../components/charts";
 import { TraceCharts } from "./mechanics";
 
-function NoExperiment() {
+export function NoExperiment() {
   const go = useApp((s) => s.go);
   return <NeedSelection what="experiment" action={<button className="btn primary" onClick={() => go("monitor")}>Open experiments</button>} />;
 }
@@ -30,7 +30,7 @@ function useDefaultMetric(a: Analysis | null, exp: ReturnType<typeof useExperime
 }
 
 /** Launch a background analysis and reload its stored result when the job ends. */
-function useAnalysis<R>(experimentId: string | null, name: string) {
+export function useAnalysis<R>(experimentId: string | null, name: string) {
   const file = useAsync(experimentId ? () => api.analysisFile<R>(experimentId, name) : null, [experimentId, name]);
   const [jobId, setJobId] = useState<string | null>(null);
   const notify = useApp((s) => s.notify);
@@ -43,7 +43,7 @@ function useAnalysis<R>(experimentId: string | null, name: string) {
   const cancel = () => { if (jobId) void api.cancelJob(jobId); };
   return { result: file.data?.result ?? null, loading: file.loading, job, busy: isActive(job), start, cancel };
 }
-function JobLine({ job, onCancel }: { job: ReturnType<typeof useJob>; onCancel: () => void }) {
+export function JobLine({ job, onCancel }: { job: ReturnType<typeof useJob>; onCancel: () => void }) {
   if (!isActive(job)) return null;
   const p = job!.progress;
   return <div className="row center"><Spinner label={typeof p.done === "number" ? `${p.done} of ${p.total} evaluations${p.best != null ? ` · best ${fmt(Number(p.best))}` : ""}` : "Running"} />

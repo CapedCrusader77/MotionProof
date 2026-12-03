@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
@@ -185,8 +186,10 @@ def _sha(path: Path) -> str:
 
 def run(cfg: ProcurementConfig, model: MechanicalModel, experiment: ExperimentConfig,
         base: Path, workers: int = 1,
-        progress: Callable[[str], None] | None = None) -> dict[str, Any]:
-    """Evaluate every combination; returns the full, reproducible record."""
+        progress: Callable[[str], None] | None = None,  # called as each combination ends
+        cancel: threading.Event | None = None) -> dict[str, Any]:
+    """Evaluate every combination; returns the full, reproducible record (``status``
+    ``cancelled`` and no decision if ``cancel`` is set before the last combination)."""
     if cfg.target.constraint != "all" and cfg.target.constraint not in {
             c.name for c in experiment.constraints}:
         raise ValueError(f"target constraint {cfg.target.constraint!r} is not a constraint "
@@ -204,17 +207,32 @@ def run(cfg: ProcurementConfig, model: MechanicalModel, experiment: ExperimentCo
         rows.append(row)
     args = [(spec, model.directory, experiment, cfg.target, cfg.samples, cfg.seed)
             for _, spec in jobs]
+    cancelled = {"name": cfg.name, "status": "cancelled", "recommended": None,
+                 "decision": "Cancelled before every option was simulated."}
+    results: list[dict[str, Any]] = []
     if workers > 1 and len(args) > 1:
-        from concurrent.futures import ProcessPoolExecutor
+        from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 
         with ProcessPoolExecutor(min(workers, len(args))) as ex:
-            results = list(ex.map(evaluate_combo, *zip(*args, strict=True)))
+            futures = [ex.submit(evaluate_combo, *a) for a in args]
+            pending = set(futures)
+            while pending:
+                finished, pending = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+                if cancel is not None and cancel.is_set():
+                    for f in pending:
+                        f.cancel()
+                    return cancelled
+                for f in finished:
+                    if progress:
+                        progress(" + ".join(rows[jobs[futures.index(f)][0]]["parts"].values()))
+            results = [f.result() for f in futures]
     else:
-        results = []
         for (i, _), a in zip(jobs, args, strict=True):
+            if cancel is not None and cancel.is_set():
+                return cancelled
+            results.append(evaluate_combo(*a))
             if progress:
                 progress(" + ".join(rows[i]["parts"].values()))
-            results.append(evaluate_combo(*a))
     for (i, _), r in zip(jobs, results, strict=True):
         rows[i] |= r
     ok = [r for r in rows if r["verdict"] == "QUALIFIES"]
@@ -232,11 +250,12 @@ def run(cfg: ProcurementConfig, model: MechanicalModel, experiment: ExperimentCo
     files = {o.measurements: _sha(base / o.measurements)
              for opts in cfg.slots.values() for o in opts if o.measurements}
     return {
-        "name": cfg.name, "decision": decision,
+        "name": cfg.name, "status": "completed", "decision": decision,
         "recommended": best["parts"] if best else None,
         "target": cfg.target.model_dump(), "budget": cfg.budget, "currency": cfg.currency,
         "costs_are_synthetic": cfg.costs_are_synthetic,
         "options": rows, "slot_effects": slot_effects(cfg, rows),
+        "config": cfg.model_dump(mode="json"),
         "reproduce": {"motionproof": motionproof.__version__, "seed": cfg.seed,
                       "scenarios": cfg.samples, "model": model.spec.name,
                       "model_sha256": hashlib.sha256(model.spec.model_dump_json().encode())

@@ -11,7 +11,7 @@
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2f6f4f"></a>
   <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3b5b92">
   <img alt="MuJoCo 3.14" src="https://img.shields.io/badge/physics-MuJoCo%203.14-555">
-  <img alt="tests" src="https://img.shields.io/badge/tests-331%20%2B%2014%20e2e-2f6f4f">
+  <img alt="tests" src="https://img.shields.io/badge/tests-334%20%2B%2014%20e2e-2f6f4f">
   <img alt="benchmarks" src="https://img.shields.io/badge/benchmarks-13%2F14%20pass-2f6f4f">
 </p>
 
@@ -41,6 +41,16 @@ assemblies reversing the joint:
 * Almost all failures (259 of 261) are a direction error above 2 mm.
 * Output friction and the stage 2 planet bearing clearance drive the error most.
 
+## Which parts to buy
+
+<p align="center"><img src="docs/images/parts-choice.png" alt="Parts choice: the cheapest qualifying combination (C2 matched bearings with Supplier A's gearbox, 36 per assembly, 98.3 % pass), each combination's pass-rate interval against the 95 % target, cost against pass rate, and the paired effect of each slot" width="100%"></p>
+
+Give it the parts you could buy (bearing classes, gearbox suppliers) with a cost each. It
+simulates every combination on the same seeded assemblies and recommends the cheapest one
+whose pass-rate interval clears the target. If none does, it says so. Swap in a supplier's
+measured batch and the answer can change. Costs in this example are synthetic.
+[Parts choice](docs/parts-choice.md), in the web app or as `motionproof procure`.
+
 ## How it works
 
 ```mermaid
@@ -59,7 +69,7 @@ flowchart LR
 
 <p align="center"><img src="docs/images/workflow-tour.gif" alt="Tour of the MotionProof application: project, assembly workbench, tolerances, virtual assemblies, robustness, sensitivity, model trust and benchmarks" width="860"></p>
 
-29 screens, a REST API, a CLI and a [Python SDK](docs/python-sdk.md). Dark and light themes.
+30 screens, a REST API, a CLI and a [Python SDK](docs/python-sdk.md). Dark and light themes.
 Accounts keep their own workspaces. [All features](docs/features.md).
 
 ## Quick start

@@ -5,7 +5,7 @@ export type Route =
   | "builder" | "monitor" | "robustness" | "sensitivity" | "worstcase" | "optimisation"
   | "comparison" | "calibration" | "reports" | "settings" | "asbuilt" | "process" | "hardware"
   | "adaptive" | "workspace" | "degradation" | "fidelity" | "investigate" | "challenge"
-  | "trust" | "benchmarks" | "external";
+  | "trust" | "benchmarks" | "external" | "parts";
 
 export interface Toast { id: number; kind: "ok" | "error" | "info"; text: string }
 
@@ -53,7 +53,7 @@ function save(s: AppState) {
 const ROUTES: Route[] = ["projects", "import", "workbench", "features", "virtual", "tolerances",
   "mechanics", "builder", "monitor", "robustness", "sensitivity", "worstcase", "optimisation",
   "comparison", "calibration", "reports", "settings", "asbuilt", "process", "hardware", "adaptive",
-  "workspace", "degradation", "fidelity", "investigate", "challenge", "trust", "benchmarks", "external"];
+  "workspace", "degradation", "fidelity", "investigate", "challenge", "trust", "benchmarks", "external", "parts"];
 const fromHash = (): Route => {
   const h = window.location.hash.replace("#/", "") as Route;
   return ROUTES.includes(h) ? h : "projects";

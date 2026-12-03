@@ -11,6 +11,28 @@ target, or says that none does.
 Everything below is a **simulation result, not a hardware test**. The costs in the example are
 **synthetic**, and so is what each option is assumed to deliver.
 
+## In the web app
+
+**Optimisation, Parts choice** runs the same engine on the selected experiment's model and
+constraints. Set the target, then list the slots and options. Each option has a cost and the
+tolerances it changes: a uniform range it delivers, or a scale on the spread. You can also
+attach a measured batch CSV to an option.
+
+For the reference elbow, **Load elbow example** fills in the catalogue below.
+
+![Parts choice screen: the recommended combination, every combination's pass-rate interval against the 95 % target, cost against pass rate, and the paired effect of each slot](images/parts-choice.png)
+
+The table draws each combination's interval against the target line, so the decision rule is
+visible:
+
+* a bar wholly right of the line qualifies;
+* a bar wholly left of it fails;
+* a bar across the line is undecided.
+
+Combinations run in parallel, and the run can be cancelled. The record keeps the catalogue it
+ran with. API: `POST /api/v1/experiments/{id}/optimise` with `kind: "procurement"`, the
+options as `procurement`, and batch CSV text in `batches` (keyed `"slot/option"`).
+
 ## Options file
 
 ```yaml

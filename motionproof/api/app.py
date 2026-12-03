@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import shutil
@@ -36,11 +37,13 @@ from motionproof.experiments.runner import (
     Experiment,
     ExperimentConfig,
     ExperimentError,
+    default_workers,
     evaluate_scenario,
     versions,
 )
 from motionproof.model import ModelError
 from motionproof.optimisation import allocation as alloc
+from motionproof.optimisation import procurement as proc
 from motionproof.optimisation import worst_case
 from motionproof.persistence.store import NotFound, Store, default_home
 from motionproof.reporting import report as reporting
@@ -113,7 +116,8 @@ class ReplayIn(_Body):
 
 
 class OptimiseIn(_Body):
-    kind: Literal["worst_case", "minimise", "allocation", "sobol", "one_at_a_time", "comparison"]
+    kind: Literal["worst_case", "minimise", "allocation", "sobol", "one_at_a_time", "comparison",
+                  "procurement"]
     metric: str | None = None
     direction: Literal["maximise", "minimise"] = "maximise"
     algorithm: worst_case.Algorithm = "differential_evolution"
@@ -125,6 +129,9 @@ class OptimiseIn(_Body):
     variables: list[str] | None = None
     variants: dict[str, dict[str, float]] | None = None
     samples: int = Field(default=100, ge=10, le=5000)
+    procurement: proc.ProcurementConfig | None = None
+    batches: dict[str, str] | None = Field(
+        None, description="'slot/option' -> CSV text of a measured batch for that option")
 
 
 class CalibrationIn(_Body):
@@ -500,12 +507,33 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         model = exp.model()
         cfg = exp.config
         need_metric = body.kind in ("worst_case", "sobol", "one_at_a_time")
+        pcfg: proc.ProcurementConfig | None = None
         if need_metric and not body.metric:
             raise ValueError(f"{body.kind} needs a metric")
         if body.kind == "allocation" and body.allocation is None:
             raise ValueError("allocation needs an allocation configuration")
         if body.kind == "comparison" and not body.variants:
             raise ValueError("comparison needs at least one variant")
+        if body.kind == "procurement":
+            if body.procurement is None:
+                raise ValueError("procurement needs an options configuration")
+            pcfg = body.procurement.model_copy(deep=True)
+            batch_dir = exp.directory / "procurement_batches"
+            for key, text in (body.batches or {}).items():
+                slot, _, name = key.partition("/")
+                opt = next((o for o in pcfg.slots.get(slot, []) if o.name == name), None)
+                if opt is None:
+                    raise ValueError(f"batch {key!r}: no option {name!r} in slot {slot!r}")
+                batch_dir.mkdir(exist_ok=True)
+                fname = f"{hashlib.sha256(key.encode()).hexdigest()[:12]}.csv"
+                (batch_dir / fname).write_text(text, encoding="utf-8")
+                opt.measurements = fname
+            for opts in pcfg.slots.values():   # validate every combination before queueing
+                for o in opts:
+                    if o.measurements and not (batch_dir / o.measurements).is_file():
+                        raise ValueError(f"{o.name}: batch files are uploaded as CSV text")
+            for combo in proc.combinations(pcfg):
+                proc.combo_spec(model.spec, combo, batch_dir)
 
         def scalar(metric: str) -> Any:
             def f(row: dict[str, float]) -> float:
@@ -537,6 +565,18 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             elif body.kind == "one_at_a_time":
                 out = {"metric": body.metric, "method": "one-at-a-time, nominal to each bound",
                        "rows": sens.one_at_a_time(space, scalar(body.metric or ""))}
+            elif body.kind == "procurement":
+                assert pcfg is not None
+                total = sum(1 for c in proc.combinations(pcfg) if pcfg.budget is None
+                            or sum(o.cost for o in c.values()) <= pcfg.budget)
+                done = [0]
+
+                def step(last: str) -> None:
+                    done[0] += 1
+                    progress({"done": done[0], "total": total, "last": last})
+                progress({"done": 0, "total": total})
+                out = proc.run(pcfg, model, cfg, exp.directory / "procurement_batches",
+                               workers=default_workers(), progress=step, cancel=cancel)
             else:
                 out = alloc.compare_specs(model, cfg, body.variants or {}, body.samples,
                                                body.seed)
@@ -548,7 +588,7 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     @app.get(f"{API}/experiments/{{experiment_id}}/analyses/{{name}}")
     def experiment_analysis_file(experiment_id: str, name: str) -> Any:
         if name not in ("worst_case", "minimise", "allocation", "sobol", "one_at_a_time",
-                        "comparison"):
+                        "comparison", "procurement"):
             raise NotFound(f"unknown analysis {name!r}")
         path = experiment(experiment_id).directory / f"{name}.json"
         job_state = jobs.latest(experiment_id, name)

@@ -601,10 +601,14 @@ def procure(options_file: Path,
         model = _model((base / model_path).resolve() if model_path
                        else write_reference_project(tmp))
         n = sum(1 for _ in procurement.combinations(cfg))
+        done = [0]
+
+        def step(s: str) -> None:
+            done[0] += 1
+            st.update(f"{done[0]} of {n} combinations simulated (last: {s})")
         with console.status(f"simulating {n} combinations x {cfg.samples} scenarios") as st:
             rec = procurement.run(cfg, model, experiment, base,
-                                  workers=workers or default_workers(),
-                                  progress=lambda s: st.update(f"simulating {s}"))
+                                  workers=workers or default_workers(), progress=step)
     t = cfg.target
     label = " (SYNTHETIC)" if cfg.costs_are_synthetic else ""
     console.print(f"[bold]{cfg.name}[/bold]\ntarget: {t.constraint} passes in at least "
