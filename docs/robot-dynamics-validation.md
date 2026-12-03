@@ -37,7 +37,7 @@ to the MotionProof reference gearbox.
   each fitted on its own single-joint train trial and validated on the heldout trials that
   move it. PASS: 0.273×, 0.349×, 0.107× baseline; fitted dead bands 0.024, 0.020, 0.012 rad.
 
-* Blind follow-up X11 (`g1-arm-servo`, committed in 4c15035 before any G1 file was
+* Blind follow-up X11 v1 (`g1-arm-servo`, committed in 4c15035 before any G1 file was
   downloaded): the same model on another robot, the Unitree G1 arm. Per joint (elbow, shoulder
   pitch, roll, yaw) it is fitted on the multisine trial in the neutral pose and simulated on the
   other 20 single-joint trials (seven excitations, three poses). FAIL: elbow 0.24×, shoulder
@@ -47,6 +47,20 @@ to the MotionProof reference gearbox.
   and on the bookend trials the model is worse than the baseline. The joint that carries the
   arm's weight changes its tracking with pose, which a single-joint servo model without gravity
   does not represent.
+
+* X11 v2 (`g1-arm-servo-v2`, **not blind**, written after v1): the set point is shifted by the
+  gravity sag, `Σ a_k sin φ_k + b_k cos φ_k` over the links the joint carries in its planar
+  chain (shoulder pitch → elbow; shoulder roll), with φ_k the cumulative commanded chain angle.
+  A pose-dependent term cannot be identified in one pose, so v2 identifies on the multisine
+  trials of all three poses and validates on the other 18 trials per joint. PASS: elbow
+  0.22×, shoulder pitch 0.49×, roll 0.47×, yaw 0.45×. The same split without the sag gives
+  shoulder pitch 0.63×: the new split alone does not make it pass.
+
+* Blind test X12 (`g1-leg-servo`, committed in d79dd36 before any G1 leg file was downloaded):
+  X11 v2 unchanged on six leg joints (chains hip pitch → knee → ankle pitch; hip roll → ankle
+  roll; hip yaw without sag). PASS on all six: hip pitch 0.32×, hip roll 0.42×, hip yaw 0.50×,
+  knee 0.23×, ankle pitch 0.21×, ankle roll 0.25×. Without the sag term, hip pitch, which
+  carries the whole leg, gives 0.78× and would fail.
 
 ## X4. KUKA KR300 R2500 ultra SE, per-axis inverse dynamics
 

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* X12, a blind test: the X11 v2 servo-plus-gravity model, unchanged, on six Unitree G1 leg
+  joints, committed (d79dd36) before any leg file was downloaded. PASS on all six: hip pitch
+  0.32×, hip roll 0.42×, hip yaw 0.50×, knee 0.23×, ankle pitch 0.21×, ankle roll 0.25×. The
+  same split without the sag term would fail on hip pitch (0.78×).
+* X11 v2 (not blind): the X3 servo model plus the gravity sag of the links each joint carries,
+  identified on the multisine trials of all three poses. PASS on all four arm joints (elbow
+  0.22×, shoulder pitch 0.49×, roll 0.47×, yaw 0.45×). v1 stays on record as a FAIL.
+
 * X11, a blind test: the X3 servo model, unchanged, on four Unitree G1 arm joints (Anchor-Lab
   single-joint trials), committed (4c15035) before any G1 file was downloaded. FAIL: elbow
   0.24×, shoulder roll 0.52×, shoulder yaw 0.48× pass; shoulder pitch 0.67× does not (needs

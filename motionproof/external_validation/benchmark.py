@@ -76,8 +76,11 @@ def write_results(records: list[dict[str, Any]], path: Path,
          "blind test of the X4 revision on a second robot (UR5), committed (99d4c20) before "
          "any model was fitted to its joint currents. X10 is a blind test of the X3 servo model "
          "on three other SO-101 joints, committed (c198a7d) before their identification "
-         "trials were downloaded. X11 is a blind test of the same servo model on another "
-         "robot (Unitree G1 arm), committed (4c15035) before any G1 file was downloaded.", "",
+         "trials were downloaded. X11 v1, a blind test of the same servo model on the "
+         "Unitree G1 arm (committed in 4c15035 before any G1 file was downloaded), failed on "
+         "the shoulder pitch; X11 (v2) adds gravity sag and is not blind. X12 is a blind test "
+         "of X11 v2 on the G1 legs, committed (d79dd36) before any leg file was downloaded.",
+         "",
          "| ID | Validation | System | Status | Headline | Run |", "|---|---|---|---|---|---|"]
     for rec in records:
         r = rec["result"]
