@@ -7,6 +7,8 @@ Protocol subsets
   and the eight ``heldout`` trials.
 * ``g1-arm-single``: the 84 G1 arm single-joint trials (elbow, shoulder pitch, shoulder roll,
   shoulder yaw; seven excitations; poses a, b, c), used by X11.
+* ``g1-leg-single``: the G1 leg single-joint trials (hip pitch, roll, yaw, knee, ankle pitch,
+  ankle roll), used by X12.
 
 Field names: ``<joint>/<signal>`` or ``<joint>_<signal>``; for the second form the longest
 known signal suffix wins (``elbow_command_q`` is joint ``elbow``, signal ``command_q``).
@@ -57,7 +59,11 @@ UNITS = {"q": ("q", "rad", "none"), "actual_q": ("q", "rad", "none"),
 G1_ARM_RE = re.compile(r"g1-arm-single-joint-(elbow|shoulder-pitch|shoulder-roll|shoulder-yaw)-"
                        r"(bookend|chirp|multisine|sine-sweep|slow-ramp|step|varying-amp)-"
                        r"pose-([abc])-")
-SUBSETS = ("h1_elbow_teststand", "so101_arm_50motion", "g1_arm_single_joint")
+G1_LEG_RE = re.compile(r"g1-leg-single-joint-(hip-pitch|hip-roll|hip-yaw|knee|ankle-pitch|"
+                       r"ankle-roll)-(bookend|chirp|multisine|sine-sweep|slow-ramp|step|"
+                       r"varying-amp)-pose-([abc])-")
+SUBSETS = ("h1_elbow_teststand", "so101_arm_50motion", "g1_arm_single_joint",
+           "g1_leg_single_joint")
 
 
 def split_field(field: str) -> tuple[str, str] | None:
@@ -116,6 +122,8 @@ class AnchorLab(Adapter):
                     group = "so101"
                 elif sub == "g1_arm_single_joint" and G1_ARM_RE.match(name):
                     group = "g1-arm-single"
+                elif sub == "g1_leg_single_joint" and G1_LEG_RE.match(name):
+                    group = "g1-leg-single"
                 else:
                     continue
                 files.append(RemoteFile(f"{sub}/{name}", f"{FILE}/{e['path']}", "sha256",
@@ -142,7 +150,7 @@ class AnchorLab(Adapter):
         if m:
             cond |= {"frequency_hz": float(m.group(1).replace("p", ".")),
                      "amplitude": m.group(2), "position": int(m.group(3))}
-        g = G1_ARM_RE.match(Path(rel).name)
+        g = G1_ARM_RE.match(Path(rel).name) or G1_LEG_RE.match(Path(rel).name)
         if g:
             cond |= {"joint": g.group(1), "excitation": g.group(2), "pose": g.group(3)}
         if experiment.startswith("so101"):

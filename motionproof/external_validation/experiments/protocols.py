@@ -212,7 +212,7 @@ PROTOCOLS: dict[str, Protocol] = {
     # (only the file listing and the dataset card were read). Field names of the G1 telemetry
     # were unknown when it was written; the adapter accepts the aliases listed in anchor_lab.py.
     "g1-arm-servo": Protocol(
-        id="g1-arm-servo", benchmark="X11", dataset="anchor-lab",
+        id="g1-arm-servo", benchmark="X11-v1", dataset="anchor-lab",
         title="Simulated joint response, Unitree G1 arm single-joint trials (blind test of "
               "the X3 servo model on another robot)",
         system="Unitree G1 humanoid arm: elbow, shoulder pitch, shoulder roll, shoulder yaw",
@@ -237,6 +237,61 @@ PROTOCOLS: dict[str, Protocol] = {
         motionproof_components=("motor-side position control with speed limit",
                                 "backlash dead band"),
         reproduce="motionproof external validate g1-arm-servo"),
+    # v2 added 2026-12-03 AFTER v1 ran (VALIDATION_076: shoulder pitch FAIL, 0.67x), so it is
+    # not blind. Reason: the shoulder-pitch tracking error has a mean of 0.06, 0.15 and 0.015
+    # rad in poses a, b and c: the static deflection of the position loop under the weight of
+    # the arm, which depends on pose. v2 adds that sag to the set point; one identification
+    # trial in one pose cannot identify a pose-dependent term, so v2 identifies on the
+    # multisine trials of all three poses. B0 and the threshold are unchanged.
+    "g1-arm-servo-v2": Protocol(
+        id="g1-arm-servo-v2", benchmark="X11", dataset="anchor-lab",
+        title="Simulated joint response, Unitree G1 arm single-joint trials (servo model plus "
+              "gravity sag; not blind)",
+        system="Unitree G1 humanoid arm: elbow, shoulder pitch, shoulder roll, shoulder yaw",
+        quantity="as g1-arm-servo",
+        identification="per joint, its multisine trials in poses a, b and c",
+        validation="per joint, its other 18 trials whose excited joint is the identification "
+                   "trials' and whose command spans >= 0.1 rad",
+        unused="as g1-arm-servo",
+        baseline="B0 per joint: q = command held + constant offset fitted on identification "
+                 "(unchanged)",
+        model="X3 servo model with the set point shifted by the gravity sag: sum over the links "
+              "the joint carries in its planar chain (shoulder pitch -> elbow; shoulder roll) "
+              "of a_k sin(phi_k) + b_k cos(phi_k), phi_k the cumulative commanded chain angle "
+              "from the chain root to link k. Joints in no chain (shoulder yaw) get no sag. "
+              "Cross-plane coupling (roll on the pitch plane) is NOT modelled",
+        acceptance="per joint: pooled validation RMSE(model) <= 0.6 x pooled validation "
+                   "RMSE(B0) (unchanged); every joint with a validation trial must pass",
+        motionproof_components=("motor-side position control with speed limit",
+                                "backlash dead band", "gravity load on the drive"),
+        reproduce="motionproof external validate g1-arm-servo-v2"),
+    # X12 written and committed 2026-12-03 BEFORE any g1_leg_single_joint file was downloaded
+    # (only the file listing was read); the model is X11 v2's, chosen on the arm data.
+    "g1-leg-servo": Protocol(
+        id="g1-leg-servo", benchmark="X12", dataset="anchor-lab",
+        title="Simulated joint response, Unitree G1 leg single-joint trials (blind test of the "
+              "X11 v2 servo-plus-gravity model)",
+        system="Unitree G1 humanoid leg: hip pitch, hip roll, hip yaw, knee, ankle pitch, "
+               "ankle roll",
+        quantity="<joint>/q (rad) of the excited joint (largest command span) at its own "
+                 "sample instants",
+        identification="per joint, its multisine trials in poses a, b and c",
+        validation="per joint, its other trials whose excited joint is the identification "
+                   "trials' and whose command spans >= 0.1 rad",
+        unused="trials whose command spans < 0.1 rad or whose excited joint differs; "
+               "g1_leg_multijoint",
+        baseline="B0 per joint: q = command held + constant offset fitted on identification",
+        model="X11 v2 unchanged: X3 servo model with the set point shifted by the gravity sag "
+              "of the links the joint carries in its planar chain (hip pitch -> knee -> ankle "
+              "pitch; hip roll -> ankle roll); hip yaw gets no sag. Same bounds, start values, "
+              "1 ms step. Ground contact: none assumed (legs free)",
+        acceptance="per joint: pooled validation RMSE(model) <= 0.6 x pooled validation "
+                   "RMSE(B0); X12 passes if every joint with at least one validation trial "
+                   "passes and at least one joint has one. No commanded position: "
+                   "INSUFFICIENT DATA",
+        motionproof_components=("motor-side position control with speed limit",
+                                "backlash dead band", "gravity load on the drive"),
+        reproduce="motionproof external validate g1-leg-servo"),
     "kuka-inverse": Protocol(
         id="kuka-inverse", benchmark="X4-v1", dataset="kuka-kr300",
         title="Inverse dynamics per axis, KUKA KR300 R2500 ultra SE",
@@ -379,6 +434,8 @@ PROTOCOLS: dict[str, Protocol] = {
 # Protocols replaced after running, because the comparison was invalid or a newer version (not
 # blind) adds a missing term; their records stay unchanged.
 SUPERSEDED = {
+    "g1-arm-servo": "superseded by v2 (written after this run): adds the gravity sag the "
+                    "pose-dependent shoulder-pitch error showed; not blind",
     "transmission-error": "superseded by v2 (unidentifiable low orders) and v3; also compared "
                           "against compensated validation recordings (different quantity)",
     "transmission-error-v2": "superseded by v3: validation recordings contain the residual "

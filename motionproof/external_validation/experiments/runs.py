@@ -366,11 +366,16 @@ except ImportError:  # pragma: no cover - plain Python fallback
 
 
 def _servo_sim(p: np.ndarray, t: np.ndarray, t_cmd: np.ndarray, cmd: np.ndarray,
-               q0: float, dt: float = 0.001) -> np.ndarray:
-    wn, zeta, vmax, b, off = p
+               q0: float, dt: float = 0.001, sag: np.ndarray | None = None) -> np.ndarray:
+    """X3 servo model. With ``sag`` (gravity columns at the command instants, X11 v2) the
+    set point is shifted by ``sag @ p[5:]``, the static deflection of the position loop under
+    the gravity torque of the links it carries."""
+    wn, zeta, vmax, b, off = p[:5]
     tt = np.arange(t[0], t[-1] + dt, dt)
     idx = np.clip(np.searchsorted(t_cmd, tt, side="right") - 1, 0, len(cmd) - 1)
     u = np.ascontiguousarray(cmd[idx] + off, dtype=float)  # zero-order hold of the command
+    if sag is not None and sag.shape[1]:
+        u = np.ascontiguousarray(u + (sag @ np.asarray(p[5:], dtype=float))[idx])
     out = _servo_loop(u, float(wn * wn), float(2 * zeta * wn), float(vmax), float(b / 2),
                       float(dt), float(q0))
     return np.asarray(np.interp(t, tt, out), dtype=float)
@@ -420,26 +425,39 @@ def validate_so101_tracking(root: Path, pid: str = "so101-tracking", joint: str 
                 "reason": f"no heldout trial excites the {joint} joint"}
         return out
     check_disjoint([ident.trial_id], [t.trial_id for t, _ in valid])
-    return out | _servo_validation(ident, valid, unused, joint, _so101_series)
+    return out | _servo_validation([ident], valid, unused, joint, _so101_series)
 
 
-def _servo_validation(ident: Trial, valid: list[tuple[Trial, float]],
+def _sim(p: np.ndarray, d: dict[str, np.ndarray]) -> np.ndarray:
+    return _servo_sim(p, d["t"], d["t_cmd"], d["cmd"], d["q"][0], sag=d.get("sag"))
+
+
+def _servo_validation(idents: list[Trial], valid: list[tuple[Trial, float]],
                       unused: list[tuple[Trial, float]], joint: str,
-                      series: Callable[[Trial, str], dict[str, np.ndarray]]
-                      ) -> dict[str, Any]:
-    """X3 servo model: fit on ``ident``, simulate every ``valid`` trial from its recorded
-    command, compare with B0 (command held + identification offset). Shared by X3, X10, X11."""
-    di = series(ident, joint)
+                      series: Callable[[Trial, str], dict[str, np.ndarray]],
+                      sag_names: tuple[str, ...] = ()) -> dict[str, Any]:
+    """X3 servo model: fit on ``idents``, simulate every ``valid`` trial from its recorded
+    command, compare with B0 (command held + identification offset). Shared by X3, X10, X11.
+    ``sag_names``: gravity columns the series carries as ``sag`` (X11 v2), one coefficient
+    each (rad, bounds +-0.5)."""
+    ds = [series(tr, joint) for tr in idents]
+    ns = len(sag_names)
 
     def resid(p: np.ndarray) -> np.ndarray:
-        return np.asarray(_servo_sim(p, di["t"], di["t_cmd"], di["cmd"], di["q"][0]) - di["q"])
+        if len(ds) == 1:
+            di = ds[0]
+            return np.asarray(_sim(p, di) - di["q"])
+        return np.concatenate([_sim(p, di) - di["q"] for di in ds])
 
-    fit = least_squares(resid, x0=[30.0, 0.8, 5.0, 0.01, 0.0],
-                        bounds=([1, 0.05, 0.1, 0.0, -0.2], [300, 3, 50, 0.2, 0.2]))
+    fit = least_squares(resid, x0=[30.0, 0.8, 5.0, 0.01, 0.0] + [0.0] * ns,
+                        bounds=([1, 0.05, 0.1, 0.0, -0.2] + [-0.5] * ns,
+                                [300, 3, 50, 0.2, 0.2] + [0.5] * ns))
     J = fit.jac
-    cov = np.linalg.pinv(J.T @ J) * float(fit.fun @ fit.fun) / max(len(fit.fun) - 5, 1)
-    names = ["wn", "zeta", "vmax", "deadband", "offset"]
-    off_b = float(np.mean(di["q"] - np.interp(di["t"], di["t_cmd"], di["cmd"])))
+    k = 5 + ns
+    cov = np.linalg.pinv(J.T @ J) * float(fit.fun @ fit.fun) / max(len(fit.fun) - k, 1)
+    names = ["wn", "zeta", "vmax", "deadband", "offset", *sag_names]
+    off_b = float(np.mean(np.concatenate(
+        [di["q"] - np.interp(di["t"], di["t_cmd"], di["cmd"]) for di in ds])))
 
     def baseline(d: dict[str, np.ndarray]) -> np.ndarray:
         idx = np.clip(np.searchsorted(d["t_cmd"], d["t"], side="right") - 1, 0,
@@ -451,7 +469,7 @@ def _servo_validation(ident: Trial, valid: list[tuple[Trial, float]],
     first = None
     for tr, span in valid:
         d = series(tr, joint)
-        m = _servo_sim(fit.x, d["t"], d["t_cmd"], d["cmd"], d["q"][0])
+        m = _sim(fit.x, d)
         bl = baseline(d)
         per[tr.trial_id] = {"command_span_rad": span, "model": errors(d["q"], m)["rmse"],
                             "baseline": errors(d["q"], bl)["rmse"]}
@@ -467,8 +485,9 @@ def _servo_validation(ident: Trial, valid: list[tuple[Trial, float]],
     d, m, bl, tid = first
     return {
         "status": _status(ok),
-        "files_used": [ident.source_file] + [t.source_file for t, _ in valid + unused],
-        "identification_trials": [ident.trial_id],
+        "files_used": [t.source_file for t in idents]
+                      + [t.source_file for t, _ in valid + unused],
+        "identification_trials": [t.trial_id for t in idents],
         "validation_trials": [t.trial_id for t, _ in valid],
         "unused_trials": {t.trial_id: f"{joint} command span {s:.3f} rad < 0.1 rad"
                           for t, s in unused},
@@ -490,8 +509,9 @@ def _servo_validation(ident: Trial, valid: list[tuple[Trial, float]],
         "transformations": ["command held constant between its samples (zero-order hold)",
                             "simulation at 1 ms, linearly interpolated to the actual_q "
                             "sample instants", "only samples inside the command time span"],
-        "evidence": [evidence("EXTERNAL_CALIBRATION", "anchor-lab", ident.trial_id,
-                              "identification", "servo response and dead band fit")]
+        "evidence": [evidence("EXTERNAL_CALIBRATION", "anchor-lab", t.trial_id,
+                              "identification", "servo response and dead band fit")
+                     for t in idents]
                     + [evidence("EXTERNAL_VALIDATION", "anchor-lab", t.trial_id, "validation",
                                 "simulated response to the recorded command") for t, _ in valid],
     }
@@ -577,8 +597,99 @@ def validate_g1_arm_joint(root: Path, name: str) -> dict[str, Any]:
                 "reason": f"no validation trial excites {joint} by >= 0.1 rad"}
         return out
     check_disjoint([ident.trial_id], [t.trial_id for t, _ in valid])
-    r = _servo_validation(ident, valid, unused, joint, _so101_series)
+    r = _servo_validation([ident], valid, unused, joint, _so101_series)
     r["unused_trials"] |= other
+    return out | r | {"field_joint": joint}
+
+
+# planar chains of the G1 limbs, root first: links distal to a joint hang from it, and their
+# weight acts through the sum of the chain angles from the root to each link (X11 v2, X12)
+G1_CHAINS = (("shoulder_pitch", "elbow"), ("shoulder_roll",),
+             ("hip_pitch", "knee", "ankle_pitch"), ("hip_roll", "ankle_roll"))
+
+
+def _g1_chain(joint: str) -> tuple[str, tuple[str, ...], int] | None:
+    """(side prefix, chain, index of the joint in it) or None for a joint in no chain."""
+    side, base = ("", joint)
+    for pre in ("left_", "right_"):
+        if joint.startswith(pre):
+            side, base = pre, joint[len(pre):]
+    for c in G1_CHAINS:
+        if base in c:
+            return side, c, c.index(base)
+    return None
+
+
+def gravity_sag_names(joint: str) -> tuple[str, ...]:
+    ch = _g1_chain(joint)
+    if ch is None:
+        return ()
+    _, c, i = ch
+    return tuple(f"sag_{f}_{c[k]}" for k in range(i, len(c)) for f in ("sin", "cos"))
+
+
+def g1_gravity_series(tr: Trial, joint: str) -> dict[str, np.ndarray]:
+    """X3 series plus ``sag``: sin and cos of the cumulative chain angle of every link from the
+    joint outward, at the command instants, from the recorded commands of the chain joints
+    (measured position where a joint has no command; 0 where it has neither)."""
+    d = _so101_series(tr, joint)
+    ch = _g1_chain(joint)
+    if ch is None:
+        return d | {"sag": np.zeros((len(d["cmd"]), 0))}
+    side, c, i = ch
+    ang = []
+    for name in c:
+        sig = tr.signals.get(f"{side}{name}/q_cmd") or tr.signals.get(f"{side}{name}/q")
+        if sig is None:
+            ang.append(np.zeros(len(d["t_cmd"])))
+        else:
+            assert sig.time_s is not None
+            ang.append(np.interp(d["t_cmd"], sig.time_s, sig.values))
+    phi = np.cumsum(np.vstack(ang), axis=0)
+    cols = [f(phi[k]) for k in range(i, len(c)) for f in (np.sin, np.cos)]
+    return d | {"sag": np.column_stack(cols)}
+
+
+def validate_g1_servo_v2(root: Path, name: str, pid: str = "g1-arm-servo-v2",
+                         prefix: str = "g1_arm_single_joint/g1-arm-single-joint-"
+                         ) -> dict[str, Any]:
+    """X11 v2 (and X12), one G1 joint: X3 servo model plus gravity sag, fitted on the joint's
+    multisine trials in poses a, b and c, simulated on its other single-joint trials."""
+    out = _base(pid)
+    a = ADAPTERS["anchor-lab"]
+    have = sorted(r for r in a.available(root) if r.startswith(f"{prefix}{name}-"))
+    ident_rel = [r for r in have if f"-{name}-multisine-pose-" in r]
+    if not ident_rel:
+        return _not_imported(pid, f"anchor-lab {prefix.split('/')[0]} ({name})")
+    idents = _trials("anchor-lab", root, ident_rel)
+    ej = excited_joint(idents[0])
+    if ej is None:
+        out |= {"status": "INSUFFICIENT DATA",
+                "reason": "no joint records both a measured and a commanded position"}
+        return out
+    joint = ej[0]
+    valid: list[tuple[Trial, float]] = []
+    unused: list[tuple[Trial, float]] = []
+    other: dict[str, str] = {}
+    for tr in _trials("anchor-lab", root, [r for r in have if r not in ident_rel]):
+        e = excited_joint(tr)
+        if e is None or e[0] != joint:
+            other[tr.trial_id] = f"excited joint {e[0] if e else None} is not {joint}"
+            continue
+        (valid if e[1] >= 0.1 else unused).append((tr, e[1]))
+    if not valid:
+        out |= {"status": "INSUFFICIENT DATA",
+                "reason": f"no validation trial excites {joint} by >= 0.1 rad"}
+        return out
+    check_disjoint([t.trial_id for t in idents], [t.trial_id for t, _ in valid])
+    names = gravity_sag_names(joint)
+    r = _servo_validation(idents, valid, unused, joint, g1_gravity_series, names)
+    r["unused_trials"] |= other
+    if names:  # diagnostic: same split and fit without the sag term
+        nos = _servo_validation(idents, valid, unused, joint, _so101_series)
+        r["diagnostic_without_sag"] = {
+            "rmse_ratio_model_to_baseline": nos["rmse_ratio_model_to_baseline"],
+            "parameters": nos["fit"]["parameters"]}
     return out | r | {"field_joint": joint}
 
 
@@ -606,6 +717,51 @@ def validate_g1_arm_servo(root: Path) -> dict[str, Any]:
                         "downloaded; the model and fit are X3's, unchanged."],
             "evidence": [e for r in evaluated.values() for e in r.get("evidence", [])]}
     return out
+
+
+G1_LEG_JOINTS = ("hip-pitch", "hip-roll", "hip-yaw", "knee", "ankle-pitch", "ankle-roll")
+
+
+def _g1_servo_suite(root: Path, pid: str, names: tuple[str, ...], prefix: str,
+                    group: str, details: list[str]) -> dict[str, Any]:
+    out = _base(pid)
+    joints = dict(zip(names, parallel_map(
+        validate_g1_servo_v2, [(root, j, pid, prefix) for j in names]), strict=True))
+    if all(r["status"] == "NOT RUN" for r in joints.values()):
+        return _not_imported(pid, f"anchor-lab {group}")
+    evaluated = {j: r for j, r in joints.items() if "metrics" in r}
+    ok = bool(evaluated) and all(r["status"] == "PASS" for r in evaluated.values())
+    keep = ("status", "reason", "field_joint", "metrics", "rmse_ratio_model_to_baseline",
+            "diagnostic_without_sag", "fit", "identification_trials", "validation_trials",
+            "unused_trials", "validation_by_trial")
+    out |= {"status": _status(ok) if evaluated else "INSUFFICIENT DATA",
+            "joints": {j: {k: r[k] for k in keep if k in r} for j, r in joints.items()},
+            "files_used": sorted({f for r in joints.values() for f in r.get("files_used", [])}),
+            "identification_trials": [t for r in evaluated.values()
+                                      for t in r["identification_trials"]],
+            "validation_trials": sorted({t for r in evaluated.values()
+                                         for t in r["validation_trials"]}),
+            "details": details,
+            "evidence": [e for r in evaluated.values() for e in r.get("evidence", [])]}
+    return out
+
+
+def validate_g1_arm_servo_v2(root: Path) -> dict[str, Any]:
+    return _g1_servo_suite(
+        root, "g1-arm-servo-v2", G1_ARM_JOINTS, "g1_arm_single_joint/g1-arm-single-joint-",
+        "g1-arm-single",
+        ["Not blind: written after g1-arm-servo (v1) failed on the shoulder pitch, whose "
+         "tracking error changed with pose. Adds the gravity sag and identifies on the "
+         "multisine trials of all three poses; B0 and threshold unchanged. "
+         "diagnostic_without_sag gives the same split without the sag term."])
+
+
+def validate_g1_leg_servo(root: Path) -> dict[str, Any]:
+    return _g1_servo_suite(
+        root, "g1-leg-servo", G1_LEG_JOINTS, "g1_leg_single_joint/g1-leg-single-joint-",
+        "g1-leg-single",
+        ["Blind: protocol and code committed before any G1 leg file was downloaded; the "
+         "model is X11 v2's (servo model plus gravity sag), unchanged."])
 
 
 # ---- X4 KUKA inverse dynamics -------------------------------------------------------------
@@ -970,6 +1126,8 @@ VALIDATIONS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "so101-tracking": validate_so101_tracking,
     "so101-joints": validate_so101_joints,
     "g1-arm-servo": validate_g1_arm_servo,
+    "g1-arm-servo-v2": validate_g1_arm_servo_v2,
+    "g1-leg-servo": validate_g1_leg_servo,
     "kuka-inverse": validate_kuka_inverse,
     "kuka-inverse-v2": lambda root: validate_kuka_inverse(root, "kuka-inverse-v2",
                                                           coupled=True),

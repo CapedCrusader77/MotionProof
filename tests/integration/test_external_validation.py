@@ -195,7 +195,8 @@ def test_runs_are_recorded_reproducibly_with_provenance(tmp_path: Path) -> None:
 def test_missing_data_is_not_run_and_tcp_is_insufficient(tmp_path: Path) -> None:
     for pid in ("h1-friction", "so101-tracking", "kuka-inverse", "kuka-inverse-v2",
                 "nist-tracking", "nist-tracking-v2", "transmission-error-v4",
-                "transmission-error-axis1", "nist-dynamics", "so101-joints", "g1-arm-servo"):
+                "transmission-error-axis1", "nist-dynamics", "so101-joints", "g1-arm-servo",
+                "g1-arm-servo-v2", "g1-leg-servo"):
         assert runs.run(pid, tmp_path)["status"] == "NOT RUN"
     assert runs.run("nist-tcp", tmp_path)["status"] == "INSUFFICIENT DATA"
 
@@ -224,6 +225,31 @@ def test_excited_joint_is_the_largest_command_span() -> None:
     tr = Trial("anchor-lab", "x", "x.parquet", sig, {}, 0)
     j = runs.excited_joint(tr)
     assert j is not None and j[0] == "b" and j[1] == pytest.approx(0.9 * np.sin(1.0))
+
+
+def test_gravity_sag_uses_cumulative_chain_angles() -> None:
+    from motionproof.external_validation.schemas.trial import Trial
+
+    assert runs.gravity_sag_names("right_shoulder_yaw") == ()
+    assert runs.gravity_sag_names("left_knee") == ("sag_sin_knee", "sag_cos_knee",
+                                                    "sag_sin_ankle_pitch",
+                                                    "sag_cos_ankle_pitch")
+    t = np.linspace(0, 1, 11)
+    sig = {f"left_{j}/{k}": Signal(f"left_{j}/{k}", np.full_like(t, a), "rad", k, "none", t)
+           for j, a in (("hip_pitch", 0.3), ("knee", 0.5), ("ankle_pitch", -0.2))
+           for k in ("q", "q_cmd")}
+    d = runs.g1_gravity_series(Trial("anchor-lab", "x", "x.parquet", sig, {}, 0), "left_knee")
+    assert d["sag"].shape == (11, 4)
+    assert d["sag"][0] == pytest.approx([np.sin(0.8), np.cos(0.8), np.sin(0.6), np.cos(0.6)])
+
+
+def test_servo_sag_shifts_the_set_point_by_the_static_deflection() -> None:
+    t = np.arange(0, 3, 0.01)
+    cmd = np.zeros_like(t)
+    p = np.array([40.0, 0.9, 20.0, 0.0, 0.0, 0.05])
+    q = runs._servo_sim(p, t, t, cmd, 0.0, sag=np.ones((len(t), 1)))
+    assert q[-1] == pytest.approx(0.05, abs=1e-4)
+    assert np.array_equal(runs._servo_sim(p[:5], t, t, cmd, 0.0), np.zeros_like(t))
 
 
 def test_joint_friction_fit_recovers_known_parameters() -> None:
