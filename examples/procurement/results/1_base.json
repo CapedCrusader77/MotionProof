@@ -1,0 +1,269 @@
+{
+ "name": "Reference elbow, bearings and gearbox supplier",
+ "decision": "Cheapest option that meets the target in simulation: C2, matched set + Supplier A, standard at 36 synthetic cost units per assembly.",
+ "recommended": {
+  "bearings": "C2, matched set",
+  "gearbox": "Supplier A, standard"
+ },
+ "target": {
+  "constraint": "bidirectional_positioning",
+  "min_pass": 0.95,
+  "confidence": 0.95
+ },
+ "budget": 55.0,
+ "currency": "synthetic cost units",
+ "costs_are_synthetic": true,
+ "options": [
+  {
+   "parts": {
+    "bearings": "CN, normal clearance",
+    "gearbox": "Supplier A, standard"
+   },
+   "cost": 26.0,
+   "verdict": "FAILS",
+   "scenarios": 300,
+   "passed": 238,
+   "invalid": 0,
+   "pass_rate": 0.7933333333333333,
+   "interval": [
+    0.743944983244025,
+    0.8353044736375745
+   ],
+   "constraint_pass_rate": {
+    "bidirectional_positioning": 0.7933333333333333,
+    "lost_motion": 0.9366666666666666,
+    "torque_margin": 1.0,
+    "mesh_clearance": 1.0
+   },
+   "metric": {
+    "name": "direction_error_ee",
+    "mean": 0.001364987724427779,
+    "p95": 0.0022886694716800792,
+    "max": 0.0025987807985748024
+   }
+  },
+  {
+   "parts": {
+    "bearings": "CN, normal clearance",
+    "gearbox": "Supplier B, precision"
+   },
+   "cost": 42.0,
+   "verdict": "FAILS",
+   "scenarios": 300,
+   "passed": 267,
+   "invalid": 0,
+   "pass_rate": 0.89,
+   "interval": [
+    0.8495437677561146,
+    0.9205947146887394
+   ],
+   "constraint_pass_rate": {
+    "bidirectional_positioning": 0.89,
+    "lost_motion": 0.9833333333333333,
+    "torque_margin": 1.0,
+    "mesh_clearance": 1.0
+   },
+   "metric": {
+    "name": "direction_error_ee",
+    "mean": 0.0009988461472077291,
+    "p95": 0.002115127145302721,
+    "max": 0.0023809341916672883
+   }
+  },
+  {
+   "parts": {
+    "bearings": "C2, reduced clearance",
+    "gearbox": "Supplier A, standard"
+   },
+   "cost": 30.0,
+   "verdict": "UNDECIDED",
+   "scenarios": 300,
+   "passed": 284,
+   "invalid": 0,
+   "pass_rate": 0.9466666666666667,
+   "interval": [
+    0.9151308582251686,
+    0.9669080874809034
+   ],
+   "constraint_pass_rate": {
+    "bidirectional_positioning": 0.9466666666666667,
+    "lost_motion": 1.0,
+    "torque_margin": 1.0,
+    "mesh_clearance": 1.0
+   },
+   "metric": {
+    "name": "direction_error_ee",
+    "mean": 0.0011277244727997688,
+    "p95": 0.0020126033493165912,
+    "max": 0.0021551276376451994
+   }
+  },
+  {
+   "parts": {
+    "bearings": "C2, reduced clearance",
+    "gearbox": "Supplier B, precision"
+   },
+   "cost": 46.0,
+   "verdict": "QUALIFIES",
+   "scenarios": 300,
+   "passed": 295,
+   "invalid": 0,
+   "pass_rate": 0.9833333333333333,
+   "interval": [
+    0.9615846051669054,
+    0.9928605226493666
+   ],
+   "constraint_pass_rate": {
+    "bidirectional_positioning": 0.9833333333333333,
+    "lost_motion": 1.0,
+    "torque_margin": 1.0,
+    "mesh_clearance": 1.0
+   },
+   "metric": {
+    "name": "direction_error_ee",
+    "mean": 0.0008691455586074659,
+    "p95": 0.001882877889920433,
+    "max": 0.002109684103932243
+   }
+  },
+  {
+   "parts": {
+    "bearings": "C2, matched set",
+    "gearbox": "Supplier A, standard"
+   },
+   "cost": 36.0,
+   "verdict": "QUALIFIES",
+   "scenarios": 300,
+   "passed": 295,
+   "invalid": 0,
+   "pass_rate": 0.9833333333333333,
+   "interval": [
+    0.9615846051669054,
+    0.9928605226493666
+   ],
+   "constraint_pass_rate": {
+    "bidirectional_positioning": 0.9833333333333333,
+    "lost_motion": 1.0,
+    "torque_margin": 1.0,
+    "mesh_clearance": 1.0
+   },
+   "metric": {
+    "name": "direction_error_ee",
+    "mean": 0.0010454077627025692,
+    "p95": 0.0018957591909012253,
+    "max": 0.00209235666465218
+   }
+  },
+  {
+   "parts": {
+    "bearings": "C2, matched set",
+    "gearbox": "Supplier B, precision"
+   },
+   "cost": 52.0,
+   "verdict": "QUALIFIES",
+   "scenarios": 300,
+   "passed": 300,
+   "invalid": 0,
+   "pass_rate": 1.0,
+   "interval": [
+    0.9873570287754538,
+    1.0
+   ],
+   "constraint_pass_rate": {
+    "bidirectional_positioning": 1.0,
+    "lost_motion": 1.0,
+    "torque_margin": 1.0,
+    "mesh_clearance": 1.0
+   },
+   "metric": {
+    "name": "direction_error_ee",
+    "mean": 0.0008136326218185822,
+    "p95": 0.0017916953041806477,
+    "max": 0.0019703136732258323
+   }
+  }
+ ],
+ "slot_effects": {
+  "bearings": {
+   "mean_pass_rate": {
+    "CN, normal clearance": 0.8416666666666667,
+    "C2, reduced clearance": 0.965,
+    "C2, matched set": 0.9916666666666667
+   },
+   "compared_over": 2,
+   "spread": 0.15000000000000002
+  },
+  "gearbox": {
+   "mean_pass_rate": {
+    "Supplier A, standard": 0.9077777777777777,
+    "Supplier B, precision": 0.9577777777777777
+   },
+   "compared_over": 3,
+   "spread": 0.050000000000000044
+  }
+ },
+ "reproduce": {
+  "motionproof": "0.4.0",
+  "seed": 7,
+  "scenarios": 300,
+  "model": "NEMA17 planetary joint - reference design",
+  "model_sha256": "8edfecb9894536f79cdc7059d5c18db2ed84cba16cec43acf4687caa65d79f6f",
+  "measurement_files_sha256": {},
+  "experiment": {
+   "name": "Reference elbow, bearings and gearbox supplier",
+   "task": {
+    "payload_mass": 0.2,
+    "pre_settle": 0.25,
+    "type": "reversal",
+    "target": {
+     "shoulder": 1.5708
+    },
+    "joint": "shoulder",
+    "excursion": 0.2,
+    "move_time": 0.6,
+    "settle": 0.4
+   },
+   "sampling": {
+    "method": "monte_carlo",
+    "samples": 300,
+    "seed": 7,
+    "replicates": 1
+   },
+   "operating": {
+    "payload_mass": {
+     "type": "uniform",
+     "low": 0.0,
+     "high": 0.5
+    }
+   },
+   "constraints": [
+    {
+     "name": "bidirectional_positioning",
+     "metric": "direction_error_ee",
+     "op": "<=",
+     "limit": 0.002
+    },
+    {
+     "name": "lost_motion",
+     "metric": "lost_motion",
+     "op": "<=",
+     "limit": 0.0065
+    },
+    {
+     "name": "torque_margin",
+     "metric": "torque_utilisation_peak",
+     "op": "<=",
+     "limit": 0.8
+    },
+    {
+     "name": "mesh_clearance",
+     "metric": "min_mesh_backlash_mm",
+     "op": ">=",
+     "limit": 0.0
+    }
+   ],
+   "fixed": {}
+  }
+ },
+ "method": "Monte Carlo with common random numbers across options; Wilson 95% interval on the target pass rate; incomplete simulations count as failures; simulation results, not hardware tests"
+}

@@ -11,7 +11,7 @@
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2f6f4f"></a>
   <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3b5b92">
   <img alt="MuJoCo 3.14" src="https://img.shields.io/badge/physics-MuJoCo%203.14-555">
-  <img alt="tests" src="https://img.shields.io/badge/tests-322%20%2B%2014%20e2e-2f6f4f">
+  <img alt="tests" src="https://img.shields.io/badge/tests-331%20%2B%2014%20e2e-2f6f4f">
   <img alt="benchmarks" src="https://img.shields.io/badge/benchmarks-13%2F14%20pass-2f6f4f">
 </p>
 
@@ -117,6 +117,7 @@ All of them: [engineering limitations](docs/engineering-limitations.md),
 | | |
 |:--|:--|
 | [Features](docs/features.md) | Everything the tool does, by area |
+| [Parts choice](docs/parts-choice.md) | Cheapest bearings and gearbox that still meet the motion target |
 | [Python SDK](docs/python-sdk.md) | The same experiment from Python |
 | [Verification](docs/verification.md) | Benchmarks, tests, external validation, what is not proven |
 | [Project report](docs/project-report.md) | The whole system in one document |

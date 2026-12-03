@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+* `motionproof procure`: parts choice. Give it part options per slot (bearings, gearbox
+  supplier, ...) with costs per assembly, a budget and a motion target; it simulates every
+  affordable combination on shared seeded scenarios and reports cost, pass rate, Wilson
+  interval and a verdict (QUALIFIES, FAILS, UNDECIDED, OVER BUDGET). It recommends the
+  cheapest qualifying combination or says that none qualifies. `--batch` swaps in a
+  supplier's measured batch. Example with synthetic costs and batches in
+  `examples/procurement/`, walkthrough in docs/parts-choice.md.
+
 * README opens with a 45-second demo (`docs/images/demo.gif`): a fresh workspace, the
   64-scenario Robustness result, the failed assemblies, the replay of one reversing, and the
   1000-assembly simulation result. Recorded with `frontend/tools/record-demo.mjs` and

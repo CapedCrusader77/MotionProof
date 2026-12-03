@@ -31,7 +31,7 @@ Around that core it now has:
 | React application | 5,496 lines, 29 screens |
 | Tests | 3,373 lines, 300 tests plus 14 browser end-to-end, all passing |
 | REST API | 83 routes |
-| CLI | 55 commands |
+| CLI | 56 commands |
 | Documentation | 48 topic documents in `docs/` plus top-level guides |
 
 Everything has been verified in software against closed forms, separate methods or synthetic
@@ -278,8 +278,9 @@ On top of the results:
 
 ## 5. Interfaces
 
-* **CLI** (Typer, 55 commands in 20 top-level groups): `doctor`, `inspect`, `serve`, `model`,
-  `tolerance`, `assembly`, `manufacturing`, `experiment`, `optimise`, `calibration`, `report`,
+* **CLI** (Typer, 56 commands in 22 top-level groups): `doctor`, `inspect`, `serve`, `account`,
+  `model`, `tolerance`, `assembly`, `manufacturing`, `experiment`, `optimise`, `procure`,
+  `calibration`, `report`,
   `reference`, `scan`, `workspace`, `degradation`, `hardware`, `measurements`, `challenge`,
   `benchmark`, `external`. Invalid configuration files are reported field by
   field.
@@ -305,7 +306,7 @@ On top of the results:
 | Frontend `tsc` (application and E2E sources) and `vite build` | clean |
 | Playwright E2E against the real backend and a fresh workspace | 14 passed: sign-in checked against the server, a process batch, an adaptive experiment and a degradation projection launched from their screens, a password changed in Settings, shell, project and reference design created through the UI, all 29 screens render, the chooser opens a screen from a pick, command palette, theme persistence, bad input rejected, no horizontal overflow at 390 px |
 | API contract | no route answers 5xx to invalid input; collection routes succeed on an empty workspace |
-| CLI contract | every one of the 55 commands answers `--help` |
+| CLI contract | every one of the 56 commands answers `--help` |
 | Accounts | 10 tests: sessions required, wrong password and unknown email answer alike, throttling, no clear-text passwords or tokens stored, per-account workspaces and jobs |
 | Benchmark suite | 13 PASS, J (hardware) NOT RUN |
 | Independent cross-check | 57/57 quantities agree |

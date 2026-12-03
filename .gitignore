@@ -16,7 +16,8 @@ frontend/test-results/
 frontend/playwright-report/
 MUJOCO_LOG.TXT
 .claude/
-examples/
+examples/*
+!examples/procurement/
 frontend/e2e-results/
 /demo/
 /external_data/

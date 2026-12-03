@@ -160,6 +160,7 @@ assembly, the two poses and the design README from `out.zip`.
 | Drive-train dynamics on MuJoCo, tasks, metrics | `motionproof/simulation` | 14 analytic tests |
 | Experiments, checkpoint/resume, replay | `motionproof/experiments` | Tested |
 | Statistics, sensitivity, worst-case search, minimisation, allocation screen, comparison | `statistics`, `sensitivity`, `optimisation` | Tested |
+| Parts choice: catalogue combinations, budget, verdict from the pass-rate interval, measured-batch swap (CLI only) | `optimisation.procurement`, `motionproof procure` | Tested |
 | Calibration with holdout and identifiability warnings | `motionproof/calibration` | Tested on synthetic recordings only |
 | Reports (JSON, Markdown, CSV, PDF) | `motionproof/reporting` | Tested |
 | REST API with background jobs, SQLite workspace | `motionproof/api`, `persistence` | End-to-end test |

@@ -1,0 +1,45 @@
+# Parts choice for the reference elbow: which bearings and which gearbox supplier?
+# ALL COSTS ARE SYNTHETIC (illustrative numbers, not quotes). What each option delivers is an
+# assumption too: `distributions` replace the reference design's assumed spreads, `scales`
+# narrow them (< 1) about the same centre.
+#
+#   uv run motionproof procure examples/procurement/elbow_parts.yaml
+#
+# Batch swap (a supplier's measured batch replaces its assumed spreads):
+#   uv run motionproof procure examples/procurement/elbow_parts.yaml \
+#     --batch "gearbox/Supplier B, precision=supplier_b_batch_2.csv"
+name: Reference elbow, bearings and gearbox supplier
+costs_are_synthetic: true
+currency: synthetic cost units
+budget: 55            # per assembly
+target:
+  constraint: bidirectional_positioning   # direction error at the end effector <= 2 mm
+  min_pass: 0.95      # at least 95 % of elbows ...
+  confidence: 0.95    # ... shown by the lower end of a 95 % Wilson interval
+samples: 300
+seed: 7
+slots:
+  bearings:            # output bearing and planet bearings, by radial clearance class
+    - name: CN, normal clearance
+      cost: 4          # the reference design's assumptions, unchanged
+    - name: C2, reduced clearance
+      cost: 8
+      distributions:
+        bearing_internal_clearance: {type: uniform, low: 0.001, high: 0.009}
+        s1_planet_bearing_clearance: {type: uniform, low: 0.003, high: 0.010}
+        s2_planet_bearing_clearance: {type: uniform, low: 0.003, high: 0.010}
+    - name: C2, matched set
+      cost: 14
+      distributions:
+        bearing_internal_clearance: {type: uniform, low: 0.001, high: 0.006}
+        s1_planet_bearing_clearance: {type: uniform, low: 0.002, high: 0.006}
+        s2_planet_bearing_clearance: {type: uniform, low: 0.002, high: 0.006}
+  gearbox:
+    - name: Supplier A, standard
+      cost: 22         # the reference design's assumptions, unchanged
+    - name: Supplier B, precision
+      cost: 38
+      scales: {s1_backlash_sp: 0.6, s1_backlash_pr: 0.6, s2_backlash_sp: 0.6,
+               s2_backlash_pr: 0.6}
+      distributions:
+        output_friction: {type: uniform, low: 0.02, high: 0.06}

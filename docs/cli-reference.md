@@ -18,6 +18,7 @@ blocked); 2 usage or input error. `--home` selects the workspace.
 | `motionproof experiment compare EXP S1 S2` | Compare two scenarios |
 | `motionproof experiment export EXP SCENARIO FILE` | Self-contained scenario JSON with trace |
 | `motionproof optimise EXP METRIC [--algorithm --budget --seed --minimise]` | Worst-case search |
+| `motionproof procure OPTIONS.yaml [--batch SLOT/OPTION=batch.csv] [--samples N] [--out record.json]` | Parts choice: cheapest catalogue combination that meets a motion target in simulation, or none ([parts choice](parts-choice.md)) |
 | `motionproof calibration fit DATA.csv -c CONFIG.yaml [--holdout FILE]` | Calibration |
 | `motionproof hardware predict RIG.yaml -o PREDICTION.json [--samples --margin]` | Record the predicted lost motion of a rig test before measuring it |
 | `motionproof hardware check PREDICTION.json ANALYSIS.json...` | Apply the recorded acceptance rule to measured analyses |

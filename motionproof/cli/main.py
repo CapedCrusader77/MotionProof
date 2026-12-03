@@ -550,6 +550,96 @@ def optimise(experiment: str, metric: str, direction: str = "maximise",
     raise typer.Exit(1 if res["is_failure"] else 0)
 
 
+@app.command()
+@guard
+def procure(options_file: Path,
+            batch: Annotated[list[str] | None, typer.Option(
+                help="'SLOT/OPTION=batch.csv': use this measured batch for that option "
+                     "(path relative to the options file). Repeatable.")] = None,
+            samples: Annotated[int | None, typer.Option(help="Scenarios per option "
+                                                        "(default: the file's).")] = None,
+            budget: Annotated[float | None, typer.Option(help="Maximum cost per assembly "
+                                                         "(default: the file's).")] = None,
+            out: Annotated[Path | None, typer.Option(help="Write the full record (JSON).")] = None,
+            workers: Annotated[int | None, typer.Option(help="Worker processes.")] = None,
+            ) -> None:
+    """Parts choice: the cheapest combination of catalogue options that meets a motion target
+    in simulation, or a plain statement that none does."""
+    import json
+    import tempfile
+
+    from rich.table import Table
+
+    from motionproof.experiments.runner import ExperimentConfig, default_workers
+    from motionproof.optimisation import procurement
+    from motionproof.reference.nema17_arm import write_reference_project
+    from motionproof.services import DEMO_EXPERIMENT
+
+    raw = yaml.safe_load(options_file.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        fail("the options file must be a mapping")
+    base = options_file.parent.resolve()
+    model_path = raw.pop("model", None)
+    exp_raw = raw.pop("experiment", None) or DEMO_EXPERIMENT
+    cfg = procurement.ProcurementConfig.model_validate(raw)
+    if samples is not None:
+        cfg = cfg.model_copy(update={"samples": samples})
+    if budget is not None:
+        cfg = cfg.model_copy(update={"budget": budget})
+    for b in batch or []:
+        key, _, path = b.partition("=")
+        slot, _, name = key.partition("/")
+        opt = next((o for o in cfg.slots.get(slot, []) if o.name == name), None)
+        if opt is None or not path:
+            fail(f"--batch {b!r}: expected SLOT/OPTION=file with an option of the file")
+        else:
+            opt.measurements = path
+    experiment = ExperimentConfig.model_validate(
+        exp_raw | {"name": cfg.name, "sampling": {"method": "monte_carlo",
+                                                  "samples": cfg.samples, "seed": cfg.seed}})
+    with tempfile.TemporaryDirectory() as tmp:
+        model = _model((base / model_path).resolve() if model_path
+                       else write_reference_project(tmp))
+        n = sum(1 for _ in procurement.combinations(cfg))
+        with console.status(f"simulating {n} combinations x {cfg.samples} scenarios") as st:
+            rec = procurement.run(cfg, model, experiment, base,
+                                  workers=workers or default_workers(),
+                                  progress=lambda s: st.update(f"simulating {s}"))
+    t = cfg.target
+    label = " (SYNTHETIC)" if cfg.costs_are_synthetic else ""
+    console.print(f"[bold]{cfg.name}[/bold]\ntarget: {t.constraint} passes in at least "
+                  f"{t.min_pass:.0%} of assemblies, judged on the lower end of a "
+                  f"{t.confidence:.0%} interval; {cfg.samples} seeded scenarios per option "
+                  f"(seed {cfg.seed}); budget {cfg.budget if cfg.budget is not None else 'none'}"
+                  f" {cfg.currency}{label}")
+    table = Table()
+    for c in [*cfg.slots, f"cost{label}", "pass rate", "interval", "verdict"]:
+        table.add_column(c)
+    colour = {"QUALIFIES": "green", "FAILS": "red", "UNDECIDED": "yellow",
+              "OVER BUDGET": "dim"}
+    for r in sorted(rec["options"], key=lambda r: r["cost"]):
+        v = r["verdict"]
+        table.add_row(*r["parts"].values(), f"{r['cost']:g}",
+                      f"{r['pass_rate']:.1%}" if "pass_rate" in r else "-",
+                      f"{r['interval'][0]:.1%} to {r['interval'][1]:.1%}" if "interval" in r
+                      else "-", f"[{colour[v]}]{v}[/]")
+    console.print(table)
+    for slot, e in rec["slot_effects"].items():
+        if not e["compared_over"]:
+            console.print(f"{slot}: options not comparable (no shared partner parts in "
+                          "budget)")
+            continue
+        parts = ", ".join(f"{k} {v:.1%}" for k, v in e["mean_pass_rate"].items())
+        console.print(f"{slot}: mean pass rate by option, same partner parts "
+                      f"({e['compared_over']}): {parts}")
+    console.print(f"[bold]{rec['decision']}[/bold]")
+    console.print("Simulation results, not hardware tests.")
+    if out:
+        out.write_text(json.dumps(rec, indent=1), encoding="utf-8")
+        console.print(f"record: {out}")
+    raise typer.Exit(0 if rec["recommended"] else 1)
+
+
 @calibration_app.command("fit")
 @guard
 def calibration_fit(measurements: Path, config_file: Annotated[Path, typer.Option(
