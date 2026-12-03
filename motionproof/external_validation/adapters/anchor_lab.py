@@ -5,6 +5,11 @@ Protocol subsets
   small, medium and large amplitude, at stand positions 8, 9, 10 and 11.
 * ``so101``: the SO-101 single-joint train trials (elbow, rotation, wrist pitch, wrist roll)
   and the eight ``heldout`` trials.
+* ``g1-arm-single``: the 84 G1 arm single-joint trials (elbow, shoulder pitch, shoulder roll,
+  shoulder yaw; seven excitations; poses a, b, c), used by X11.
+
+Field names: ``<joint>/<signal>`` or ``<joint>_<signal>``; for the second form the longest
+known signal suffix wins (``elbow_command_q`` is joint ``elbow``, signal ``command_q``).
 
 Unit assumptions: Unitree and Feetech telemetry fields in this dataset are taken to be in rad,
 rad/s, N*m, A, V and degrees Celsius (converted to kelvin). The dataset card does not state
@@ -37,12 +42,33 @@ SO101_IDENT = [f"so101-sysid-50motion-train-single-joint-{j}.parquet"
 
 # field suffix -> (signal name, SI unit, conversion)
 UNITS = {"q": ("q", "rad", "none"), "actual_q": ("q", "rad", "none"),
-         "command_q": ("q_cmd", "rad", "none"), "dq": ("dq", "rad/s", "none"),
+         "command_q": ("q_cmd", "rad", "none"), "q_cmd": ("q_cmd", "rad", "none"),
+         "cmd_q": ("q_cmd", "rad", "none"), "q_des": ("q_cmd", "rad", "none"),
+         "q_desired": ("q_cmd", "rad", "none"), "desired_q": ("q_cmd", "rad", "none"),
+         "q_target": ("q_cmd", "rad", "none"), "target_q": ("q_cmd", "rad", "none"),
+         "dq": ("dq", "rad/s", "none"),
          "tau": ("tau", "N*m", "none"), "tau_abs": ("tau_abs", "N*m", "none"),
          "current": ("current", "A", "none"), "voltage": ("voltage", "V", "none"),
          "temp": ("temperature", "K", "degC + 273.15"),
          "temperature": ("temperature", "K", "degC + 273.15"),
          "is_moving": ("is_moving", "1", "none")}
+
+
+G1_ARM_RE = re.compile(r"g1-arm-single-joint-(elbow|shoulder-pitch|shoulder-roll|shoulder-yaw)-"
+                       r"(bookend|chirp|multisine|sine-sweep|slow-ramp|step|varying-amp)-"
+                       r"pose-([abc])-")
+SUBSETS = ("h1_elbow_teststand", "so101_arm_50motion", "g1_arm_single_joint")
+
+
+def split_field(field: str) -> tuple[str, str] | None:
+    """(joint, signal suffix) of a telemetry field, or None for an unknown suffix."""
+    if "/" in field:
+        joint, suffix = field.split("/", 1)
+        return (joint, suffix) if suffix in UNITS else None
+    for k in sorted(UNITS, key=len, reverse=True):
+        if field.endswith("_" + k) and len(field) > len(k) + 1:
+            return field[:-len(k) - 1], k
+    return None
 
 
 def _listing(sub: str) -> list[dict[str, Any]]:
@@ -75,11 +101,9 @@ class AnchorLab(Adapter):
 
     def remote_files(self, root: Path) -> list[RemoteFile]:
         cache = self.raw(root) / "_listing.json"
-        if cache.exists():
-            listing = json.loads(cache.read_text(encoding="utf-8"))
-        else:
-            listing = {"h1_elbow_teststand": _listing("h1_elbow_teststand"),
-                       "so101_arm_50motion": _listing("so101_arm_50motion")}
+        listing = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
+        if any(sub not in listing for sub in SUBSETS):
+            listing |= {sub: _listing(sub) for sub in SUBSETS if sub not in listing}
             cache.parent.mkdir(parents=True, exist_ok=True)
             cache.write_text(json.dumps(listing), encoding="utf-8")
         files = []
@@ -90,6 +114,8 @@ class AnchorLab(Adapter):
                     group = "h1-teststand"
                 elif sub == "so101_arm_50motion" and (name in SO101_IDENT or "-heldout-" in name):
                     group = "so101"
+                elif sub == "g1_arm_single_joint" and G1_ARM_RE.match(name):
+                    group = "g1-arm-single"
                 else:
                     continue
                 files.append(RemoteFile(f"{sub}/{name}", f"{FILE}/{e['path']}", "sha256",
@@ -102,9 +128,10 @@ class AnchorLab(Adapter):
         signals: dict[str, Signal] = {}
         t0 = min(int(tn[0]) for tn, _ in fields.values())
         for field, (tn, v) in fields.items():
-            joint, suffix = field.split("/", 1) if "/" in field else field.split("_", 1)
-            if suffix not in UNITS or suffix == "present_load_raw":
-                continue  # raw servo units without a documented SI conversion: not imported
+            parts = split_field(field)
+            if parts is None:
+                continue  # unknown suffix or raw servo units without SI conversion: not imported
+            joint, suffix = parts
             name, unit, conv = UNITS[suffix]
             keep = np.concatenate([[True], np.diff(tn) > 0])  # duplicate stamps: first kept
             vals = v[keep] + 273.15 if conv.startswith("degC") else v[keep]
@@ -115,6 +142,9 @@ class AnchorLab(Adapter):
         if m:
             cond |= {"frequency_hz": float(m.group(1).replace("p", ".")),
                      "amplitude": m.group(2), "position": int(m.group(3))}
+        g = G1_ARM_RE.match(Path(rel).name)
+        if g:
+            cond |= {"joint": g.group(1), "excitation": g.group(2), "pose": g.group(3)}
         if experiment.startswith("so101"):
             cond["split"] = "heldout" if "-heldout-" in experiment else "train"
         return Trial(self.key, experiment, rel, signals, cond, t0)

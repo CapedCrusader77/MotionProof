@@ -208,6 +208,35 @@ PROTOCOLS: dict[str, Protocol] = {
         motionproof_components=("backlash dead band", "motor-side position control with "
                                 "speed limit"),
         reproduce="motionproof external validate so101-joints"),
+    # X11 written and committed 2026-12-03 BEFORE any g1_arm_single_joint file was downloaded
+    # (only the file listing and the dataset card were read). Field names of the G1 telemetry
+    # were unknown when it was written; the adapter accepts the aliases listed in anchor_lab.py.
+    "g1-arm-servo": Protocol(
+        id="g1-arm-servo", benchmark="X11", dataset="anchor-lab",
+        title="Simulated joint response, Unitree G1 arm single-joint trials (blind test of "
+              "the X3 servo model on another robot)",
+        system="Unitree G1 humanoid arm: elbow, shoulder pitch, shoulder roll, shoulder yaw",
+        quantity="<joint>/q (rad) of the excited joint at its own sample instants; the excited "
+                 "joint is the one whose recorded command spans the largest range",
+        identification="per joint, its multisine trial in pose a (neutral)",
+        validation="per joint, its other 20 trials (bookend, chirp, multisine, sine sweep, "
+                   "slow ramp, step, varying amplitude; poses a, b, c) whose excited joint is "
+                   "the identification trial's and whose command spans >= 0.1 rad",
+        unused="trials whose command spans < 0.1 rad or whose excited joint differs; "
+               "g1_arm_multijoint, G1 legs, H1 groups",
+        baseline="B0 per joint: q = command held between samples + constant offset fitted on "
+                 "identification (as X3)",
+        model="X3 unchanged: second-order position loop (wn, zeta) with velocity limit vmax "
+              "through a dead band b, plus offset; same bounds, start values and 1 ms step; "
+              "fitted per joint on its identification trial only. Gravity, pose and joint "
+              "coupling are NOT modelled",
+        acceptance="per joint: pooled validation RMSE(model) <= 0.6 x pooled validation "
+                   "RMSE(B0); X11 passes if every joint with at least one validation trial "
+                   "passes and at least one joint has one. If the trials record no commanded "
+                   "position, X11 is INSUFFICIENT DATA",
+        motionproof_components=("motor-side position control with speed limit",
+                                "backlash dead band"),
+        reproduce="motionproof external validate g1-arm-servo"),
     "kuka-inverse": Protocol(
         id="kuka-inverse", benchmark="X4-v1", dataset="kuka-kr300",
         title="Inverse dynamics per axis, KUKA KR300 R2500 ultra SE",

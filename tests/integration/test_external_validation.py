@@ -195,9 +195,35 @@ def test_runs_are_recorded_reproducibly_with_provenance(tmp_path: Path) -> None:
 def test_missing_data_is_not_run_and_tcp_is_insufficient(tmp_path: Path) -> None:
     for pid in ("h1-friction", "so101-tracking", "kuka-inverse", "kuka-inverse-v2",
                 "nist-tracking", "nist-tracking-v2", "transmission-error-v4",
-                "transmission-error-axis1", "nist-dynamics", "so101-joints"):
+                "transmission-error-axis1", "nist-dynamics", "so101-joints", "g1-arm-servo"):
         assert runs.run(pid, tmp_path)["status"] == "NOT RUN"
     assert runs.run("nist-tcp", tmp_path)["status"] == "INSUFFICIENT DATA"
+
+
+def test_field_names_split_on_the_longest_known_suffix() -> None:
+    from motionproof.external_validation.adapters.anchor_lab import G1_ARM_RE, split_field
+
+    assert split_field("elbow/actual_q") == ("elbow", "actual_q")
+    assert split_field("elbow_q") == ("elbow", "q")
+    assert split_field("elbow_dq") == ("elbow", "dq")
+    assert split_field("left_elbow_command_q") == ("left_elbow", "command_q")
+    assert split_field("left_elbow_tau_abs") == ("left_elbow", "tau_abs")
+    assert split_field("elbow/present_load_raw") is None
+    assert split_field("kp") is None
+    g = G1_ARM_RE.match("g1-arm-single-joint-shoulder-pitch-sine-sweep-pose-b-forward-x.parquet")
+    assert g is not None and g.groups() == ("shoulder-pitch", "sine-sweep", "b")
+
+
+def test_excited_joint_is_the_largest_command_span() -> None:
+    from motionproof.external_validation.schemas.trial import Trial
+
+    t = np.linspace(0, 1, 50)
+    sig = {f"{j}/{k}": Signal(f"{j}/{k}", a * np.sin(t), "rad", k, "none", t)
+           for j, a in (("a", 0.2), ("b", 0.9), ("c", 2.0)) for k in ("q", "q_cmd")}
+    del sig["c/q"]  # c has no measured position, so it cannot be the excited joint
+    tr = Trial("anchor-lab", "x", "x.parquet", sig, {}, 0)
+    j = runs.excited_joint(tr)
+    assert j is not None and j[0] == "b" and j[1] == pytest.approx(0.9 * np.sin(1.0))
 
 
 def test_joint_friction_fit_recovers_known_parameters() -> None:

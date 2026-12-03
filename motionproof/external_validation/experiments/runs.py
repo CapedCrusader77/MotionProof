@@ -407,7 +407,16 @@ def validate_so101_tracking(root: Path, pid: str = "so101-tracking", joint: str 
                 "reason": f"no heldout trial excites the {joint} joint"}
         return out
     check_disjoint([ident.trial_id], [t.trial_id for t, _ in valid])
-    di = _so101_series(ident, joint)
+    return out | _servo_validation(ident, valid, unused, joint, _so101_series)
+
+
+def _servo_validation(ident: Trial, valid: list[tuple[Trial, float]],
+                      unused: list[tuple[Trial, float]], joint: str,
+                      series: Callable[[Trial, str], dict[str, np.ndarray]]
+                      ) -> dict[str, Any]:
+    """X3 servo model: fit on ``ident``, simulate every ``valid`` trial from its recorded
+    command, compare with B0 (command held + identification offset). Shared by X3, X10, X11."""
+    di = series(ident, joint)
 
     def resid(p: np.ndarray) -> np.ndarray:
         return np.asarray(_servo_sim(p, di["t"], di["t_cmd"], di["cmd"], di["q"][0]) - di["q"])
@@ -428,7 +437,7 @@ def validate_so101_tracking(root: Path, pid: str = "so101-tracking", joint: str 
     per: dict[str, Any] = {}
     first = None
     for tr, span in valid:
-        d = _so101_series(tr, joint)
+        d = series(tr, joint)
         m = _servo_sim(fit.x, d["t"], d["t_cmd"], d["cmd"], d["q"][0])
         bl = baseline(d)
         per[tr.trial_id] = {"command_span_rad": span, "model": errors(d["q"], m)["rmse"],
@@ -443,7 +452,7 @@ def validate_so101_tracking(root: Path, pid: str = "so101-tracking", joint: str 
     ok = em["rmse"] <= 0.6 * eb["rmse"]
     assert first is not None
     d, m, bl, tid = first
-    out |= {
+    return {
         "status": _status(ok),
         "files_used": [ident.source_file] + [t.source_file for t, _ in valid + unused],
         "identification_trials": [ident.trial_id],
@@ -473,7 +482,6 @@ def validate_so101_tracking(root: Path, pid: str = "so101-tracking", joint: str 
                     + [evidence("EXTERNAL_VALIDATION", "anchor-lab", t.trial_id, "validation",
                                 "simulated response to the recorded command") for t, _ in valid],
     }
-    return out
 
 
 SO101_BLIND_JOINTS = {"rotation": "single-joint-rotation",
@@ -506,6 +514,83 @@ def validate_so101_joints(root: Path) -> dict[str, Any]:
             "details": ["Blind: protocol committed before the single-joint identification "
                         "trials of these joints were downloaded and before any fit to them; "
                         "the model is X3's, unchanged."],
+            "evidence": [e for r in evaluated.values() for e in r.get("evidence", [])]}
+    return out
+
+
+G1_ARM_JOINTS = ("elbow", "shoulder-pitch", "shoulder-roll", "shoulder-yaw")
+
+
+def excited_joint(tr: Trial) -> tuple[str, float] | None:
+    """The joint whose command spans the largest range, among joints that record both
+    ``q`` and ``q_cmd``; with that span (rad). None if no joint records both."""
+    spans = {n.rsplit("/", 1)[0]: float(np.ptp(sig.values)) for n, sig in tr.signals.items()
+             if n.endswith("/q_cmd") and f"{n.rsplit('/', 1)[0]}/q" in tr.signals}
+    if not spans:
+        return None
+    j = max(spans, key=lambda k: spans[k])
+    return j, spans[j]
+
+
+def validate_g1_arm_joint(root: Path, name: str) -> dict[str, Any]:
+    """X11, one G1 arm joint: the X3 servo model fitted on that joint's multisine trial in
+    pose a, simulated on its other single-joint trials."""
+    pid = "g1-arm-servo"
+    out = _base(pid)
+    a = ADAPTERS["anchor-lab"]
+    have = sorted(r for r in a.available(root)
+                  if r.startswith(f"g1_arm_single_joint/g1-arm-single-joint-{name}-"))
+    ident_rel = [r for r in have if f"-{name}-multisine-pose-a-" in r]
+    if not ident_rel:
+        return _not_imported(pid, f"anchor-lab g1-arm-single ({name})")
+    ident = _trials("anchor-lab", root, ident_rel[:1])[0]
+    ej = excited_joint(ident)
+    if ej is None:
+        out |= {"status": "INSUFFICIENT DATA",
+                "reason": "no joint records both a measured and a commanded position"}
+        return out
+    joint = ej[0]
+    valid: list[tuple[Trial, float]] = []
+    unused: list[tuple[Trial, float]] = []
+    other: dict[str, str] = {}
+    for tr in _trials("anchor-lab", root, [r for r in have if r != ident_rel[0]]):
+        e = excited_joint(tr)
+        if e is None or e[0] != joint:
+            other[tr.trial_id] = f"excited joint {e[0] if e else None} is not {joint}"
+            continue
+        (valid if e[1] >= 0.1 else unused).append((tr, e[1]))
+    if not valid:
+        out |= {"status": "INSUFFICIENT DATA",
+                "reason": f"no validation trial excites {joint} by >= 0.1 rad"}
+        return out
+    check_disjoint([ident.trial_id], [t.trial_id for t, _ in valid])
+    r = _servo_validation(ident, valid, unused, joint, _so101_series)
+    r["unused_trials"] |= other
+    return out | r | {"field_joint": joint}
+
+
+def validate_g1_arm_servo(root: Path) -> dict[str, Any]:
+    """X11: blind test of the X3 servo model, unchanged, on four Unitree G1 arm joints."""
+    pid = "g1-arm-servo"
+    out = _base(pid)
+    joints = dict(zip(G1_ARM_JOINTS, parallel_map(
+        validate_g1_arm_joint, [(root, j) for j in G1_ARM_JOINTS]), strict=True))
+    if all(r["status"] == "NOT RUN" for r in joints.values()):
+        return _not_imported(pid, "anchor-lab g1-arm-single")
+    evaluated = {j: r for j, r in joints.items() if "metrics" in r}
+    ok = bool(evaluated) and all(r["status"] == "PASS" for r in evaluated.values())
+    keep = ("status", "reason", "field_joint", "metrics", "rmse_ratio_model_to_baseline",
+            "fit", "identification_trials", "validation_trials", "unused_trials",
+            "validation_by_trial")
+    out |= {"status": _status(ok) if evaluated else "INSUFFICIENT DATA",
+            "joints": {j: {k: r[k] for k in keep if k in r} for j, r in joints.items()},
+            "files_used": sorted({f for r in joints.values() for f in r.get("files_used", [])}),
+            "identification_trials": [t for r in evaluated.values()
+                                      for t in r["identification_trials"]],
+            "validation_trials": sorted({t for r in evaluated.values()
+                                         for t in r["validation_trials"]}),
+            "details": ["Blind: protocol and code committed before any G1 file was "
+                        "downloaded; the model and fit are X3's, unchanged."],
             "evidence": [e for r in evaluated.values() for e in r.get("evidence", [])]}
     return out
 
@@ -871,6 +956,7 @@ VALIDATIONS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "h1-friction": validate_h1_friction,
     "so101-tracking": validate_so101_tracking,
     "so101-joints": validate_so101_joints,
+    "g1-arm-servo": validate_g1_arm_servo,
     "kuka-inverse": validate_kuka_inverse,
     "kuka-inverse-v2": lambda root: validate_kuka_inverse(root, "kuka-inverse-v2",
                                                           coupled=True),

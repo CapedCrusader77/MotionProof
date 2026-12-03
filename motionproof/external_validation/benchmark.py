@@ -18,7 +18,7 @@ from motionproof.external_validation.experiments.runs import run
 from motionproof.external_validation.reports.record import list_runs, save
 
 # protocols that spread their own work over processes: run in this process, not in a worker
-_PARALLEL_INSIDE = {"so101-joints"}
+_PARALLEL_INSIDE = {"so101-joints", "g1-arm-servo"}
 
 
 def run_all(root: Path) -> list[dict[str, Any]]:
