@@ -107,7 +107,12 @@ export function BuilderScreen() {
             {step === 0 && <div className="col">
               <Field label="Experiment name"><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Reversal robustness, baseline tolerances" /></Field>
               <dl className="kv"><dt>Model</dt><dd>{m.name}</dd><dt>Model fingerprint</dt><dd>{m.fingerprint}</dd><dt>Fidelity</dt><dd>{m.spec.fidelity}</dd>
-                <dt>Driven joints</dt><dd>{driven.join(", ") || "none"}</dd><dt>Geometry</dt><dd>{m.spec.synthetic ? "synthetic reference design" : m.source_file ?? m.kind}</dd></dl>
+                <dt>Driven joints</dt><dd>{driven.join(", ") || "none"}</dd>
+                <dt>Drives</dt><dd>{driven.map((j) => { const d = m.spec.drives[j]; const c = d.controller;
+                  const parts = [c.kind === "stepper" ? "open-loop stepper" : c.feedback === "output" ? "servo, output encoder" : "servo, motor encoder",
+                    d.static_friction != null && d.static_friction > d.friction ? "breakaway friction" : null, d.limits ? "end stops" : null,
+                    d.motor.torque_constant ? "electrical motor" : null].filter(Boolean);
+                  return `${j}: ${parts.join(", ")}`; }).join("; ") || "none"}</dd><dt>Geometry</dt><dd>{m.spec.synthetic ? "synthetic reference design" : m.source_file ?? m.kind}</dd></dl>
               <Alert kind="info">The experiment stores a frozen snapshot of this model and its tolerances. Later edits do not change it.</Alert></div>}
             {step === 1 && <Load state={tols}>{(t) => t.tolerances.length === 0 ? <Empty title="No tolerances defined" action={<button className="btn" onClick={() => go("tolerances")}>Open Manufacturing</button>} /> : (
               <div className="table-wrap" style={{ maxHeight: 420 }}><table className="grid"><thead><tr><th>Tolerance</th><th className="num">Lower limit</th><th className="num">Upper limit</th><th>Unit</th><th>Distribution</th><th className="num">Mean</th><th className="num">Std</th><th>Confidence</th></tr></thead><tbody>

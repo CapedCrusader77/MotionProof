@@ -122,9 +122,9 @@ export default function App() {
       <header className="topbar">
         <div className="crumbs">
           <span>{project.data?.name ?? "No project"}</span>
-          {model && <><span>/</span><span>{model.name}</span>{model.synthetic ? <Badge kind="warn" title="Generated reference geometry, not user hardware">synthetic</Badge> : null}</>}
-          {experiment && <><span>/</span><span>{experiment.name}</span></>}
-          <span>/</span><b>{label}</b>
+          {model && <><span className="sep">/</span><span>{model.name}</span>{model.synthetic ? <Badge kind="warn" title="Generated reference geometry, not user hardware">synthetic</Badge> : null}</>}
+          {experiment && <><span className="sep">/</span><span>{experiment.name}</span></>}
+          <span className="sep">/</span><b>{label}</b>
         </div>
         <span className="spacer" />
         {project.data && project.data.models.length > 0 && (

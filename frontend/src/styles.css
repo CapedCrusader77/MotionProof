@@ -53,7 +53,11 @@ a { color: var(--accent); }
 .nav-foot { margin-top: auto; border-top: 1px solid var(--border); }
 .topbar { display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--surface); border-bottom: 1px solid var(--border); min-width: 0; }
 .crumbs { display: flex; align-items: center; gap: 6px; color: var(--muted); min-width: 0; white-space: nowrap; overflow: hidden; }
-.crumbs b { color: var(--text); font-weight: 600; }
+.crumbs b { color: var(--text); font-weight: 600; flex-shrink: 0; }
+/* long project, model and experiment names give way first; the current screen stays readable */
+.crumbs > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
+.crumbs > span.badge, .crumbs > span.sep { flex-shrink: 0; }
+.crumbs > span:first-child { flex-shrink: 0; max-width: 160px; }
 .topbar .spacer { flex: 1; }
 .main { overflow: auto; min-width: 0; min-height: 0; }
 .page { padding: 12px; display: flex; flex-direction: column; gap: 12px; min-height: 100%; }
