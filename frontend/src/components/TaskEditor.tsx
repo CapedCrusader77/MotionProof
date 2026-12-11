@@ -1,5 +1,5 @@
 import type { Task } from "../lib/types";
-import { Field, Num } from "./ui";
+import { Field, Num, fmt } from "./ui";
 
 export const TASK_LABEL: Record<Task["type"], string> = {
   point_to_point: "Point-to-point move", reversal: "Joint reversal (lost motion)", static_hold: "Static payload hold",
@@ -70,7 +70,8 @@ export function TaskEditor({ task, joints, onChange }: { task: Task; joints: str
         {angle("Amplitude", task.amplitude ?? 0.005, (v) => onChange({ ...task, amplitude: v }))}
         <Field label="Cycles per frequency" hint="The second half is fitted; more cycles for lightly damped resonances">
           <Num value={task.cycles ?? 12} min={4} max={60} step={1} onChange={(v) => onChange({ ...task, cycles: Math.round(v) })} /></Field>
-        <Field label="Frequencies (Hz, increasing)" wide>
+        <Field label="Frequencies (Hz, increasing)" wide
+          hint={`${fmt((task.frequencies ?? []).reduce((a, f) => a + (task.cycles ?? 12) / f, 0) + 0.45, 3)} s of simulated time; the lowest frequency costs the most`}>
           <input className="input mono" key={task.joint} defaultValue={(task.frequencies ?? []).join(", ")}
             onBlur={(e) => { const vals = e.target.value.split(/[,\s]+/).filter(Boolean).map(Number).filter((v) => Number.isFinite(v) && v > 0);
               const inc = [...new Set(vals)].sort((a, b) => a - b); if (inc.length >= 2) onChange({ ...task, frequencies: inc }); }} /></Field></>}
