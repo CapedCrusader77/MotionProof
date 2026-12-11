@@ -17,7 +17,7 @@ Updated 2026-11-15. Version 0.3.0 (advanced upgrade).
 | `motionproof model simulate` | Done | CLI test | |
 
 Every option is off by default; a model that does not use them gives bit-identical results
-(test), and the published benchmarks are unchanged.
+(test); a fresh benchmark run gives the published outcome, 13 PASS and J NOT RUN.
 
 ## Accounts, interface and reproducibility round (unreleased)
 
