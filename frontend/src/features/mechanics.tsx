@@ -301,9 +301,9 @@ export function MechanicsScreen() {
             <Panel title="Task simulation on the nominal assembly" actions={<>
               {dirty && <span className="small muted">Runs your unsaved edits (nothing is saved)</span>}
               <button className="btn primary small" disabled={running} onClick={run}><Play />{running ? "Simulating…" : "Run task"}</button></>}>
-              <div className="row">
-                <div style={{ width: 330, flex: "none" }}><TaskEditor task={task} joints={driven} onChange={setTask} /></div>
-                <div className="grow">
+              <div className="task-run">
+                <div className="task-run-editor"><TaskEditor task={task} joints={driven} onChange={setTask} /></div>
+                <div className="task-run-result">
                   {!result ? <Empty title="Not simulated yet">Run the task to see joint motion, torque demand and positioning error of the nominal design.</Empty>
                     : !result.valid ? <Alert kind="bad">The simulation is invalid: {result.message}</Alert> : (<>
                       <div className="grid4" style={{ marginBottom: 8 }}>
