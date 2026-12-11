@@ -73,3 +73,16 @@ def test_bad_drive_input_is_refused(setup) -> None:  # type: ignore[no-untyped-d
     assert "lower < upper" in r.text
     r = configure(client, mid, drives, controller={"kind": "hydraulic"})
     assert 400 <= r.status_code < 500
+
+
+def test_new_metrics_have_failure_categories() -> None:
+    from motionproof.experiments.runner import Constraint
+
+    def cat(metric: str) -> str:
+        return Constraint(name="c", metric=metric, op="<=", limit=1.0).category
+
+    assert cat("steps_lost") == "step_loss"
+    assert cat("end_stop_hits") == "end_stop"
+    assert cat("winding_temperature_rise") == "thermal"
+    assert cat("frf_gain_peak") == "dynamics"
+    assert cat("lost_motion") == "backlash"  # unchanged

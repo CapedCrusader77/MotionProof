@@ -4,7 +4,8 @@
 |---|---|
 | **Import** | STEP, STL, OBJ, URDF, MJCF; cylinder detection on STEP solids; exact B-rep fit measurement |
 | **Tolerances** | six distributions, Gaussian-copula correlation, five sampling designs, Cp/Cpk, stack-ups |
-| **Dynamics** | MuJoCo multibody plus motor torque-speed limit, gearbox backlash, stiffness, efficiency and friction |
+| **Dynamics** | MuJoCo multibody plus motor torque-speed limit, gearbox backlash, stiffness, efficiency and friction; optional breakaway (Stribeck) friction, open-loop stepper with step loss, output encoder (dual loop), encoder resolution, end stops, back-EMF limit with current, copper loss and winding temperature rise ([details](dynamic-simulation.md#optional-drive-physics)) |
+| **Tasks** | point-to-point, reversal (lost motion), static hold, repeated cycles, workspace sweep, frequency response (stepped sine: bandwidth, resonance, Bode plot) |
 | **Experiments** | immutable manifests, checkpoint and resume, bit-exact replay of any scenario |
 | **Analysis** | Wilson and Clopper-Pearson intervals, Spearman/regression/Sobol sensitivity, worst-case search, root cause by counterfactual rerun |
 | **Optimisation** | Engineering Challenge: least-cost tolerances under a verified reliability bound, with a yield (scrap) cost model; [parts choice](parts-choice.md): cheapest catalogue combination (bearing grade, gearbox supplier, ...) that meets a motion target, or none |
