@@ -130,6 +130,7 @@ All of them: [engineering limitations](docs/engineering-limitations.md),
 |:--|:--|
 | [Features](docs/features.md) | Everything the tool does, by area |
 | [Parts choice](docs/parts-choice.md) | Cheapest bearings and gearbox that still meet the motion target |
+| [Drive options](docs/dynamic-simulation.md#optional-drive-physics) | Steppers that lose steps, output encoders, friction, end stops, motor heating, frequency response ([worked example](examples/drive_options/results.md)) |
 | [Python SDK](docs/python-sdk.md) | The same experiment from Python |
 | [Verification](docs/verification.md) | Benchmarks, tests, external validation, what is not proven |
 | [Project report](docs/project-report.md) | The whole system in one document |
