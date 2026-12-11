@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Download, Play, Save } from "lucide-react";
 import { api } from "../lib/api";
 import { useModel } from "../hooks/useModel";
+import { useAsync } from "../hooks/useAsync";
 import { useApp } from "../stores/app";
 import type { Drive, SimResult, Task } from "../lib/types";
 import type { Controller } from "../lib/types";
@@ -121,6 +122,8 @@ export function MechanicsScreen() {
   const [drive, setDrive] = useState<Drive | null>(null);
   const [task, setTask] = useState<Task | null>(null);
   const [result, setResult] = useState<SimResult | null>(null);
+  // readiness of the saved drives: settings the simulation ignores or clamps are named there
+  const readiness = useAsync(modelId ? () => api.validateModel(modelId) : null, [modelId, model.data?.fingerprint]);
   const [runLabel, setRunLabel] = useState("");
   const lastType = useRef<string>("");
   const [previous, setPrevious] = useState<{ result: SimResult; label: string; type: string } | null>(null);
@@ -296,6 +299,8 @@ export function MechanicsScreen() {
               </div>
               {drive.limits && drive.limits[0] >= drive.limits[1] && <Alert kind="bad">The lower end stop must be below the upper one.</Alert>}
               {drive.static_friction != null && drive.static_friction < drive.friction && <Alert kind="warn">Breakaway friction below Coulomb friction is raised to the Coulomb level in the simulation.</Alert>}
+              {(readiness.data?.checks ?? []).filter((k) => k.area === "mechanics" && k.status !== "ok" && active && k.message.startsWith(`${active}:`)).map((k) => (
+                <Alert key={k.message} kind={k.status === "warning" ? "warn" : "info"}>Saved model: {k.message.slice(active!.length + 2)}</Alert>))}
             </Panel>)}
           {drive && task && (
             <Panel title="Task simulation on the nominal assembly" actions={<>
