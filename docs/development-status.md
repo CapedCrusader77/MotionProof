@@ -2,6 +2,23 @@
 
 Updated 2026-11-15. Version 0.3.0 (advanced upgrade).
 
+## Drive physics and what-if round (unreleased)
+
+| Item | State | Evidence | Limits |
+|---|---|---|---|
+| Breakaway (Stribeck) and load-dependent bearing friction | Done | tests/physics/test_drive_options.py: lost motion between `2 fc / k` and `2 fs / k`; radial load `m g` to 1e-6 and lost motion `b + 2 a m g / k` within 1 % | no pre-sliding displacement |
+| Open-loop stepper: load angle, step loss, cogging, microsteps, inductive roll-off | Done | holding sag and cogging equilibrium within 0.1 % of closed form; overload loses multiples of 4 full steps; fast moves lose steps only with inductance | no current phase lag, no driver mid-band resonance |
+| Output encoder (dual loop) with anti-windup; encoder resolution | Done | lost motion below 1 % of backlash; gravity windup removed; settles within one encoder quantum; no run-away under a 6 kg saturated move | outer loop is a plain integrator |
+| End stops; electrical motor (back EMF, current, copper loss, winding temperature rise) | Done | end stop holds travel; `kt (V - kt w) / R`; `I = m g L / (N kt)` and `R I^2` within 5 % | steady-state temperature only |
+| Frequency-response task (stepped sine, Bode plot) | Done | gain matches the two-mass transfer function within 3 % (6 % at the 24 Hz resonance) | amplitude dependent with backlash, friction or saturation (the screen warns) |
+| What-if task runs and run comparison; trace CSV | Done | `POST /tasks` with `drives` saves nothing (API test); E2E runs a what-if stepper and a frequency response | |
+| Parts choice with drive options | Done | an output encoder option raises the pass rate (test); example: normal bearings + standard gearbox + output encoder is the cheapest qualifier with the synthetic costs | costs synthetic |
+| Readiness names ignored or clamped drive settings; reports list drive trains | Done | tests in test_drive_options_api.py and test_end_to_end_api.py | |
+| `motionproof model simulate` | Done | CLI test | |
+
+Every option is off by default; a model that does not use them gives bit-identical results
+(test), and the published benchmarks are unchanged.
+
 ## Accounts, interface and reproducibility round (unreleased)
 
 | Item | State | Evidence | Limits |
