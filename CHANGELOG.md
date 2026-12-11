@@ -8,12 +8,12 @@
   lags by its load angle, feels cogging (`detent_torque`) and the driver's microstep resolution (`microsteps`), loses torque
   at speed through its winding time constant (`winding_inductance`) and loses whole electrical cycles under overload (`controller.kind:
   stepper`, metrics `steps_lost` and `stepper_load_angle_peak`, trace `load_angle`); an output
-  encoder with a dual-loop set-point trim that corrects backlash and windup at rest
+  encoder with a dual-loop set-point trim (with anti-windup) that corrects backlash and windup at rest
   (`controller.feedback: output`); encoder quantisation (`encoder_counts`); and mechanical end
   stops (`limits`, metrics `end_stop_hits` and `end_stop_impact_speed`); an electrical motor
   model, where torque constant, resistance and supply voltage add a back-EMF torque limit and
   the metrics `current_peak`, `copper_loss_mean` and, with a thermal resistance,
-  `winding_temperature_rise`. Nineteen closed-form tests
+  `winding_temperature_rise`. Twenty closed-form tests
   in `tests/physics/test_drive_options.py`; see docs/dynamic-simulation.md.
 * Frequency-response task (stepped sine): closed-loop gain and phase per frequency, with
   bandwidth, resonance frequency and peak gain as metrics, a Bode plot on the Mechanical model

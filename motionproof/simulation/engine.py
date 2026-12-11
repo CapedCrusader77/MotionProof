@@ -447,8 +447,10 @@ class Engine:
                     # torque and its own friction, so within its torque limit the rotor follows
                     # its set point. With the sensor on the motor, lost motion in the gearbox is
                     # not corrected; an output sensor trims the set point (dual loop).
+                    step_trim = 0.0
                     if d.output_feedback:
-                        d.trim += dt * d.k_outer * (q_cmd[i] - d.sense(th_o))
+                        step_trim = dt * d.k_outer * (q_cmd[i] - d.sense(th_o))
+                        d.trim += step_trim
                         err = q_cmd[i] + d.trim - d.th_r
                     else:
                         err = q_cmd[i] - d.sense(d.th_r)
@@ -456,6 +458,10 @@ class Engine:
                     tau_m = min(max(want, -avail), avail)
                     if tau_m != want:
                         saturated += 1
+                        # anti-windup: the output loop does not integrate further into a
+                        # torque limit the motor is already at
+                        if step_trim * (want - tau_m) > 0.0:
+                            d.trim -= step_trim
                 if not d.stepper:
                     d.w_r += dt * (tau_m - tau_c - fric_m) / d.j_rotor
                     d.th_r += dt * d.w_r

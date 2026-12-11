@@ -295,3 +295,16 @@ def test_microsteps_quantise_the_stepper_position(drive) -> None:  # type: ignor
     res = drive(gravity=False, controller={"kind": "stepper", "microsteps": 4}).simulate(
         StaticHold(pose={"j": q}, duration=0.6))
     assert res.measurements[-1]["motor"]["j"] == pytest.approx(10 * step, rel=1e-5)
+
+
+def test_output_loop_does_not_wind_up_into_the_torque_limit(drive) -> None:  # type: ignore[no-untyped-def]
+    """A heavy payload keeps the motor at its torque limit for most of a fast move. Without
+    anti-windup the output loop's trim kept integrating and the arm ran away (5.7 rad
+    overshoot); with conditional integration it settles near the target."""
+    res = drive(drive={}, controller={"feedback": "output", "outer_bandwidth": 20.0},
+                backlash=0.01).simulate(PointToPoint(start={"j": -0.5}, target={"j": 0.5},
+                                                     duration=0.4, settle=1.0,
+                                                     payload_mass=6.0))
+    assert res.valid and res.metrics["saturated_fraction"] > 0.5
+    assert max(res.trace["q_out"]) - 0.5 < 0.2
+    assert abs(res.measurements[-1]["angle_error"]["j"]) < 0.05
