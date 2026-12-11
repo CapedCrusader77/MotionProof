@@ -170,7 +170,7 @@ s   = gap − clip(gap, −b/2, +b/2)       engaged deflection (zero inside the 
 
 * Mesh losses `(1 − η)·|τ|` and output friction act through MuJoCo's friction constraint, so
   stiction exists.
-* The motor runs PD position control on the motor side with load feedforward, limited by the
+* By default the motor runs PD position control on the motor side with load feedforward, limited by the
   torque-speed curve. Lost motion is therefore not corrected, as with a stepper or a motor-side
   encoder.
 * Joints that are not driven are locked with a zero-width range.
