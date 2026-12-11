@@ -7,7 +7,7 @@ Updated 2026-11-15. Version 0.3.0 (advanced upgrade).
 | Item | State | Evidence | Limits |
 |---|---|---|---|
 | Breakaway (Stribeck) and load-dependent bearing friction | Done | tests/physics/test_drive_options.py: lost motion between `2 fc / k` and `2 fs / k`; radial load `m g` to 1e-6 and lost motion `b + 2 a m g / k` within 1 % | no pre-sliding displacement |
-| Open-loop stepper: load angle, step loss, cogging, microsteps, inductive roll-off | Done | holding sag and cogging equilibrium within 0.1 % of closed form; overload loses multiples of 4 full steps; fast moves lose steps only with inductance | no current phase lag, no driver mid-band resonance |
+| Open-loop stepper: load angle, step loss, cogging, microsteps, inductive roll-off | Done | holding sag and cogging equilibrium within 0.1 % of closed form; overload loses multiples of 4 full steps; fast moves lose steps only with inductance; at speed the rotor trails by the current lag (within 8 %) | first-order current lag only; no driver mid-band resonance |
 | Output encoder (dual loop) with anti-windup; encoder resolution | Done | lost motion below 1 % of backlash; gravity windup removed; settles within one encoder quantum; no run-away under a 6 kg saturated move | outer loop is a plain integrator |
 | End stops; electrical motor (back EMF, current, copper loss, winding temperature rise) | Done | end stop holds travel; `kt (V - kt w) / R`; `I = m g L / (N kt)` and `R I^2` within 5 % | steady-state temperature only |
 | Frequency-response task (stepped sine, Bode plot) | Done | gain matches the two-mass transfer function within 3 % (6 % at the 24 Hz resonance) | amplitude dependent with backlash, friction or saturation (the screen warns) |
