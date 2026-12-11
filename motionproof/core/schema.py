@@ -347,6 +347,10 @@ class Controller(_Model):
     pole_pairs: int = Field(default=50, gt=0, description="stepper rotor teeth (50 = 1.8 deg)")
     stepper_damping_ratio: float = Field(
         default=0.15, ge=0, description="electrical and mechanical damping of the stepper mode")
+    detent_torque: float = Field(
+        default=0.0, ge=0,
+        description="stepper cogging torque amplitude at the motor shaft, N*m (period: one "
+                    "full step)")
 
 
 class JointDrive(_Model):

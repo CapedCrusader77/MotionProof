@@ -5,14 +5,14 @@
 * Optional drive physics, each off by default (existing models give bit-identical results):
   breakaway friction with a Stribeck fall to Coulomb friction (`static_friction`,
   `stribeck_velocity`, and the effect target `static_friction`); an open-loop stepper that
-  lags by its load angle and loses whole electrical cycles under overload (`controller.kind:
+  lags by its load angle, feels cogging (`detent_torque`) and loses whole electrical cycles under overload (`controller.kind:
   stepper`, metrics `steps_lost` and `stepper_load_angle_peak`, trace `load_angle`); an output
   encoder with a dual-loop set-point trim that corrects backlash and windup at rest
   (`controller.feedback: output`); encoder quantisation (`encoder_counts`); and mechanical end
   stops (`limits`, metrics `end_stop_hits` and `end_stop_impact_speed`); an electrical motor
   model, where torque constant, resistance and supply voltage add a back-EMF torque limit and
   the metrics `current_peak`, `copper_loss_mean` and, with a thermal resistance,
-  `winding_temperature_rise`. Thirteen closed-form tests
+  `winding_temperature_rise`. Fourteen closed-form tests
   in `tests/physics/test_drive_options.py`; see docs/dynamic-simulation.md.
 * Frequency-response task (stepped sine): closed-loop gain and phase per frequency, with
   bandwidth, resonance frequency and peak gain as metrics, a Bode plot on the Mechanical model

@@ -64,7 +64,7 @@ export interface Gearbox {
 export interface Controller {
   kind?: "servo" | "stepper"; bandwidth: number; kp?: number | null; kd?: number | null;
   feedback?: "motor" | "output"; outer_bandwidth?: number | null; encoder_counts?: number | null;
-  pole_pairs?: number; stepper_damping_ratio?: number;
+  pole_pairs?: number; stepper_damping_ratio?: number; detent_torque?: number;
 }
 export interface Drive {
   motor: Motor; gearbox: Gearbox; controller: Controller;

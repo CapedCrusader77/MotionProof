@@ -192,3 +192,23 @@ def test_frequency_response_rejects_unordered_frequencies(drive) -> None:  # typ
     task = FrequencyResponse(pose={"j": 0.0}, joint="j", frequencies=[4.0, 2.0])
     with pytest.raises(ValueError, match="increasing"):
         drive(gravity=False).simulate(task)
+
+
+def test_stepper_detent_torque_pulls_microsteps_towards_full_steps(drive) -> None:  # type: ignore[no-untyped-def]
+    """No gravity, no friction. Commanded an eighth of an electrical cycle past a detent, the
+    rotor settles where the field torque balances cogging:
+    N T sin(pN (q - th)) = N Td sin(4 pN th)."""
+    from scipy.optimize import brentq
+
+    detent = 0.2  # N*m at the motor, a tenth of the holding torque
+    elec = POLE_PAIRS * RATIO
+    q = math.pi / (8 * elec)  # where cogging torque is largest
+    res = drive(gravity=False, controller={"kind": "stepper", "detent_torque": detent}).simulate(
+        StaticHold(pose={"j": q}, duration=1.0))
+    assert res.valid
+    th = brentq(lambda x: PEAK * math.sin(elec * (q - x)) - detent * math.sin(4 * elec * x),
+                0.0, q)
+    assert res.measurements[-1]["motor"]["j"] == pytest.approx(th, rel=1e-3)
+    ideal = drive(gravity=False, controller={"kind": "stepper"}).simulate(
+        StaticHold(pose={"j": q}, duration=1.0))
+    assert ideal.measurements[-1]["motor"]["j"] == pytest.approx(q, rel=1e-6)

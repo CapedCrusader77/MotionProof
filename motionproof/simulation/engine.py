@@ -155,6 +155,13 @@ class _Drive:
         self.elec = float(ctl.pole_pairs) * n
         k_mag = self.motor.peak_torque * jv.torque_scale * n * self.elec
         self.c_step = 2.0 * ctl.stepper_damping_ratio * math.sqrt(k_mag * self.j_rotor)
+        self.detent = ctl.detent_torque * n  # output-referred; rotor angle 0 sits on a detent
+        # The magnetic spring is stiff against the small rotor inertia: integrate the rotor in
+        # sub-steps so that omega * h stays well inside the explicit stability limit.
+        k_stepper = k_mag + 4.0 * self.elec * self.detent
+        omega = math.sqrt(k_stepper / self.j_rotor)
+        self.substeps = max(1, math.ceil(omega * float(model.opt.timestep) / 0.3)) \
+            if self.stepper else 1
         self.load_angle_max = 0.0
         self.k_outer = ctl.outer_bandwidth if ctl.outer_bandwidth is not None else w / 5.0
         self.trim = 0.0  # set-point correction from the output loop, rad
@@ -398,12 +405,20 @@ class Engine:
                 if d.stepper:
                     # Open-loop stepper: the stator field sits at the commanded angle and pulls
                     # the rotor with T(w) sin(electrical error); no feedback, no feedforward.
+                    # Cogging pulls the rotor towards the nearest full step.
                     e_el = d.elec * (q_cmd[i] - d.th_r)
                     wrapped = math.remainder(e_el, 2.0 * math.pi)
                     d.load_angle_max = max(d.load_angle_max, abs(wrapped))
-                    tau_m = avail * math.sin(e_el) + d.c_step * (qd_cmd[i] - d.w_r)
                     if abs(wrapped) > 0.5 * math.pi:
                         saturated += 1
+                    h = dt / d.substeps
+                    for _ in range(d.substeps):
+                        e_el = d.elec * (q_cmd[i] - d.th_r)
+                        tau_m = avail * math.sin(e_el) + d.c_step * (qd_cmd[i] - d.w_r)
+                        if d.detent:
+                            tau_m -= d.detent * math.sin(4.0 * d.elec * d.th_r)
+                        d.w_r += h * (tau_m - tau_c - fric_m) / d.j_rotor
+                        d.th_r += h * d.w_r
                 else:
                     # Position control with load feedforward: the drive cancels the coupling
                     # torque and its own friction, so within its torque limit the rotor follows
@@ -418,8 +433,9 @@ class Engine:
                     tau_m = min(max(want, -avail), avail)
                     if tau_m != want:
                         saturated += 1
-                d.w_r += dt * (tau_m - tau_c - fric_m) / d.j_rotor
-                d.th_r += dt * d.w_r
+                if not d.stepper:
+                    d.w_r += dt * (tau_m - tau_c - fric_m) / d.j_rotor
+                    d.th_r += dt * d.w_r
 
                 shaft_tau = abs(tau_m) / d.n
                 rated = d.motor.peak_torque * jv.torque_scale
