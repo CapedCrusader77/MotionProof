@@ -96,11 +96,14 @@ export function DriveChain({ drive }: { drive: Drive }) {
   const fs = drive.static_friction ?? drive.friction;
   const blocks: { title: string; lines: string[]; tone?: string }[] = [
     { title: stepper ? "Stepper (open loop)" : out ? "Servo, dual loop" : "Servo, motor encoder",
-      lines: stepper ? [`pull-out ${fmt(drive.motor.peak_torque * drive.gearbox.ratio)} N·m at output`, `${c.pole_pairs ?? 50} pole pairs`]
+      lines: stepper ? [`pull-out ${fmt(drive.motor.peak_torque * drive.gearbox.ratio)} N·m at output`,
+          `${c.pole_pairs ?? 50} pole pairs${c.microsteps ? `, ${c.microsteps} microsteps` : ""}`]
         : [`bandwidth ${fmt(c.bandwidth)} rad/s`, c.encoder_counts ? `${c.encoder_counts} counts/rev` : "ideal sensor"], tone: stepper ? "warn" : "info" },
-    { title: "Motor", lines: [`peak ${fmt(drive.motor.peak_torque)} N·m`, `rotor ${fmt(drive.motor.rotor_inertia)} kg·m²`] },
+    { title: "Motor", lines: [`peak ${fmt(drive.motor.peak_torque)} N·m`, `rotor ${fmt(drive.motor.rotor_inertia)} kg·m²`,
+      ...(drive.motor.torque_constant && drive.motor.winding_resistance ? [`kt ${fmt(drive.motor.torque_constant)} N·m/A, R ${fmt(drive.motor.winding_resistance)} Ω${drive.motor.supply_voltage ? `, ${fmt(drive.motor.supply_voltage)} V` : ""}`] : [])] },
     { title: `Gearbox ${fmt(drive.gearbox.ratio)}:1`, lines: [`η ${fmt(drive.gearbox.efficiency)}`, `k ${fmt(drive.gearbox.stiffness)} N·m/rad`, `+${fmt(drive.gearbox.backlash * 1e3)} mrad backlash`] },
     { title: "Output", lines: [fs > drive.friction ? `friction ${fmt(drive.friction)} → breakaway ${fmt(fs)} N·m` : `friction ${fmt(drive.friction)} N·m`,
+      ...(drive.bearing_friction_arm ? [`+ bearing ${fmt(drive.bearing_friction_arm * 1e3)} mm × radial load`] : []),
       drive.limits ? `stops ${fmt((drive.limits[0] * 180) / Math.PI)}° … ${fmt((drive.limits[1] * 180) / Math.PI)}°` : "no end stops"], tone: out ? "ok" : undefined },
   ];
   return (
