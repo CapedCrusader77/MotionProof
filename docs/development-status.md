@@ -205,7 +205,8 @@ assembly, the two poses and the design README from `out.zip`.
 * **NSGA-II** is not implemented; allocation is a Latin-hypercube screen with Pareto filtering.
 * **Fidelity 3 and 4** (tooth contact, bearing contact, FEA, thermal) are not implemented.
 * Planar, pin-slot and ball joints cannot be driven; only revolute joints.
-* Only `payload_mass` and `speed_scale` can be varied as operating conditions.
+* Only `payload_mass`, `speed_scale` and `supply_voltage_scale` can be varied as operating
+  conditions.
 * Pushed to GitHub. Licence: MIT.
 * CI workflow (Windows and Linux, E2E with bundled Chromium) has never run: there is no remote.
   Locally the E2E tests ran with the installed Chrome (`MP_E2E_CHANNEL=chrome`) because the

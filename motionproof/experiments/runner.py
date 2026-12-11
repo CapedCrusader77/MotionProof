@@ -93,7 +93,9 @@ class ExperimentConfig(BaseModel):
                                     description="tolerance values pinned for every scenario")
 
 
-OPERATING_VARIABLES = {"payload_mass", "speed_scale"}
+# supply_voltage_scale scales the motors' supply voltage; it acts through the back-EMF limit,
+# so only on motors with an electrical model (see apply_supply_voltage)
+OPERATING_VARIABLES = {"payload_mass", "speed_scale", "supply_voltage_scale"}
 
 
 def apply_operating(task: _Task, operating: dict[str, float]) -> _Task:
@@ -114,6 +116,17 @@ def apply_operating(task: _Task, operating: dict[str, float]) -> _Task:
     return task.model_copy(update=update)
 
 
+def apply_supply_voltage(variant: Any, operating: dict[str, float]) -> None:
+    """Scale every drive's supply voltage (operating condition ``supply_voltage_scale``)."""
+    if "supply_voltage_scale" not in operating:
+        return
+    scale = float(operating["supply_voltage_scale"])
+    if scale <= 0:
+        raise ExperimentError("supply_voltage_scale must be positive")
+    for jv in variant.joints.values():
+        jv.voltage_scale = scale
+
+
 def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
                       row: dict[str, float], keep_trace: bool = False) -> dict[str, Any]:
     """Build the variant for one design row, simulate the task and judge the constraints."""
@@ -121,6 +134,7 @@ def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
     values.update(config.fixed)
     operating = {k[3:]: v for k, v in row.items() if k.startswith("op.")}
     variant = model.variant(values)
+    apply_supply_voltage(variant, operating)
     result = model.engine.run(variant, apply_operating(config.task, operating), keep_trace)
     checks: dict[str, dict[str, Any]] = {}
     failures: list[dict[str, Any]] = []

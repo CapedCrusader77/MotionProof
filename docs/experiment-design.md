@@ -10,7 +10,9 @@ An experiment = model snapshot + task + sampling + operating variations + constr
 | Corners | Combinations of bounds | None (deterministic probe) |
 
 Bounds are the exact support for bounded distributions and the ±3σ-equivalent quantiles
-otherwise. Operating variables: `payload_mass`, `speed_scale`.
+otherwise. Operating variables: `payload_mass`, `speed_scale`, `supply_voltage_scale` (a share of
+the motors' rated supply voltage; it acts through the back-EMF limit, so only on motors with a
+torque constant, winding resistance and supply voltage).
 
 **Manifest.** `manifest.json` stores the full model specification, fingerprints, configuration,
 the complete design matrix, correlation matrix and software versions. It is written once. A

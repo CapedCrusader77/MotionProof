@@ -13,7 +13,7 @@
   stops (`limits`, metrics `end_stop_hits` and `end_stop_impact_speed`); an electrical motor
   model, where torque constant, resistance and supply voltage add a back-EMF torque limit and
   the metrics `current_peak`, `copper_loss_mean` and, with a thermal resistance,
-  `winding_temperature_rise`. Twenty closed-form tests
+  `winding_temperature_rise`. Twenty-one closed-form tests
   in `tests/physics/test_drive_options.py`; see docs/dynamic-simulation.md.
 * Frequency-response task (stepped sine): closed-loop gain and phase per frequency, with
   bandwidth, resonance frequency and peak gain as metrics, a Bode plot on the Mechanical model
@@ -29,6 +29,9 @@
   line; prints the metrics and, for a frequency response, a Bode table (`--json` for scripts).
 * Failure categories for the new metrics: step loss, end stop, thermal, dynamics.
 * Clearer metric names in the web app ("end-effector error max", "FRF bandwidth").
+* New operating condition `supply_voltage_scale` (for example a sagging battery): experiments
+  can vary the motors' supply voltage, which acts through the back-EMF limit; a toggle in the
+  experiment builder warns when no motor has an electrical model.
 * Model readiness names drive settings that are ignored or clamped (supply voltage without
   kt and R, an encoder on an open-loop stepper, breakaway below Coulomb friction, ...).
 * Load-dependent bearing friction (`bearing_friction_arm`): friction grows with the joint's

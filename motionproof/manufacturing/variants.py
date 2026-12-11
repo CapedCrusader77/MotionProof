@@ -63,6 +63,8 @@ class JointVariant:
     static_friction: float | None = None
     # bearing friction per newton of radial load, m (friction coefficient x bore radius)
     bearing_friction_arm: float = 0.0
+    # operating condition: supply voltage as a share of the motor's rated supply voltage
+    voltage_scale: float = 1.0
 
 
 @dataclass
@@ -94,6 +96,8 @@ def _joint_dict(jv: JointVariant) -> dict[str, Any]:
         del d["static_friction"]
     if d["bearing_friction_arm"] == 0.0:
         del d["bearing_friction_arm"]
+    if d["voltage_scale"] == 1.0:
+        del d["voltage_scale"]
     return d
 
 

@@ -16,7 +16,8 @@ reliability.
   The thermal model is a steady-state winding temperature rise; no thermal transients.
 * Geometric tolerances are scalar deviations, not full GD&T zones.
 * Level A geometry regeneration exists only for the parametric reference design.
-* Only revolute joints can be driven; only payload and speed scale vary as operating conditions.
+* Only revolute joints can be driven; only payload, speed scale and supply voltage vary as
+  operating conditions.
 * Worst-case results are the worst found within a search budget.
 * Nothing has been validated against physical measurements. The reference design is synthetic
   and its numbers are assumptions.

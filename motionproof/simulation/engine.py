@@ -420,7 +420,8 @@ class Engine:
                     d.stop_contact = on_stop
 
                 fric_m = d.motor.friction_torque * d.n * math.tanh(d.w_r / ROTOR_SMOOTH)
-                avail = available_torque(d.motor, d.w_r * d.n, jv.torque_scale) * d.n
+                avail = available_torque(d.motor, d.w_r * d.n, jv.torque_scale,
+                                         jv.voltage_scale) * d.n
                 if d.stepper:
                     # Open-loop stepper: the stator field sits at the commanded angle and pulls
                     # the rotor with T(w) sin(electrical error); no feedback, no feedforward.

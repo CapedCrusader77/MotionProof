@@ -7,18 +7,21 @@ import math
 from motionproof.core.schema import Motor
 
 
-def available_torque(motor: Motor, speed: float, scale: float = 1.0) -> float:
+def available_torque(motor: Motor, speed: float, scale: float = 1.0,
+                     voltage_scale: float = 1.0) -> float:
     """Torque (N*m) the motor can deliver at shaft ``speed`` (rad/s).
 
     Uses the user-supplied torque-speed curve with linear interpolation; without a curve the
     peak torque is assumed available up to ``max_speed``. Beyond the last point torque is zero.
     With an electrical model (torque constant, resistance and supply voltage) the torque is
-    also limited by back EMF: ``kt * (V - kt * w) / R``.
+    also limited by back EMF: ``kt * (V - kt * w) / R``, with ``V`` scaled by
+    ``voltage_scale`` (an operating condition such as a sagging battery).
     """
     base = _mechanical_limit(motor, speed, scale)
     kt, r, v = motor.torque_constant, motor.winding_resistance, motor.supply_voltage
     if kt is None or r is None or v is None:
         return base
+    v *= voltage_scale
     return min(base, max(kt * (v - kt * abs(speed)) / r, 0.0) * scale)
 
 
