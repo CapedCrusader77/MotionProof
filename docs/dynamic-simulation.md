@@ -34,7 +34,7 @@ in `model.yaml` or on the **Mechanical model** screen (Control, friction and end
 | Output encoder (dual loop) | `controller.feedback: output`, `outer_bandwidth` | The motor loop runs as before; an integrating outer loop trims its set point until the output encoder reads the command, so backlash and windup are corrected at rest (not during fast reversals). | – |
 | Encoder resolution | `controller.encoder_counts` | Counts per revolution of the sensed shaft. The measured position is quantised; a motor encoder resolves `2 pi / (counts N)` at the output. | – |
 | End stops | `drives.<j>.limits: [lower, upper]` (rad) | A stiff, critically damped one-sided joint limit at the output. | `end_stop_hits`, `end_stop_impact_speed` |
-| Electrical motor | `motor.torque_constant`, `winding_resistance`, `supply_voltage` | With all three, available torque is also capped by back EMF, `kt (V - kt w) / R`. With `kt` and `R`, winding current is `tau / kt` and copper loss `R I^2`. | `current_peak` (A), `copper_loss_mean` (W) |
+| Electrical motor | `motor.torque_constant`, `winding_resistance`, `supply_voltage` | With all three, available torque is also capped by back EMF, `kt (V - kt w) / R`. With `kt` and `R`, winding current is `tau / kt` and copper loss `R I^2`; with `thermal_resistance` (K/W), the steady winding temperature rise if the task repeats without a pause is `R_th` times the mean loss. | `current_peak` (A), `copper_loss_mean` (W), `winding_temperature_rise` (K) |
 
 Closed-form checks (all in `tests/physics/test_drive_options.py`):
 

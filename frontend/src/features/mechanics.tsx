@@ -152,6 +152,7 @@ export function MechanicsScreen() {
                     <OptNum label="Torque constant (N·m/A)" hint="Optional electrical model" value={drive.motor.torque_constant} onChange={(v) => m({ torque_constant: v })} />
                     <OptNum label="Winding resistance (Ω)" value={drive.motor.winding_resistance} onChange={(v) => m({ winding_resistance: v })} />
                     <OptNum label="Supply voltage (V)" hint="With kt and R: back-EMF limit kt(V − kt·ω)/R" value={drive.motor.supply_voltage} onChange={(v) => m({ supply_voltage: v })} />
+                    <OptNum label="Thermal resistance (K/W)" hint="Winding to ambient: steady temperature rise if the task repeats" value={drive.motor.thermal_resistance} onChange={(v) => m({ thermal_resistance: v })} />
                     {drive.motor.torque_constant && drive.motor.winding_resistance ? (
                       <Field label="Stall current, no-load speed" hint="Peak torque / kt; V / kt">
                         <input className="input num" readOnly value={`${fmt(drive.motor.peak_torque / drive.motor.torque_constant)} A${drive.motor.supply_voltage ? `, ${fmt(drive.motor.supply_voltage / drive.motor.torque_constant)} rad/s` : ""}`} /></Field>) : null}
@@ -240,7 +241,7 @@ export function MechanicsScreen() {
                   {!result ? <Empty title="Not simulated yet">Run the task to see joint motion, torque demand and positioning error of the nominal design.</Empty>
                     : !result.valid ? <Alert kind="bad">The simulation is invalid: {result.message}</Alert> : (<>
                       <div className="grid4" style={{ marginBottom: 8 }}>
-                        {["backlash", "ee_error_max", "lost_motion", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits", "current_peak", "copper_loss_mean"].filter((k) => k in result.metrics).map((k) => (
+                        {["backlash", "ee_error_max", "lost_motion", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits", "current_peak", "copper_loss_mean", "winding_temperature_rise"].filter((k) => k in result.metrics).map((k) => (
                           <Stat key={k} label={metricLabel(k)} value={metricFmt(k, result.metrics[k])} />))}
                       </div>
                       <TraceCharts r={result} /></>)}

@@ -290,6 +290,8 @@ class Motor(_Model):
     torque_constant: float | None = Field(default=None, gt=0, description="N*m/A")
     winding_resistance: float | None = Field(default=None, gt=0, description="ohm, phase")
     supply_voltage: float | None = Field(default=None, gt=0, description="V at the winding")
+    thermal_resistance: float | None = Field(
+        default=None, gt=0, description="K/W, winding to ambient (steady state)")
     source: str
     confidence: Confidence
 

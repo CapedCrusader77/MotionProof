@@ -492,9 +492,15 @@ class Engine:
             steps = n_steps + 1
             metrics["current_peak"] = max(d.tau_peak / (d.motor.torque_constant or 1.0)
                                           for d in electric)
-            metrics["copper_loss_mean"] = sum(
-                (d.motor.winding_resistance or 0.0) * d.sum_tau2 / steps
-                / (d.motor.torque_constant or 1.0) ** 2 for d in electric)
+            losses = [(d.motor.winding_resistance or 0.0) * d.sum_tau2 / steps
+                      / (d.motor.torque_constant or 1.0) ** 2 for d in electric]
+            metrics["copper_loss_mean"] = sum(losses)
+            # steady winding temperature rise if the task were repeated without a pause
+            rises = [loss * d.motor.thermal_resistance for d, loss in zip(electric, losses,
+                                                                           strict=True)
+                     if d.motor.thermal_resistance is not None]
+            if rises:
+                metrics["winding_temperature_rise"] = max(rises)
         stops = [d for d in drives if d.limits is not None]
         if stops:
             metrics["end_stop_hits"] = float(sum(d.stop_hits for d in stops))

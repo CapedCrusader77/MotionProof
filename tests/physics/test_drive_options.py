@@ -150,8 +150,11 @@ def test_current_and_copper_loss_of_a_static_hold(drive) -> None:  # type: ignor
     res = drive(drive={"motor": {"continuous_torque": 1.0, "peak_torque": 2.0,
                                  "max_speed": 300.0, "rotor_inertia": 1e-5,
                                  "torque_constant": kt, "winding_resistance": r,
-                                 "source": "test", "confidence": "assumed"}}).simulate(
+                                 "thermal_resistance": 4.0, "source": "test", "confidence": "assumed"}}).simulate(
         StaticHold(pose={"j": 0.0}, duration=1.0))
     current = LOAD / RATIO / kt
     assert res.metrics["current_peak"] == pytest.approx(current, rel=0.5)  # start-up transient
     assert res.metrics["copper_loss_mean"] == pytest.approx(r * current**2, rel=0.05)
+    # repeated without a pause, the winding settles R_th * P above ambient
+    assert res.metrics["winding_temperature_rise"] == pytest.approx(
+        4.0 * res.metrics["copper_loss_mean"], rel=1e-12)

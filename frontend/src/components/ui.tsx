@@ -164,7 +164,7 @@ const UNITS: Record<string, [number, string]> = {
   min_fit_clearance: [1e3, "µm"], max_fit_interference: [1e3, "µm"], output_velocity: [1, "rad/s"],
   output_acceleration: [1, "rad/s²"], task_duration: [1, "s"], settling_speed: [1e3, "mrad/s"],
   stepper_load_angle: [100, "%"], steps_lost: [1, "full steps"], end_stop_hits: [1, "hits"],
-  end_stop_impact_speed: [1, "rad/s"], current_peak: [1, "A"], copper_loss: [1, "W"],
+  end_stop_impact_speed: [1, "rad/s"], current_peak: [1, "A"], copper_loss: [1, "W"], winding_temperature: [1, "K"],
 };
 /** Display scaling for a metric key: [multiplier, unit]. The API always carries SI values. */
 export function metricUnit(key: string): [number, string] {
