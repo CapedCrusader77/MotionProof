@@ -36,6 +36,14 @@ export function TraceCharts({ r }: { r: SimResult }) {
   );
 }
 
+/** A number input that may be left empty (``null`` = not given). */
+function OptNum({ label, hint, value, onChange }: { label: string; hint?: string; value: number | null | undefined; onChange: (v: number | null) => void }) {
+  return (
+    <Field label={label} hint={hint}>
+      <input className="input num" type="number" min={0} step="any" value={value ?? ""} placeholder="not given"
+        onChange={(e) => onChange(e.target.value !== "" && Number(e.target.value) > 0 ? Number(e.target.value) : null)} /></Field>);
+}
+
 /** The drive train as a chain of blocks, with what each block contributes to lost motion. */
 export function DriveChain({ drive }: { drive: Drive }) {
   const c = drive.controller;
@@ -141,6 +149,12 @@ export function MechanicsScreen() {
                     <Field label="Torque–speed curve" wide hint="speed rad/s : torque N·m pairs, comma-separated. Empty = peak torque up to maximum speed.">
                       <input className="input mono" key={active} defaultValue={drive.motor.torque_speed.map((p) => `${p[0]}:${p[1]}`).join(", ")}
                         onBlur={(e) => m({ torque_speed: e.target.value.split(",").map((s) => s.trim().split(":").map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite)) as [number, number][] })} /></Field>
+                    <OptNum label="Torque constant (N·m/A)" hint="Optional electrical model" value={drive.motor.torque_constant} onChange={(v) => m({ torque_constant: v })} />
+                    <OptNum label="Winding resistance (Ω)" value={drive.motor.winding_resistance} onChange={(v) => m({ winding_resistance: v })} />
+                    <OptNum label="Supply voltage (V)" hint="With kt and R: back-EMF limit kt(V − kt·ω)/R" value={drive.motor.supply_voltage} onChange={(v) => m({ supply_voltage: v })} />
+                    {drive.motor.torque_constant && drive.motor.winding_resistance ? (
+                      <Field label="Stall current, no-load speed" hint="Peak torque / kt; V / kt">
+                        <input className="input num" readOnly value={`${fmt(drive.motor.peak_torque / drive.motor.torque_constant)} A${drive.motor.supply_voltage ? `, ${fmt(drive.motor.supply_voltage / drive.motor.torque_constant)} rad/s` : ""}`} /></Field>) : null}
                     <Field label="Source" wide><input className="input" value={drive.motor.source} onChange={(e) => m({ source: e.target.value })} /></Field>
                   </div>
                 </Panel>
@@ -226,7 +240,7 @@ export function MechanicsScreen() {
                   {!result ? <Empty title="Not simulated yet">Run the task to see joint motion, torque demand and positioning error of the nominal design.</Empty>
                     : !result.valid ? <Alert kind="bad">The simulation is invalid: {result.message}</Alert> : (<>
                       <div className="grid4" style={{ marginBottom: 8 }}>
-                        {["backlash", "ee_error_max", "lost_motion", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits"].filter((k) => k in result.metrics).map((k) => (
+                        {["backlash", "ee_error_max", "lost_motion", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits", "current_peak", "copper_loss_mean"].filter((k) => k in result.metrics).map((k) => (
                           <Stat key={k} label={metricLabel(k)} value={metricFmt(k, result.metrics[k])} />))}
                       </div>
                       <TraceCharts r={result} /></>)}

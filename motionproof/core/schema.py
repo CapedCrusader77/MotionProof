@@ -286,8 +286,16 @@ class Motor(_Model):
     torque_speed: list[tuple[float, float]] = Field(default_factory=list)
     rotor_inertia: float = Field(gt=0, description="kg*m^2")
     friction_torque: float = Field(default=0.0, ge=0)
+    # optional electrical model (SI, so the back-EMF constant equals the torque constant)
+    torque_constant: float | None = Field(default=None, gt=0, description="N*m/A")
+    winding_resistance: float | None = Field(default=None, gt=0, description="ohm, phase")
+    supply_voltage: float | None = Field(default=None, gt=0, description="V at the winding")
     source: str
     confidence: Confidence
+
+    @property
+    def electrical(self) -> bool:
+        return self.torque_constant is not None and self.winding_resistance is not None
 
     @model_validator(mode="after")
     def _curve(self) -> Motor:

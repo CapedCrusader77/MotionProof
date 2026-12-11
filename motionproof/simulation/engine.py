@@ -158,6 +158,8 @@ class _Drive:
         self.load_angle_max = 0.0
         self.k_outer = ctl.outer_bandwidth if ctl.outer_bandwidth is not None else w / 5.0
         self.trim = 0.0  # set-point correction from the output loop, rad
+        self.sum_tau2 = 0.0  # shaft torque squared, summed over steps (electrical model)
+        self.tau_peak = 0.0
         # end stops
         self.limits = drive.limits
         self.stop_contact = False
@@ -407,6 +409,9 @@ class Engine:
                 peak_util = max(peak_util, shaft_tau / rated if rated > 0 else math.inf)
                 peak_speed = max(peak_speed, abs(d.w_r) * d.n / d.motor.max_speed)
                 sum_tau2 += shaft_tau * shaft_tau
+                if d.motor.electrical:
+                    d.sum_tau2 += shaft_tau * shaft_tau
+                    d.tau_peak = max(d.tau_peak, shaft_tau)
                 e_out = q_cmd[i] - th_o
                 max_te = max(max_te, abs(gap))
                 if qd_cmd[i] != 0.0:
@@ -481,6 +486,15 @@ class Engine:
             metrics["steps_lost"] = float(max(lost))
             metrics["stepper_load_angle_peak"] = max(d.load_angle_max for d in steppers) / (
                 0.5 * math.pi)
+        electric = [d for d in drives if d.motor.electrical]
+        if electric:
+            # winding current from the torque constant; copper loss I^2 R averaged over the task
+            steps = n_steps + 1
+            metrics["current_peak"] = max(d.tau_peak / (d.motor.torque_constant or 1.0)
+                                          for d in electric)
+            metrics["copper_loss_mean"] = sum(
+                (d.motor.winding_resistance or 0.0) * d.sum_tau2 / steps
+                / (d.motor.torque_constant or 1.0) ** 2 for d in electric)
         stops = [d for d in drives if d.limits is not None]
         if stops:
             metrics["end_stop_hits"] = float(sum(d.stop_hits for d in stops))

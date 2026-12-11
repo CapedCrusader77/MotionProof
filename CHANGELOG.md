@@ -9,7 +9,9 @@
   stepper`, metrics `steps_lost` and `stepper_load_angle_peak`, trace `load_angle`); an output
   encoder with a dual-loop set-point trim that corrects backlash and windup at rest
   (`controller.feedback: output`); encoder quantisation (`encoder_counts`); and mechanical end
-  stops (`limits`, metrics `end_stop_hits` and `end_stop_impact_speed`). Ten closed-form tests
+  stops (`limits`, metrics `end_stop_hits` and `end_stop_impact_speed`); an electrical motor
+  model, where torque constant, resistance and supply voltage add a back-EMF torque limit and
+  the metrics `current_peak` and `copper_loss_mean`. Twelve closed-form tests
   in `tests/physics/test_drive_options.py`; see docs/dynamic-simulation.md.
 * Mechanical model screen: a Control, friction and end stops panel with a drive-train chain
   diagram; a stepper load-angle chart; an "unsaved changes" marker, since task runs use the

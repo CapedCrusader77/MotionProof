@@ -129,3 +129,29 @@ def test_encoder_resolution_bounds_the_settled_error(drive) -> None:  # type: ig
         StaticHold(pose={"j": 0.3}, duration=1.0))
     err = abs(res.measurements[-1]["motor"]["j"] - 0.3)
     assert 1e-6 < err <= quantum
+
+
+def test_back_emf_limits_torque_at_speed() -> None:
+    """kt (V - kt w) / R: full torque at standstill falls linearly to zero at V / kt."""
+    from motionproof.core.schema import Motor
+    from motionproof.transmissions.motor import available_torque
+
+    motor = Motor(continuous_torque=0.4, peak_torque=0.5, max_speed=500.0, rotor_inertia=1e-5,
+                  torque_constant=0.3, winding_resistance=2.0, supply_voltage=12.0,
+                  source="test", confidence="assumed")
+    assert available_torque(motor, 0.0) == pytest.approx(0.5)  # peak below kt V / R = 1.8
+    assert available_torque(motor, 30.0) == pytest.approx(0.3 * (12.0 - 9.0) / 2.0)
+    assert available_torque(motor, 40.0) == 0.0  # no-load speed V / kt
+
+
+def test_current_and_copper_loss_of_a_static_hold(drive) -> None:  # type: ignore[no-untyped-def]
+    """Holding mgL through ratio N: I = mgL / (N kt), copper loss R I^2."""
+    kt, r = 0.25, 1.5
+    res = drive(drive={"motor": {"continuous_torque": 1.0, "peak_torque": 2.0,
+                                 "max_speed": 300.0, "rotor_inertia": 1e-5,
+                                 "torque_constant": kt, "winding_resistance": r,
+                                 "source": "test", "confidence": "assumed"}}).simulate(
+        StaticHold(pose={"j": 0.0}, duration=1.0))
+    current = LOAD / RATIO / kt
+    assert res.metrics["current_peak"] == pytest.approx(current, rel=0.5)  # start-up transient
+    assert res.metrics["copper_loss_mean"] == pytest.approx(r * current**2, rel=0.05)

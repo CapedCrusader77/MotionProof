@@ -10,7 +10,17 @@ def available_torque(motor: Motor, speed: float, scale: float = 1.0) -> float:
 
     Uses the user-supplied torque-speed curve with linear interpolation; without a curve the
     peak torque is assumed available up to ``max_speed``. Beyond the last point torque is zero.
+    With an electrical model (torque constant, resistance and supply voltage) the torque is
+    also limited by back EMF: ``kt * (V - kt * w) / R``.
     """
+    base = _mechanical_limit(motor, speed, scale)
+    kt, r, v = motor.torque_constant, motor.winding_resistance, motor.supply_voltage
+    if kt is None or r is None or v is None:
+        return base
+    return min(base, max(kt * (v - kt * abs(speed)) / r, 0.0) * scale)
+
+
+def _mechanical_limit(motor: Motor, speed: float, scale: float) -> float:
     w = abs(speed)
     curve = motor.torque_speed
     if not curve:

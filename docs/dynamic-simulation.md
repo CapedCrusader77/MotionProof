@@ -34,6 +34,7 @@ in `model.yaml` or on the **Mechanical model** screen (Control, friction and end
 | Output encoder (dual loop) | `controller.feedback: output`, `outer_bandwidth` | The motor loop runs as before; an integrating outer loop trims its set point until the output encoder reads the command, so backlash and windup are corrected at rest (not during fast reversals). | – |
 | Encoder resolution | `controller.encoder_counts` | Counts per revolution of the sensed shaft. The measured position is quantised; a motor encoder resolves `2 pi / (counts N)` at the output. | – |
 | End stops | `drives.<j>.limits: [lower, upper]` (rad) | A stiff, critically damped one-sided joint limit at the output. | `end_stop_hits`, `end_stop_impact_speed` |
+| Electrical motor | `motor.torque_constant`, `winding_resistance`, `supply_voltage` | With all three, available torque is also capped by back EMF, `kt (V - kt w) / R`. With `kt` and `R`, winding current is `tau / kt` and copper loss `R I^2`. | `current_peak` (A), `copper_loss_mean` (W) |
 
 Closed-form checks (all in `tests/physics/test_drive_options.py`):
 
@@ -43,7 +44,9 @@ Closed-form checks (all in `tests/physics/test_drive_options.py`):
   never above;
 * an output encoder brings lost motion on a reversal below 1 % of the backlash and removes
   gravity windup at a static hold;
-* a motor encoder of `c` counts settles within one quantum `2 pi / (c N)` of the command.
+* a motor encoder of `c` counts settles within one quantum `2 pi / (c N)` of the command;
+* the back-EMF limit falls linearly to zero at `V / kt`; a static hold draws
+  `I = m g L / (N kt)` and dissipates `R I^2` (within 5 %).
 
 Limits: the stepper model has no detent torque, no electrical time constant (current is
 assumed to follow the microstep command) and no mid-band resonance from the driver; the
