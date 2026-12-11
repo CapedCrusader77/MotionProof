@@ -5,7 +5,7 @@ import { useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import type { Drive, SimResult, Task } from "../lib/types";
 import type { Controller } from "../lib/types";
-import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Stat, fmt, metricFmt, metricLabel } from "../components/ui";
+import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Stat, fmt, metricFmt, metricLabel, pct } from "../components/ui";
 import { Lines, traceRows } from "../components/charts";
 import { TaskEditor, defaultTask } from "../components/TaskEditor";
 
@@ -258,6 +258,8 @@ export function MechanicsScreen() {
                         {["backlash", "ee_error_max", "lost_motion", "frf_bandwidth", "frf_peak_frequency", "frf_gain_peak", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits", "current_peak", "copper_loss_mean", "winding_temperature_rise"].filter((k) => k in result.metrics).map((k) => (
                           <Stat key={k} label={metricLabel(k)} value={metricFmt(k, result.metrics[k])} />))}
                       </div>
+                      {task.type === "frequency_response" && (result.trace.frf_gain?.[0] ?? 1) < 0.5 && (
+                        <Alert kind="warn">At the lowest frequency the output moves only {pct(result.trace.frf_gain[0])} of the command: the amplitude is probably inside the backlash dead band (no load holds a flank in contact). Increase the amplitude, or test at a pose where gravity preloads the gearbox.</Alert>)}
                       {task.type === "frequency_response" && (result.metrics.saturated_fraction ?? 0) > 0 && (
                         <Alert kind="warn">The motor reached its torque limit during {metricFmt("saturated_fraction", result.metrics.saturated_fraction)} of the run, so the response is not linear at this amplitude. Reduce the amplitude or the highest frequency.</Alert>)}
                       <TraceCharts r={result} /></>)}
