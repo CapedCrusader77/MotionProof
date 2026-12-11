@@ -21,7 +21,7 @@ from motionproof.core.units import angle_factor, length_factor
 from motionproof.tolerances.sampling import design_value
 from motionproof.transmissions.gears import StageResult, evaluate_stage
 
-LENGTH_TARGETS = {"radial_play", "offset_x", "offset_y", "offset_z"}
+LENGTH_TARGETS = {"radial_play", "offset_x", "offset_y", "offset_z", "bearing_friction_arm"}
 ANGLE_TARGETS = {"backlash", "tilt_x", "tilt_y", "zero_offset"}
 
 
@@ -61,6 +61,8 @@ class JointVariant:
     te: list[tuple[float, float, float]] = field(default_factory=list)
     # breakaway friction at the output, N*m; None = same as ``friction`` (no Stribeck effect)
     static_friction: float | None = None
+    # bearing friction per newton of radial load, m (friction coefficient x bore radius)
+    bearing_friction_arm: float = 0.0
 
 
 @dataclass
@@ -87,8 +89,11 @@ class Variant:
 
 def _joint_dict(jv: JointVariant) -> dict[str, Any]:
     d = asdict(jv)
-    if d["static_friction"] is None:  # keep records of models without Stribeck friction as before
+    # keep the records of models without these options exactly as before
+    if d["static_friction"] is None:
         del d["static_friction"]
+    if d["bearing_friction_arm"] == 0.0:
+        del d["bearing_friction_arm"]
     return d
 
 
@@ -140,6 +145,7 @@ def resolve_variant(spec: MechanicalModelSpec, values: dict[str, float]) -> Vari
             joint=name, ratio=g.ratio, backlash=g.backlash, efficiency=g.efficiency,
             stiffness=g.stiffness, damping_ratio=g.damping_ratio, friction=drive.friction,
             damping=drive.damping, static_friction=drive.static_friction,
+            bearing_friction_arm=drive.bearing_friction_arm,
         )
 
     # --- specification conformance ------------------------------------------------
@@ -238,6 +244,7 @@ def resolve_variant(spec: MechanicalModelSpec, values: dict[str, float]) -> Vari
             jv.efficiency = float(np.clip(jv.efficiency, 1e-3, 1.0))
         jv.backlash = max(jv.backlash, 0.0)
         jv.friction = max(jv.friction, 0.0)
+        jv.bearing_friction_arm = max(jv.bearing_friction_arm, 0.0)
         if jv.static_friction is not None:
             jv.static_friction = max(jv.static_friction, jv.friction)
         jv.stiffness = max(jv.stiffness, 1e-6)

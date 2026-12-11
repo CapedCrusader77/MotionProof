@@ -258,3 +258,29 @@ def test_bearing_friction_follows_the_radial_load(drive) -> None:  # type: ignor
     res = drive(drive={"bearing_friction_arm": arm}, backlash=backlash).simulate(rev)
     expected = backlash + 2 * arm * ARM_MASS * G / STIFFNESS
     assert res.metrics["lost_motion"] == pytest.approx(expected, rel=0.01)
+
+
+def test_a_tolerance_can_drive_the_bearing_friction_arm(tmp_path: Path) -> None:
+    """Effect target ``bearing_friction_arm`` in a length unit (here mm, set mode)."""
+    (tmp_path / "single.xml").write_text(SINGLE_XML, encoding="utf-8")
+    raw = single_joint_dict()
+    raw["tolerances"].append({
+        "id": "brg", "component": "bearing", "parameter": "friction arm",
+        "characteristic": "other", "category": "assembly", "nominal": 0.05, "lower": -0.03,
+        "upper": 0.03, "unit": "mm", "distribution": {"type": "uniform", "low": 0.02,
+                                                       "high": 0.08},
+        "source": "test", "confidence": "assumed"})
+    raw["effects"].append({"tolerance": "brg", "joint": "j", "target": "bearing_friction_arm",
+                           "mode": "set"})
+    model = MechanicalModel.from_dict(raw, tmp_path)
+    assert model.variant({"brg": 0.08}).joints["j"].bearing_friction_arm == pytest.approx(8e-5)
+    assert "bearing_friction_arm" not in single_variant_dict(tmp_path)
+    res = model.simulate(StaticHold(pose={"j": 0.0}, duration=0.3), {"brg": 0.08})
+    assert res.metrics["bearing_radial_load_max"] == pytest.approx(ARM_MASS * G, rel=1e-6)
+
+
+def single_variant_dict(tmp_path: Path) -> dict[str, Any]:
+    """Variant record of a model without the option: its keys are unchanged."""
+    raw = single_joint_dict()
+    model = MechanicalModel.from_dict(raw, tmp_path)
+    return dict(model.nominal_variant().to_dict()["joints"]["j"])

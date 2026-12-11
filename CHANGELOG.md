@@ -13,7 +13,7 @@
   stops (`limits`, metrics `end_stop_hits` and `end_stop_impact_speed`); an electrical motor
   model, where torque constant, resistance and supply voltage add a back-EMF torque limit and
   the metrics `current_peak`, `copper_loss_mean` and, with a thermal resistance,
-  `winding_temperature_rise`. Seventeen closed-form tests
+  `winding_temperature_rise`. Eighteen closed-form tests
   in `tests/physics/test_drive_options.py`; see docs/dynamic-simulation.md.
 * Frequency-response task (stepped sine): closed-loop gain and phase per frequency, with
   bandwidth, resonance frequency and peak gain as metrics, a Bode plot on the Mechanical model
@@ -32,7 +32,8 @@
 * Model readiness names drive settings that are ignored or clamped (supply voltage without
   kt and R, an encoder on an open-loop stepper, breakaway below Coulomb friction, ...).
 * Load-dependent bearing friction (`bearing_friction_arm`): friction grows with the joint's
-  radial reaction force, so payload changes lost motion; metric `bearing_radial_load_max`.
+  radial reaction force, so payload changes lost motion; metric `bearing_radial_load_max`. A
+  tolerance can drive it (effect target `bearing_friction_arm`, a length).
 * Parts choice options can change the drive train as well as tolerances (`drives`: a patch
   merged into the drive, for example `{shoulder: {controller: {feedback: output}}}`), so an
   output encoder or a different motor competes with tighter parts on the same scenarios. The

@@ -382,8 +382,8 @@ class JointDrive(_Model):
 
 
 EffectTarget = Literal[
-    "backlash", "efficiency", "stiffness", "friction", "static_friction", "damping",
-    "radial_play",
+    "backlash", "efficiency", "stiffness", "friction", "static_friction",
+    "bearing_friction_arm", "damping", "radial_play",
     "tilt_x", "tilt_y", "offset_x", "offset_y", "offset_z", "zero_offset", "torque_scale",
 ]
 

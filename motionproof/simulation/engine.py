@@ -169,7 +169,7 @@ class _Drive:
         self.sum_tau2 = 0.0  # shaft torque squared, summed over steps (electrical model)
         self.tau_peak = 0.0
         # load-dependent bearing friction from the joint's radial reaction force
-        self.bearing_arm = drive.bearing_friction_arm
+        self.bearing_arm = jv.bearing_friction_arm  # per variant: a tolerance can drive it
         self.body = int(model.jnt_bodyid[self.jid])
         self.radial_max = 0.0
         # end stops
