@@ -163,14 +163,19 @@ export function MechanicsScreen() {
                     <Field label="Torque–speed curve" wide hint="speed rad/s : torque N·m pairs, comma-separated. Empty = peak torque up to maximum speed.">
                       <input className="input mono" key={active} defaultValue={drive.motor.torque_speed.map((p) => `${p[0]}:${p[1]}`).join(", ")}
                         onBlur={(e) => m({ torque_speed: e.target.value.split(",").map((s) => s.trim().split(":").map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite)) as [number, number][] })} /></Field>
-                    <OptNum label="Torque constant (N·m/A)" hint="Optional electrical model" value={drive.motor.torque_constant} onChange={(v) => m({ torque_constant: v })} />
-                    <OptNum label="Winding resistance (Ω)" value={drive.motor.winding_resistance} onChange={(v) => m({ winding_resistance: v })} />
-                    <OptNum label="Supply voltage (V)" hint="With kt and R: back-EMF limit kt(V − kt·ω)/R" value={drive.motor.supply_voltage} onChange={(v) => m({ supply_voltage: v })} />
-                    <OptNum label="Winding inductance (H)" hint="Stepper: with R, torque falls as 1/√(1 + (p·ω·L/R)²)" value={drive.motor.winding_inductance} onChange={(v) => m({ winding_inductance: v })} />
-                    <OptNum label="Thermal resistance (K/W)" hint="Winding to ambient: steady temperature rise if the task repeats" value={drive.motor.thermal_resistance} onChange={(v) => m({ thermal_resistance: v })} />
-                    {drive.motor.torque_constant && drive.motor.winding_resistance ? (
-                      <Field label="Stall current, no-load speed" hint="Peak torque / kt; V / kt">
-                        <input className="input num" readOnly value={`${fmt(drive.motor.peak_torque / drive.motor.torque_constant)} A${drive.motor.supply_voltage ? `, ${fmt(drive.motor.supply_voltage / drive.motor.torque_constant)} rad/s` : ""}`} /></Field>) : null}
+                    <details className="wide fold" open={[drive.motor.torque_constant, drive.motor.winding_resistance, drive.motor.supply_voltage, drive.motor.winding_inductance, drive.motor.thermal_resistance].some((v) => v != null)}>
+                      <summary>Electrical and thermal (optional)</summary>
+                      <div className="form">
+                      <OptNum label="Torque constant (N·m/A)" hint="Optional electrical model" value={drive.motor.torque_constant} onChange={(v) => m({ torque_constant: v })} />
+                      <OptNum label="Winding resistance (Ω)" value={drive.motor.winding_resistance} onChange={(v) => m({ winding_resistance: v })} />
+                      <OptNum label="Supply voltage (V)" hint="With kt and R: back-EMF limit kt(V − kt·ω)/R" value={drive.motor.supply_voltage} onChange={(v) => m({ supply_voltage: v })} />
+                      <OptNum label="Winding inductance (H)" hint="Stepper: with R, torque falls as 1/√(1 + (p·ω·L/R)²)" value={drive.motor.winding_inductance} onChange={(v) => m({ winding_inductance: v })} />
+                      <OptNum label="Thermal resistance (K/W)" hint="Winding to ambient: steady temperature rise if the task repeats" value={drive.motor.thermal_resistance} onChange={(v) => m({ thermal_resistance: v })} />
+                      {drive.motor.torque_constant && drive.motor.winding_resistance ? (
+                        <Field label="Stall current, no-load speed" hint="Peak torque / kt; V / kt">
+                          <input className="input num" readOnly value={`${fmt(drive.motor.peak_torque / drive.motor.torque_constant)} A${drive.motor.supply_voltage ? `, ${fmt(drive.motor.supply_voltage / drive.motor.torque_constant)} rad/s` : ""}`} /></Field>) : null}
+                      </div>
+                    </details>
                     <Field label="Source" wide><input className="input" value={drive.motor.source} onChange={(e) => m({ source: e.target.value })} /></Field>
                   </div>
                 </Panel>
