@@ -18,6 +18,10 @@
   bandwidth, resonance frequency and peak gain as metrics, a Bode plot on the Mechanical model
   screen and a warning when the motor saturates. Checked against the closed-form two-mass
   transfer function.
+* `examples/drive_options/`: the reference elbow with a motor-encoder servo, a dual-loop servo
+  and an open-loop stepper. The output encoder cuts reversal lost motion from 5.8 to 0.08 mrad;
+  the stepper shows a lightly damped magnetic resonance and starts losing steps between 4 and
+  5 kg of payload held horizontal (synthetic design, assumed values).
 * `motionproof model simulate MODEL TASK`: run one task on the nominal design from the command
   line; prints the metrics and, for a frequency response, a Bode table (`--json` for scripts).
 * Failure categories for the new metrics: step loss, end stop, thermal, dynamics.
