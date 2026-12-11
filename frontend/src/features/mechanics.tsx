@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Play, Save } from "lucide-react";
+import { Download, Play, Save } from "lucide-react";
 import { api } from "../lib/api";
 import { useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
@@ -56,6 +56,18 @@ export function TraceCharts({ r, prev }: { r: SimResult; prev?: SimResult | null
           <Lines data={traceRows(r.trace, { load_angle: DEG })} x="t" xLabel="time s" series={[{ key: "load_angle", name: "field − rotor" }]} /></div>)}
     </div></>
   );
+}
+
+/** Save a run's time series (every trace column sampled on its time grid) as CSV. */
+function downloadTrace(r: SimResult, name: string) {
+  const t = r.trace.t ?? [];
+  const cols = Object.keys(r.trace).filter((k) => r.trace[k].length === t.length);
+  const lines = [cols.join(","), ...t.map((_, i) => cols.map((k) => r.trace[k][i]).join(","))];
+  const frf = r.trace.frf_frequency;
+  if (frf && frf.length) lines.push("", "frf_frequency,frf_gain,frf_phase", ...frf.map((f, i) => `${f},${r.trace.frf_gain[i]},${r.trace.frf_phase[i]}`));
+  const url = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/csv" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: `${name}.csv` });
+  document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
 }
 
 /** One-line description of a drive, used to label runs. */
@@ -300,7 +312,9 @@ export function MechanicsScreen() {
                         <Alert kind="warn">At the lowest frequency the output moves only {pct(result.trace.frf_gain[0])} of the command: the amplitude is probably inside the backlash dead band (no load holds a flank in contact). Increase the amplitude, or test at a pose where gravity preloads the gearbox.</Alert>)}
                       {task.type === "frequency_response" && (result.metrics.saturated_fraction ?? 0) > 0 && (
                         <Alert kind="warn">The motor reached its torque limit during {metricFmt("saturated_fraction", result.metrics.saturated_fraction)} of the run, so the response is not linear at this amplitude. Reduce the amplitude or the highest frequency.</Alert>)}
-                      {runLabel && <p className="small muted" style={{ margin: "0 0 8px" }}>This run: {runLabel}.{prev ? <> Dashed lines and “previous” values: {prev.label}. <button className="btn ghost small" onClick={() => setPrevious(null)}>Clear comparison</button></> : " Run again after changing a parameter to compare."}</p>}
+                      {runLabel && <p className="small muted" style={{ margin: "0 0 8px" }}>
+                        <button className="btn ghost small" style={{ float: "right" }} onClick={() => downloadTrace(result, `${md.name.replace(/[^\w-]+/g, "_")}_${task.type}`)}><Download />Trace CSV</button>
+                        This run: {runLabel}.{prev ? <> Dashed lines and “previous” values: {prev.label}. <button className="btn ghost small" onClick={() => setPrevious(null)}>Clear comparison</button></> : " Run again after changing a parameter to compare."}</p>}
                       <TraceCharts r={result} prev={prev?.result} /></>)}
                 </div>
               </div>
