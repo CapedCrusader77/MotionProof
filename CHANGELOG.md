@@ -33,7 +33,8 @@
   can vary the motors' supply voltage, which acts through the back-EMF limit; a toggle in the
   experiment builder warns when no motor has an electrical model.
 * Model readiness names drive settings that are ignored or clamped (supply voltage without
-  kt and R, an encoder on an open-loop stepper, breakaway below Coulomb friction, ...).
+  kt and R, an encoder on an open-loop stepper, breakaway below Coulomb friction, ...); the
+  Mechanical model screen shows them under the drive's controls.
 * Load-dependent bearing friction (`bearing_friction_arm`): friction grows with the joint's
   radial reaction force, so payload changes lost motion; metric `bearing_radial_load_max`. A
   tolerance can drive it (effect target `bearing_friction_arm`, a length).
