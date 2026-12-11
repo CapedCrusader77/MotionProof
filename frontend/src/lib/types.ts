@@ -54,7 +54,7 @@ export interface Correlation {
 export interface Motor {
   model?: string | null; continuous_torque: number; peak_torque: number; max_speed: number;
   torque_speed: [number, number][]; rotor_inertia: number; friction_torque: number;
-  torque_constant?: number | null; winding_resistance?: number | null; supply_voltage?: number | null; thermal_resistance?: number | null;
+  torque_constant?: number | null; winding_resistance?: number | null; supply_voltage?: number | null; thermal_resistance?: number | null; winding_inductance?: number | null;
   source: string; confidence: string;
 }
 export interface Gearbox {

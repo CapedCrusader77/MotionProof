@@ -12,8 +12,8 @@ reliability.
 * Static friction is a stick/slip switch. A breakaway level with a Stribeck fall to Coulomb
   friction is optional; there is no pre-sliding displacement.
 * The motor is a position-controlled torque source within its torque-speed limit, or optionally
-  an open-loop stepper that can lose steps. There is no electrical time constant, detent
-  torque or thermal model.
+  an open-loop stepper that can lose steps, with cogging and an inductive torque roll-off.
+  The thermal model is a steady-state winding temperature rise; no thermal transients.
 * Geometric tolerances are scalar deviations, not full GD&T zones.
 * Level A geometry regeneration exists only for the parametric reference design.
 * Only revolute joints can be driven; only payload and speed scale vary as operating conditions.

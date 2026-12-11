@@ -41,7 +41,7 @@ from motionproof.core.transforms import (
 )
 from motionproof.manufacturing.variants import JointVariant, Variant
 from motionproof.simulation.tasks import Plan, _Task, build_plan
-from motionproof.transmissions.motor import available_torque
+from motionproof.transmissions.motor import available_torque, stepper_torque_factor
 
 VEL_SMOOTH = 0.01  # rad/s, sign smoothing used when reporting friction torque
 ROTOR_SMOOTH = 0.05  # rad/s (output-referred), smoothing of motor friction
@@ -153,6 +153,7 @@ class _Drive:
             2.0 * math.pi / counts if self.output_feedback else 2.0 * math.pi / (counts * n))
         # stepper: electrical angle per output-referred rotor angle, magnetic stiffness, damping
         self.elec = float(ctl.pole_pairs) * n
+        self.pole_pairs = ctl.pole_pairs
         k_mag = self.motor.peak_torque * jv.torque_scale * n * self.elec
         self.c_step = 2.0 * ctl.stepper_damping_ratio * math.sqrt(k_mag * self.j_rotor)
         self.detent = ctl.detent_torque * n  # output-referred; rotor angle 0 sits on a detent
@@ -411,6 +412,8 @@ class Engine:
                     d.load_angle_max = max(d.load_angle_max, abs(wrapped))
                     if abs(wrapped) > 0.5 * math.pi:
                         saturated += 1
+                    if d.motor.winding_inductance is not None:
+                        avail *= stepper_torque_factor(d.motor, d.pole_pairs, d.w_r * d.n)
                     h = dt / d.substeps
                     for _ in range(d.substeps):
                         e_el = d.elec * (q_cmd[i] - d.th_r)

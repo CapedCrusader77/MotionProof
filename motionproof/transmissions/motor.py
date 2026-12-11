@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from motionproof.core.schema import Motor
 
 
@@ -31,3 +33,16 @@ def _mechanical_limit(motor: Motor, speed: float, scale: float) -> float:
         if w <= w1:
             return (t0 + (t1 - t0) * (w - w0) / (w1 - w0)) * scale
     return 0.0
+
+
+def stepper_torque_factor(motor: Motor, pole_pairs: int, speed: float) -> float:
+    """Share of the stepper's torque left at shaft ``speed`` (rad/s).
+
+    The phase current lags the commanded microstep current through the winding's time
+    constant ``L / R``; at electrical frequency ``p * w`` its amplitude, and the torque, fall to
+    ``1 / sqrt(1 + (p w L / R)^2)``. Without inductance and resistance the factor is 1.
+    """
+    if motor.winding_inductance is None or motor.winding_resistance is None:
+        return 1.0
+    x = pole_pairs * abs(speed) * motor.winding_inductance / motor.winding_resistance
+    return float(1.0 / math.sqrt(1.0 + x * x))

@@ -292,6 +292,9 @@ class Motor(_Model):
     supply_voltage: float | None = Field(default=None, gt=0, description="V at the winding")
     thermal_resistance: float | None = Field(
         default=None, gt=0, description="K/W, winding to ambient (steady state)")
+    winding_inductance: float | None = Field(
+        default=None, gt=0, description="H, phase; with the resistance, the electrical time "
+                                        "constant that rolls stepper torque off at speed")
     source: str
     confidence: Confidence
 

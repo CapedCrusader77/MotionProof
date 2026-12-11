@@ -44,7 +44,7 @@ in `model.yaml` or on the **Mechanical model** screen (Control, friction and end
 | Option | `model.yaml` | Model | New metrics |
 |---|---|---|---|
 | Breakaway (Stribeck) friction | `drives.<j>.static_friction`, `stribeck_velocity` | The output sticks until the torque on it exceeds `static_friction`; while sliding, friction falls as `fc + (fs - fc) exp(-(w / vs)^2)`. A tolerance can drive it with the effect target `static_friction`. | – |
-| Open-loop stepper | `controller.kind: stepper`, `pole_pairs`, `stepper_damping_ratio`, `detent_torque` | Two-phase hybrid stepper, ideal microstepping: rotor torque `T(w) sin(p N (q_cmd - th_r))` plus damping against the field speed, minus cogging `Td sin(4 p N th_r)` that pulls microsteps towards full steps. The rotor is integrated in sub-steps when its magnetic stiffness needs it. No feedback and no load feedforward, so the rotor lags by its load angle and slips whole electrical cycles (4 full steps) when the load passes pull-out. | `steps_lost`, `stepper_load_angle_peak` (1.0 = pull-out); trace `load_angle` |
+| Open-loop stepper | `controller.kind: stepper`, `pole_pairs`, `stepper_damping_ratio`, `detent_torque` | Two-phase hybrid stepper, ideal microstepping: rotor torque `T(w) sin(p N (q_cmd - th_r))` plus damping against the field speed, minus cogging `Td sin(4 p N th_r)` that pulls microsteps towards full steps. With `motor.winding_inductance` and `winding_resistance` the phase current lags the microstep command and the torque falls as `1 / sqrt(1 + (p w L / R)^2)`, so fast moves can lose steps. The rotor is integrated in sub-steps when its magnetic stiffness needs it. No feedback and no load feedforward, so the rotor lags by its load angle and slips whole electrical cycles (4 full steps) when the load passes pull-out. | `steps_lost`, `stepper_load_angle_peak` (1.0 = pull-out); trace `load_angle` |
 | Output encoder (dual loop) | `controller.feedback: output`, `outer_bandwidth` | The motor loop runs as before; an integrating outer loop trims its set point until the output encoder reads the command, so backlash and windup are corrected at rest (not during fast reversals). | – |
 | Encoder resolution | `controller.encoder_counts` | Counts per revolution of the sensed shaft. The measured position is quantised; a motor encoder resolves `2 pi / (counts N)` at the output. | – |
 | End stops | `drives.<j>.limits: [lower, upper]` (rad) | A stiff, critically damped one-sided joint limit at the output. | `end_stop_hits`, `end_stop_impact_speed` |
@@ -69,6 +69,6 @@ Closed-form checks (all in `tests/physics/test_drive_options.py`):
 * the back-EMF limit falls linearly to zero at `V / kt`; a static hold draws
   `I = m g L / (N kt)` and dissipates `R I^2` (within 5 %).
 
-Limits: the stepper model has no electrical time constant (current is
-assumed to follow the microstep command) and no mid-band resonance from the driver; the
+Limits: the stepper's electrical time constant only scales the torque amplitude (the phase
+lag of the current is not modelled) and there is no mid-band resonance from the driver; the
 outer loop has no anti-windup, so a long saturated move can overshoot.

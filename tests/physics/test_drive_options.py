@@ -212,3 +212,34 @@ def test_stepper_detent_torque_pulls_microsteps_towards_full_steps(drive) -> Non
     ideal = drive(gravity=False, controller={"kind": "stepper"}).simulate(
         StaticHold(pose={"j": q}, duration=1.0))
     assert ideal.measurements[-1]["motor"]["j"] == pytest.approx(q, rel=1e-6)
+
+
+def test_stepper_torque_rolls_off_with_the_electrical_time_constant() -> None:
+    """At electrical frequency p w = R / L the current, and so the torque, is 1/sqrt(2)."""
+    from motionproof.core.schema import Motor
+    from motionproof.transmissions.motor import stepper_torque_factor
+
+    motor = Motor(continuous_torque=0.4, peak_torque=0.5, max_speed=500.0, rotor_inertia=1e-5,
+                  winding_resistance=2.0, winding_inductance=4e-3, source="test",
+                  confidence="assumed")
+    corner = 2.0 / 4e-3 / 50  # shaft speed where p w L / R = 1
+    assert stepper_torque_factor(motor, 50, 0.0) == 1.0
+    assert stepper_torque_factor(motor, 50, corner) == pytest.approx(1 / math.sqrt(2))
+    assert stepper_torque_factor(motor, 50, -3 * corner) == pytest.approx(1 / math.sqrt(10))
+
+
+def test_fast_stepper_move_loses_steps_only_with_inductance(drive) -> None:  # type: ignore[no-untyped-def]
+    """A 1 rad move in 0.25 s needs about 9 N*m at the output; 40 N*m are available at rest but
+    at 150 rad/s motor speed an L/R of 1 ms leaves about 13 % of it, so the rotor falls behind
+    the field and slips."""
+    motor = {"continuous_torque": 1.0, "peak_torque": 2.0, "max_speed": 300.0,
+             "rotor_inertia": 1e-5, "winding_resistance": 1.0, "source": "test",
+             "confidence": "assumed"}
+    task = PointToPoint(start={"j": 0.0}, target={"j": 1.0}, duration=0.25)
+    plain = drive(gravity=False, drive={"motor": motor},
+                  controller={"kind": "stepper"}).simulate(task)
+    slow = drive(gravity=False, drive={"motor": {**motor, "winding_inductance": 1e-3}},
+                 controller={"kind": "stepper"}).simulate(task)
+    assert plain.valid and slow.valid
+    assert plain.metrics["steps_lost"] == 0
+    assert slow.metrics["steps_lost"] >= 4
