@@ -47,6 +47,7 @@ in `model.yaml` or on the **Mechanical model** screen (Control, friction and end
 | Open-loop stepper | `controller.kind: stepper`, `pole_pairs`, `stepper_damping_ratio`, `detent_torque` | Two-phase hybrid stepper, ideal microstepping: rotor torque `T(w) sin(p N (q_cmd - th_r))` plus damping against the field speed, minus cogging `Td sin(4 p N th_r)` that pulls microsteps towards full steps. With `motor.winding_inductance` and `winding_resistance` the phase current lags the microstep command and the torque falls as `1 / sqrt(1 + (p w L / R)^2)`, so fast moves can lose steps. The rotor is integrated in sub-steps when its magnetic stiffness needs it. No feedback and no load feedforward, so the rotor lags by its load angle and slips whole electrical cycles (4 full steps) when the load passes pull-out. | `steps_lost`, `stepper_load_angle_peak` (1.0 = pull-out); trace `load_angle` |
 | Output encoder (dual loop) | `controller.feedback: output`, `outer_bandwidth` | The motor loop runs as before; an integrating outer loop trims its set point until the output encoder reads the command, so backlash and windup are corrected at rest (not during fast reversals). | – |
 | Encoder resolution | `controller.encoder_counts` | Counts per revolution of the sensed shaft. The measured position is quantised; a motor encoder resolves `2 pi / (counts N)` at the output. | – |
+| Load-dependent bearing friction | `drives.<j>.bearing_friction_arm` (m) | Friction coefficient times bore radius: adds `arm * |F_radial|` to the output friction, where `F_radial` is the joint's reaction force perpendicular to its axis (from MuJoCo), so payload and pose change the friction. | `bearing_radial_load_max` (N) |
 | End stops | `drives.<j>.limits: [lower, upper]` (rad) | A stiff, critically damped one-sided joint limit at the output. | `end_stop_hits`, `end_stop_impact_speed` |
 | Electrical motor | `motor.torque_constant`, `winding_resistance`, `supply_voltage` | With all three, available torque is also capped by back EMF, `kt (V - kt w) / R`. With `kt` and `R`, winding current is `tau / kt` and copper loss `R I^2`; with `thermal_resistance` (K/W), the steady winding temperature rise if the task repeats without a pause is `R_th` times the mean loss. | `current_peak` (A), `copper_loss_mean` (W), `winding_temperature_rise` (K) |
 
@@ -66,6 +67,8 @@ Closed-form checks (all in `tests/physics/test_drive_options.py`):
 * an output encoder brings lost motion on a reversal below 1 % of the backlash and removes
   gravity windup at a static hold;
 * a motor encoder of `c` counts settles within one quantum `2 pi / (c N)` of the command;
+* bearing friction: the radial load of the analytic arm is `m g` (to 1e-6), and reversing
+  about the vertical loses `b + 2 a m g / k` (within 1 %);
 * the back-EMF limit falls linearly to zero at `V / kt`; a static hold draws
   `I = m g L / (N kt)` and dissipates `R I^2` (within 5 %).
 

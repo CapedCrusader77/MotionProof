@@ -21,7 +21,7 @@ export function defaultTask(type: Task["type"], joint: string): Task {
     case "reversal": return { type, target: { [joint]: 1.5708 }, joint, excursion: 0.2, move_time: 0.6, settle: 0.4, payload_mass: 0.2 };
     case "static_hold": return { type, pose: { [joint]: 0 }, duration: 0.6, payload_mass: 0.2 };
     case "repeat_cycles": return { type, a: { [joint]: 0 }, b: { [joint]: 1.0 }, cycles: 3, move_time: 0.8, settle: 0.3, payload_mass: 0.2 };
-    case "frequency_response": return { type, pose: { [joint]: 0 }, joint, amplitude: 0.005, frequencies: [1, 2, 4, 8, 16, 32], cycles: 12, payload_mass: 0.2 };
+    case "frequency_response": return { type, pose: { [joint]: 0 }, joint, amplitude: 0.002, frequencies: [1, 2, 4, 8, 16, 32], cycles: 12, payload_mass: 0.2 };
     case "workspace_sweep": return { type, poses: [{ [joint]: -0.8 }, { [joint]: 0 }, { [joint]: 0.8 }, { [joint]: 1.5708 }], move_time: 0.8, settle: 0.3, payload_mass: 0.2 };
   }
 }

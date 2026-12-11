@@ -13,20 +13,24 @@
   stops (`limits`, metrics `end_stop_hits` and `end_stop_impact_speed`); an electrical motor
   model, where torque constant, resistance and supply voltage add a back-EMF torque limit and
   the metrics `current_peak`, `copper_loss_mean` and, with a thermal resistance,
-  `winding_temperature_rise`. Sixteen closed-form tests
+  `winding_temperature_rise`. Seventeen closed-form tests
   in `tests/physics/test_drive_options.py`; see docs/dynamic-simulation.md.
 * Frequency-response task (stepped sine): closed-loop gain and phase per frequency, with
   bandwidth, resonance frequency and peak gain as metrics, a Bode plot on the Mechanical model
   screen and a warning when the motor saturates. Checked against the closed-form two-mass
   transfer function.
 * `examples/drive_options/`: the reference elbow with a motor-encoder servo, a dual-loop servo
-  and an open-loop stepper. The output encoder cuts reversal lost motion from 5.8 to 0.08 mrad;
+  and an open-loop stepper, and a parts choice where an output encoder competes with bearing
+  and gearbox grades (with the synthetic costs, normal bearings + standard gearbox + output
+  encoder is the cheapest qualifier). The output encoder cuts reversal lost motion from 5.8 to 0.08 mrad;
   the stepper shows a lightly damped magnetic resonance and starts losing steps between 4 and
   5 kg of payload held horizontal (synthetic design, assumed values).
 * `motionproof model simulate MODEL TASK`: run one task on the nominal design from the command
   line; prints the metrics and, for a frequency response, a Bode table (`--json` for scripts).
 * Failure categories for the new metrics: step loss, end stop, thermal, dynamics.
 * Clearer metric names in the web app ("end-effector error max", "FRF bandwidth").
+* Load-dependent bearing friction (`bearing_friction_arm`): friction grows with the joint's
+  radial reaction force, so payload changes lost motion; metric `bearing_radial_load_max`.
 * Parts choice options can change the drive train as well as tolerances (`drives`: a patch
   merged into the drive, for example `{shoulder: {controller: {feedback: output}}}`), so an
   output encoder or a different motor competes with tighter parts on the same scenarios. The

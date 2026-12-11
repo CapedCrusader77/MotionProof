@@ -267,6 +267,8 @@ export function MechanicsScreen() {
                 <Field label="Breakaway friction (N·m)" hint="Empty = same as Coulomb friction (no Stribeck effect)">
                   <input className="input num" type="number" min={0} step="any" value={drive.static_friction ?? ""}
                     onChange={(e) => setDrive({ ...drive, static_friction: e.target.value === "" ? null : Math.max(0, Number(e.target.value)) })} /></Field>
+                <Field label="Bearing friction arm (mm)" hint="Friction coefficient × bore radius: friction grows with the joint's radial load">
+                  <Num value={(drive.bearing_friction_arm ?? 0) * 1e3} min={0} onChange={(v) => setDrive({ ...drive, bearing_friction_arm: v / 1e3 })} /></Field>
                 <Field label="Stribeck velocity (rad/s)"><Num value={drive.stribeck_velocity ?? 0.01} min={1e-6} onChange={(v) => setDrive({ ...drive, stribeck_velocity: v })} /></Field>
                 <Field label="End stops" hint="Mechanical limits of the output, degrees">
                   <div className="row" style={{ gap: 6 }}>
@@ -290,7 +292,7 @@ export function MechanicsScreen() {
                   {!result ? <Empty title="Not simulated yet">Run the task to see joint motion, torque demand and positioning error of the nominal design.</Empty>
                     : !result.valid ? <Alert kind="bad">The simulation is invalid: {result.message}</Alert> : (<>
                       <div className="grid4" style={{ marginBottom: 8 }}>
-                        {["backlash", "ee_error_max", "lost_motion", "frf_bandwidth", "frf_peak_frequency", "frf_gain_peak", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits", "current_peak", "copper_loss_mean", "winding_temperature_rise"].filter((k) => k in result.metrics).map((k) => (
+                        {["backlash", "ee_error_max", "lost_motion", "frf_bandwidth", "frf_peak_frequency", "frf_gain_peak", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits", "current_peak", "copper_loss_mean", "winding_temperature_rise", "bearing_radial_load_max"].filter((k) => k in result.metrics).map((k) => (
                           <Stat key={k} label={metricLabel(k)} value={metricFmt(k, result.metrics[k])}
                             sub={prev && k in prev.result.metrics ? `previous ${metricFmt(k, prev.result.metrics[k])}` : undefined} />))}
                       </div>

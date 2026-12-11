@@ -369,6 +369,10 @@ class JointDrive(_Model):
         default=0.01, gt=0, description="rad/s over which friction falls from static to Coulomb")
     limits: tuple[float, float] | None = Field(
         default=None, description="mechanical end stops of the output, rad (lower, upper)")
+    bearing_friction_arm: float = Field(
+        default=0.0, ge=0,
+        description="m: bearing friction torque per newton of radial load on the joint "
+                    "(friction coefficient x bore radius); adds load-dependent friction")
 
     @model_validator(mode="after")
     def _limits(self) -> JointDrive:

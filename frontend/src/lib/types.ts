@@ -69,7 +69,7 @@ export interface Controller {
 export interface Drive {
   motor: Motor; gearbox: Gearbox; controller: Controller;
   friction: number; damping: number;
-  static_friction?: number | null; stribeck_velocity?: number; limits?: [number, number] | null;
+  static_friction?: number | null; stribeck_velocity?: number; limits?: [number, number] | null; bearing_friction_arm?: number;
 }
 export interface GearStage {
   id: string; joint: string; order: number; sun_teeth: number; planet_teeth: number;

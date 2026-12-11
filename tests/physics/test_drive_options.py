@@ -243,3 +243,18 @@ def test_fast_stepper_move_loses_steps_only_with_inductance(drive) -> None:  # t
     assert plain.valid and slow.valid
     assert plain.metrics["steps_lost"] == 0
     assert slow.metrics["steps_lost"] >= 4
+
+
+def test_bearing_friction_follows_the_radial_load(drive) -> None:  # type: ignore[no-untyped-def]
+    """Friction arm a (coefficient x bore radius): torque a * |F_radial|. With gravity
+    perpendicular to the axis the radial load is m g at any pose, so reversing about the
+    vertical (gravity torque changes sign, the flanks separate) loses b + 2 a m g / k."""
+    arm, backlash = 0.05, 0.01
+    hold = drive(drive={"bearing_friction_arm": arm}).simulate(
+        StaticHold(pose={"j": math.pi / 2}, duration=0.5))
+    assert hold.metrics["bearing_radial_load_max"] == pytest.approx(ARM_MASS * G, rel=1e-6)
+    rev = Reversal(target={"j": math.pi / 2}, joint="j", excursion=0.2, move_time=0.8,
+                   settle=0.6)
+    res = drive(drive={"bearing_friction_arm": arm}, backlash=backlash).simulate(rev)
+    expected = backlash + 2 * arm * ARM_MASS * G / STIFFNESS
+    assert res.metrics["lost_motion"] == pytest.approx(expected, rel=0.01)

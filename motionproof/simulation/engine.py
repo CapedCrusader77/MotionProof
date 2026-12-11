@@ -168,6 +168,10 @@ class _Drive:
         self.trim = 0.0  # set-point correction from the output loop, rad
         self.sum_tau2 = 0.0  # shaft torque squared, summed over steps (electrical model)
         self.tau_peak = 0.0
+        # load-dependent bearing friction from the joint's radial reaction force
+        self.bearing_arm = drive.bearing_friction_arm
+        self.body = int(model.jnt_bodyid[self.jid])
+        self.radial_max = 0.0
         # end stops
         self.limits = drive.limits
         self.stop_contact = False
@@ -345,9 +349,12 @@ class Engine:
         win = 0
         sj = drives[plan.sine_joint] if plan.sines else None
 
+        bearing = [d for d in drives if d.bearing_arm > 0.0]
         for step in range(n_steps + 1):
             t = step * dt
             q_cmd, qd_cmd = plan.command(t)
+            if bearing:
+                mujoco.mj_rnePostConstraint(model, data)  # joint reaction forces
             if sj is not None:
                 while win < len(windows) and t > windows[win][1]:
                     win += 1
@@ -371,6 +378,13 @@ class Engine:
                 # (spring windup trapped by friction) would slowly creep out; a stuck output is
                 # therefore held in place instead, until the torque on it exceeds friction.
                 mesh = (1.0 - jv.efficiency) * abs(tau_c)
+                if d.bearing_arm > 0.0:
+                    # radial part of the force the parent exerts on the child body
+                    f = data.cfrc_int[d.body, 3:6]
+                    axis = data.xaxis[d.jid]
+                    radial = float(np.linalg.norm(f - float(f @ axis) * axis))
+                    d.radial_max = max(d.radial_max, radial)
+                    mesh += d.bearing_arm * radial
                 loss = jv.friction + mesh
                 loss_k = loss
                 if d.stribeck:  # breakaway at fs, sliding friction falls towards fc
@@ -542,6 +556,8 @@ class Engine:
             metrics.update(frf.pop("metrics"))
             if keep_trace:
                 trace.update(frf)
+        if bearing:
+            metrics["bearing_radial_load_max"] = max(d.radial_max for d in bearing)
         stops = [d for d in drives if d.limits is not None]
         if stops:
             metrics["end_stop_hits"] = float(sum(d.stop_hits for d in stops))
