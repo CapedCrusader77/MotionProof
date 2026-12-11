@@ -21,3 +21,26 @@ def test_readme_sdk_example(reference_model: MechanicalModel) -> None:
     assert results.failure_estimate["n"] == 16
     assert results.failure_estimate["interval_method"].startswith("Wilson")
     assert len(results.sensitivity("lost_motion")) == len(experiment.model.spec.tolerances) + 1
+
+
+def test_sdk_drive_options_example(reference_model: MechanicalModel) -> None:
+    from motionproof.simulation.tasks import FrequencyResponse, Reversal
+
+    model = reference_model
+    drives = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)["drives"]
+    drives["shoulder"]["controller"]["feedback"] = "output"
+    dual = model.with_drives(drives)
+    assert model.spec.drives["shoulder"].controller.feedback == "motor"  # original untouched
+
+    task = Reversal(target={"shoulder": 1.5708}, joint="shoulder", payload_mass=0.2)
+    lost = {name: m.simulate(task, keep_trace=False).metrics["lost_motion"]
+            for name, m in (("motor encoder", model), ("output encoder", dual))}
+    assert lost["output encoder"] < 0.1 * lost["motor encoder"]
+
+    frf = dual.simulate(FrequencyResponse(pose={"shoulder": 0.0}, joint="shoulder",
+                                          amplitude=0.002, frequencies=[1.0, 4.0], cycles=6))
+    assert frf.metrics["frf_bandwidth"] > 0 and len(frf.trace["frf_gain"]) == 2
+
+    robust = ManufacturingExperiment(model=dual, task=task.model_dump(), samples=8, seed=42)
+    robust.add_constraint("lost_motion", "<=", 0.0065)
+    assert robust.run().failure_estimate["n"] == 8
