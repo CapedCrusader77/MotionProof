@@ -284,3 +284,14 @@ def single_variant_dict(tmp_path: Path) -> dict[str, Any]:
     raw = single_joint_dict()
     model = MechanicalModel.from_dict(raw, tmp_path)
     return dict(model.nominal_variant().to_dict()["joints"]["j"])
+
+
+def test_microsteps_quantise_the_stepper_position(drive) -> None:  # type: ignore[no-untyped-def]
+    """No load, no cogging: with m microsteps the field, and so the rotor, settles on the
+    microstep nearest the command, pi / (2 p N m) apart at the output."""
+    elec = POLE_PAIRS * RATIO
+    step = 0.5 * math.pi / (elec * 4)
+    q = 10.3 * step
+    res = drive(gravity=False, controller={"kind": "stepper", "microsteps": 4}).simulate(
+        StaticHold(pose={"j": q}, duration=0.6))
+    assert res.measurements[-1]["motor"]["j"] == pytest.approx(10 * step, rel=1e-5)

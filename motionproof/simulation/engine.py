@@ -157,6 +157,9 @@ class _Drive:
         k_mag = self.motor.peak_torque * jv.torque_scale * n * self.elec
         self.c_step = 2.0 * ctl.stepper_damping_ratio * math.sqrt(k_mag * self.j_rotor)
         self.detent = ctl.detent_torque * n  # output-referred; rotor angle 0 sits on a detent
+        # driver resolution: the field moves in microsteps of a quarter electrical period / m
+        self.microstep = 0.0 if ctl.microsteps is None else \
+            0.5 * math.pi / (self.elec * ctl.microsteps)
         # The magnetic spring is stiff against the small rotor inertia: integrate the rotor in
         # sub-steps so that omega * h stays well inside the explicit stability limit.
         k_stepper = k_mag + 4.0 * self.elec * self.detent
@@ -421,7 +424,10 @@ class Engine:
                     # Open-loop stepper: the stator field sits at the commanded angle and pulls
                     # the rotor with T(w) sin(electrical error); no feedback, no feedforward.
                     # Cogging pulls the rotor towards the nearest full step.
-                    e_el = d.elec * (q_cmd[i] - d.th_r)
+                    field = q_cmd[i]
+                    if d.microstep:  # the driver can only place the field on a microstep
+                        field = d.microstep * math.floor(field / d.microstep + 0.5)
+                    e_el = d.elec * (field - d.th_r)
                     wrapped = math.remainder(e_el, 2.0 * math.pi)
                     d.load_angle_max = max(d.load_angle_max, abs(wrapped))
                     if abs(wrapped) > 0.5 * math.pi:
@@ -430,7 +436,7 @@ class Engine:
                         avail *= stepper_torque_factor(d.motor, d.pole_pairs, d.w_r * d.n)
                     h = dt / d.substeps
                     for _ in range(d.substeps):
-                        e_el = d.elec * (q_cmd[i] - d.th_r)
+                        e_el = d.elec * (field - d.th_r)
                         tau_m = avail * math.sin(e_el) + d.c_step * (qd_cmd[i] - d.w_r)
                         if d.detent:
                             tau_m -= d.detent * math.sin(4.0 * d.elec * d.th_r)

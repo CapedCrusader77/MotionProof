@@ -273,6 +273,9 @@ export function MechanicsScreen() {
                 </>) : (<>
                   <Field label="Pole pairs" hint="50 for a 1.8° hybrid stepper, 100 for 0.9°"><Num value={drive.controller.pole_pairs ?? 50} min={1} step={1} onChange={(v) => c({ pole_pairs: Math.max(1, Math.round(v)) })} /></Field>
                   <Field label="Stepper damping ratio"><Num value={drive.controller.stepper_damping_ratio ?? 0.15} min={0} onChange={(v) => c({ stepper_damping_ratio: v })} /></Field>
+                  <Field label="Microsteps per full step" hint="Driver resolution. Empty = ideal (continuous)">
+                    <input className="input num" type="number" min={1} step={1} value={drive.controller.microsteps ?? ""}
+                      onChange={(e) => c({ microsteps: e.target.value ? Math.max(1, Math.round(Number(e.target.value))) : null })} /></Field>
                   <Field label="Detent torque (N·m)" hint="Cogging at the motor shaft; pulls microsteps towards full steps"><Num value={drive.controller.detent_torque ?? 0} min={0} onChange={(v) => c({ detent_torque: v })} /></Field>
                   <Field label="Pull-out torque at the output" hint="Peak motor torque × ratio, at standstill"><input className="input num" readOnly value={`${fmt(drive.motor.peak_torque * drive.gearbox.ratio)} N·m`} /></Field>
                 </>)}
