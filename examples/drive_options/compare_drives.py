@@ -90,6 +90,12 @@ def main() -> None:
             "|---:|---:|---:|"]
     for p, (valid, lost, angle) in holds.items():
         out.append(f"| {p:g} | {lost:g} | {angle:.2f} |" if valid else f"| {p:g} | invalid | |")
+    out += ["", "Peak load angle is the largest field-to-rotor angle wrapped to one electrical "
+            "cycle, as a share of the pull-out angle (a quarter cycle): above 1 the rotor has "
+            "passed pull-out at least once. Steps lost counts whole cycles slipped, including "
+            "any fall of the arm.", "",
+            "A parts choice where an output encoder competes with bearing and gearbox grades: "
+            "[elbow_parts_with_sensor.md](elbow_parts_with_sensor.md)."]
     (HERE / "results.md").write_text("\n".join(out) + "\n", encoding="utf-8")
     print("\n".join(out))
 
