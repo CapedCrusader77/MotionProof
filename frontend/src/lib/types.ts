@@ -54,15 +54,22 @@ export interface Correlation {
 export interface Motor {
   model?: string | null; continuous_torque: number; peak_torque: number; max_speed: number;
   torque_speed: [number, number][]; rotor_inertia: number; friction_torque: number;
+  torque_constant?: number | null; winding_resistance?: number | null; supply_voltage?: number | null; thermal_resistance?: number | null; winding_inductance?: number | null;
   source: string; confidence: string;
 }
 export interface Gearbox {
   ratio: number; efficiency: number; backlash: number; stiffness: number;
   damping_ratio: number; source: string; confidence: string;
 }
+export interface Controller {
+  kind?: "servo" | "stepper"; bandwidth: number; kp?: number | null; kd?: number | null;
+  feedback?: "motor" | "output"; outer_bandwidth?: number | null; encoder_counts?: number | null;
+  pole_pairs?: number; stepper_damping_ratio?: number; detent_torque?: number; microsteps?: number | null;
+}
 export interface Drive {
-  motor: Motor; gearbox: Gearbox; controller: { bandwidth: number };
+  motor: Motor; gearbox: Gearbox; controller: Controller;
   friction: number; damping: number;
+  static_friction?: number | null; stribeck_velocity?: number; limits?: [number, number] | null; bearing_friction_arm?: number;
 }
 export interface GearStage {
   id: string; joint: string; order: number; sun_teeth: number; planet_teeth: number;
@@ -143,7 +150,8 @@ export type Task =
   | { type: "reversal"; target: Dict; joint: string; excursion?: number; move_time?: number; settle?: number; payload_mass?: number }
   | { type: "static_hold"; pose: Dict; duration?: number; payload_mass?: number }
   | { type: "repeat_cycles"; a: Dict; b: Dict; cycles?: number; move_time?: number; settle?: number; payload_mass?: number }
-  | { type: "workspace_sweep"; poses: Dict[]; move_time?: number; settle?: number; payload_mass?: number };
+  | { type: "workspace_sweep"; poses: Dict[]; move_time?: number; settle?: number; payload_mass?: number }
+  | { type: "frequency_response"; pose: Dict; joint: string; amplitude?: number; frequencies?: number[]; cycles?: number; payload_mass?: number };
 export type Trace = Dict<number[]>;
 export interface SimResult {
   valid: boolean; metrics: Dict; message: string; trace: Trace; fidelity?: string;
@@ -273,5 +281,5 @@ export interface Procurement {
   reproduce: { motionproof: string; seed: number; scenarios: number; model: string; model_sha256: string };
   method: string;
   config?: { samples: number; seed: number; slots: Record<string, { name: string; cost: number; scales: Record<string, number>;
-    distributions: Record<string, { type: string; low?: number; high?: number }>; measurements?: string | null }[]> };
+    distributions: Record<string, { type: string; low?: number; high?: number }>; measurements?: string | null; drives?: Record<string, Record<string, unknown>> }[]> };
 }

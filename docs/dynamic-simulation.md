@@ -4,8 +4,23 @@ Engine: MuJoCo 3.14 for the rigid bodies, `implicitfast` integrator, default tim
 Payload is added as a point mass at the end effector. Joint misalignment (tilt, offset) is
 applied to the model geometry of the variant.
 
-**Tasks:** point-to-point, joint reversal, static hold, repeated cycles, workspace sweep. Motion
-between poses is a rest-to-rest quintic.
+**Tasks:** point-to-point, joint reversal, static hold, repeated cycles, workspace sweep,
+frequency response. Motion between poses is a rest-to-rest quintic.
+
+**Frequency response** (`type: frequency_response`): a stepped sine of `amplitude` rad on one
+joint about `pose`, at each of `frequencies` (Hz) for `cycles` whole periods. Each frequency
+fades in over its first cycle and out over its last, so command position and velocity stay
+continuous. Least squares of `a sin + b cos + c` over the settled second half gives the
+closed-loop gain (output / command) and phase. Metrics: `frf_gain_peak`, `frf_peak_frequency`,
+`frf_bandwidth` (first -3 dB crossing relative to the lowest frequency, interpolated in log
+frequency; the highest tested frequency when the gain never falls that far), `frf_phase_low`
+and `frf_distortion_max` (RMS of what the fitted sine does not explain, over the fitted RMS:
+near 0 for a linear drive; the screen warns above 10 %). The trace adds `frf_frequency`, `frf_gain`, `frf_phase` and `frf_distortion`, and the
+Mechanical model screen draws them as a Bode plot. On the linear analytic model the gain
+matches the two-mass transfer function `(kd s + kp)/(Jr s^2 + kd s + kp) * (c s + k)/(JL s^2 +
+c s + k)` within 3 % (6 % at the lightly damped 24 Hz resonance, 30 cycles). Backlash,
+friction and torque saturation make the response amplitude dependent; the screen warns when
+the motor saturated.
 
 **Metrics:** end-effector error (final, max, mean, RMS) against the nominal design at the
 commanded pose; angle error; tracking error; lost motion and direction-dependent error
@@ -20,3 +35,48 @@ A run is `invalid` when the state is non-finite or MuJoCo reports unstable accel
 invalid runs are counted separately and never as passes.
 
 Typical cost on the development laptop: about 0.05–0.1 s per reversal scenario.
+
+## Optional drive physics
+
+Each of these is off by default. A model that does not set them gives bit-identical results
+to earlier versions (`tests/physics/test_drive_options.py` checks this). All are set per drive
+in `model.yaml` or on the **Mechanical model** screen (Control, friction and end stops).
+
+| Option | `model.yaml` | Model | New metrics |
+|---|---|---|---|
+| Breakaway (Stribeck) friction | `drives.<j>.static_friction`, `stribeck_velocity` | The output sticks until the torque on it exceeds `static_friction`; while sliding, friction falls as `fc + (fs - fc) exp(-(w / vs)^2)`. A tolerance can drive it with the effect target `static_friction`. | – |
+| Open-loop stepper | `controller.kind: stepper`, `pole_pairs`, `stepper_damping_ratio`, `detent_torque`, `microsteps` | Two-phase hybrid stepper with a microstepping driver: rotor torque `T(w) sin(p N (q_cmd - th_r))` plus damping against the field speed, minus cogging `Td sin(4 p N th_r)` that pulls microsteps towards full steps. With `motor.winding_inductance` and `winding_resistance` the phase current lags the microstep command by `atan(p w L / R)` and its torque falls as `1 / sqrt(1 + (p w L / R)^2)` (w the field speed), so fast moves can lose steps. The field advances during the sub-steps rather than being held for a whole step. With `microsteps` the driver places the field only on multiples of a full step / `microsteps`. The rotor is integrated in sub-steps when its magnetic stiffness needs it. No feedback and no load feedforward, so the rotor lags by its load angle and slips whole electrical cycles (4 full steps) when the load passes pull-out. | `steps_lost`, `stepper_load_angle_peak` (1.0 = pull-out); trace `load_angle` |
+| Output encoder (dual loop) | `controller.feedback: output`, `outer_bandwidth` | The motor loop runs as before; an integrating outer loop trims its set point until the output encoder reads the command, so backlash and windup are corrected at rest (not during fast reversals). The trim does not integrate further into a torque limit (anti-windup). | – |
+| Encoder resolution | `controller.encoder_counts` | Counts per revolution of the sensed shaft. The measured position is quantised; a motor encoder resolves `2 pi / (counts N)` at the output. | – |
+| Load-dependent bearing friction | `drives.<j>.bearing_friction_arm` (m) | Friction coefficient times bore radius: adds `arm * |F_radial|` to the output friction, where `F_radial` is the joint's reaction force perpendicular to its axis (from MuJoCo), so payload and pose change the friction. | `bearing_radial_load_max` (N) |
+| End stops | `drives.<j>.limits: [lower, upper]` (rad) | A stiff, critically damped one-sided joint limit at the output. | `end_stop_hits`, `end_stop_impact_speed` |
+| Electrical motor | `motor.torque_constant`, `winding_resistance`, `supply_voltage` | With all three, available torque is also capped by back EMF, `kt (V - kt w) / R`. With `kt` and `R`, winding current is `tau / kt` and copper loss `R I^2`; with `thermal_resistance` (K/W), the steady winding temperature rise if the task repeats without a pause is `R_th` times the mean loss. | `current_peak` (A), `copper_loss_mean` (W), `winding_temperature_rise` (K) |
+
+A worked comparison on the reference elbow (servo with motor encoder, dual loop, open-loop
+stepper; reversal, frequency response and a payload sweep to step loss) is in
+[examples/drive_options](../examples/drive_options/results.md), generated by
+`examples/drive_options/compare_drives.py`.
+
+Closed-form checks (all in `tests/physics/test_drive_options.py`):
+
+* a stepper holding a horizontal arm settles at `asin(m g L / (N T)) / (p N) + m g L / k`
+  (agrees to 0.1 %); a load above `N T` loses a multiple of 4 full steps; with cogging, a
+  rotor commanded between full steps settles where `T sin(p N (q - th)) = Td sin(4 p N th)`
+  (agrees to 0.1 %); with `m` microsteps an unloaded rotor settles on the microstep nearest the
+  command; at constant speed an unloaded rotor trails the command by the current lag
+  `atan(p w L / R)` (within 8 % at mid-move of a quintic);
+* breakaway friction raises reversal lost motion from about `2 fc / k` towards `2 fs / k`,
+  never above;
+* an output encoder brings lost motion on a reversal below 1 % of the backlash and removes
+  gravity windup at a static hold;
+* a motor encoder of `c` counts settles within one quantum `2 pi / (c N)` of the command;
+* bearing friction: the radial load of the analytic arm is `m g` (to 1e-6), and reversing
+  about the vertical loses `b + 2 a m g / k` (within 1 %);
+* the back-EMF limit falls linearly to zero at `V / kt`; a static hold draws
+  `I = m g L / (N kt)` and dissipates `R I^2` (within 5 %).
+
+Limits: the stepper's electrical model is a first-order lag at the field frequency (no
+back EMF of the stepper itself, no chopper limits) and there is no mid-band resonance from the
+driver; the
+outer loop stops integrating while the motor sits at its torque limit (conditional
+integration, a simple anti-windup).

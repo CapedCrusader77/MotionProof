@@ -331,6 +331,29 @@ def test_calibration_recovers_known_backlash_on_separate_holdout(
     assert not any("independent recording" in w for w in res["warnings"])
 
 
+def test_calibration_recovers_breakaway_friction(single_joint, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
+    """Breakaway friction sets how much spring windup the output traps on each approach, so a
+    reversal recording identifies it (Coulomb friction 0.4 N*m and backlash known, breakaway
+    0.8 N*m to be found)."""
+    import dataclasses
+
+    model = single_joint(gravity=False, friction=0.4)
+    cfg = _cal_config([{"joint": "j", "name": "static_friction", "lower": 0.4, "upper": 1.2}])
+    for name, seed in (("cal", 1), ("hold", 2)):
+        variant = model.variant({})
+        variant.joints["j"] = dataclasses.replace(variant.joints["j"], static_friction=0.8)
+        res = model.engine.run(variant, cfg.task, keep_trace=True, trace_points=1500)
+        rng = np.random.default_rng(seed)
+        with (tmp_path / f"{name}.csv").open("w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["time_ms", "angle_deg"])
+            for t, q in zip(res.trace["t"], res.trace["q_out"], strict=True):
+                w.writerow([f"{1000 * t:.3f}", f"{np.degrees(q + rng.normal(0, 2e-5)):.7f}"])
+    res = calibrate(model, cfg, read_csv(tmp_path / "cal.csv", cfg),
+                    read_csv(tmp_path / "hold.csv", cfg))
+    assert res["parameters"][0]["estimate"] == pytest.approx(0.8, rel=0.1)
+
+
 def test_calibration_flags_unidentifiable_parameter_and_weak_holdout(
         single_joint, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
     """A static hold under gravity shows only b/2 + m g L / k: backlash and stiffness cannot

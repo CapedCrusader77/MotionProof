@@ -53,8 +53,10 @@ class ProtocolError(ValueError):
 def with_parameters(jv: Any, values: dict[str, float]) -> Any:
     """Copy of a JointVariant with some float parameters replaced."""
     out = dataclasses.replace(jv)
+    optional = {"static_friction"}  # None until set: unset means "same as friction"
     for k, v in values.items():
-        if not isinstance(getattr(out, k, None), float | int):
+        current = getattr(out, k, None)
+        if not isinstance(current, float | int) and not (k in optional and current is None):
             raise KeyError(f"{k!r} is not a numeric joint parameter")
         setattr(out, k, float(v))
     return out

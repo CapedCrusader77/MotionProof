@@ -35,6 +35,8 @@ export function BuilderScreen() {
   const [payload, setPayload] = useState<[number, number]>([0, 0.5]);
   const [speedVar, setSpeedVar] = useState(false);
   const [speed, setSpeed] = useState<[number, number]>([0.8, 1.2]);
+  const [voltVar, setVoltVar] = useState(false);
+  const [volt, setVolt] = useState<[number, number]>([0.85, 1.0]);
   const [constraints, setConstraints] = useState<Constraint[]>([]);
   const [probe, setProbe] = useState<{ metrics: Record<string, number>; seconds: number } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,6 +57,7 @@ export function BuilderScreen() {
   const operating: Record<string, Distribution> = {};
   if (payloadVar) operating.payload_mass = { type: "uniform", low: payload[0], high: payload[1] };
   if (speedVar) operating.speed_scale = { type: "uniform", low: speed[0], high: speed[1] };
+  if (voltVar) operating.supply_voltage_scale = { type: "uniform", low: volt[0], high: volt[1] };
   const nTol = tols.data?.tolerances.length ?? 0;
   const dims = nTol + Object.keys(operating).length;
   const scenarios = method === "boundary" ? 2 * dims + 1 : samples * (["latin_hypercube", "sobol"].includes(method) ? replicates : 1);
@@ -66,6 +69,7 @@ export function BuilderScreen() {
   if (!(samples >= 1 && samples <= 100000)) problems.push("Samples must be between 1 and 100,000.");
   if (payloadVar && !(payload[1] > payload[0] && payload[0] >= 0)) problems.push("Payload range must satisfy 0 ≤ low < high.");
   if (speedVar && !(speed[1] > speed[0] && speed[0] > 0)) problems.push("Speed range must satisfy 0 < low < high.");
+  if (voltVar && !(volt[1] > volt[0] && volt[0] > 0)) problems.push("Supply voltage range must satisfy 0 < low < high.");
   if (constraints.some((c) => !c.name.trim() || !Number.isFinite(c.limit))) problems.push("Every constraint needs a name and a numeric limit.");
   if (new Set(constraints.map((c) => c.name)).size !== constraints.length) problems.push("Constraint names must be unique.");
   if (constraints.length === 0) problems.push("Add at least one performance constraint.");
@@ -107,7 +111,12 @@ export function BuilderScreen() {
             {step === 0 && <div className="col">
               <Field label="Experiment name"><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Reversal robustness, baseline tolerances" /></Field>
               <dl className="kv"><dt>Model</dt><dd>{m.name}</dd><dt>Model fingerprint</dt><dd>{m.fingerprint}</dd><dt>Fidelity</dt><dd>{m.spec.fidelity}</dd>
-                <dt>Driven joints</dt><dd>{driven.join(", ") || "none"}</dd><dt>Geometry</dt><dd>{m.spec.synthetic ? "synthetic reference design" : m.source_file ?? m.kind}</dd></dl>
+                <dt>Driven joints</dt><dd>{driven.join(", ") || "none"}</dd>
+                <dt>Drives</dt><dd>{driven.map((j) => { const d = m.spec.drives[j]; const c = d.controller;
+                  const parts = [c.kind === "stepper" ? "open-loop stepper" : c.feedback === "output" ? "servo, output encoder" : "servo, motor encoder",
+                    d.static_friction != null && d.static_friction > d.friction ? "breakaway friction" : null, d.limits ? "end stops" : null,
+                    d.motor.torque_constant ? "electrical motor" : null].filter(Boolean);
+                  return `${j}: ${parts.join(", ")}`; }).join("; ") || "none"}</dd><dt>Geometry</dt><dd>{m.spec.synthetic ? "synthetic reference design" : m.source_file ?? m.kind}</dd></dl>
               <Alert kind="info">The experiment stores a frozen snapshot of this model and its tolerances. Later edits do not change it.</Alert></div>}
             {step === 1 && <Load state={tols}>{(t) => t.tolerances.length === 0 ? <Empty title="No tolerances defined" action={<button className="btn" onClick={() => go("tolerances")}>Open Manufacturing</button>} /> : (
               <div className="table-wrap" style={{ maxHeight: 420 }}><table className="grid"><thead><tr><th>Tolerance</th><th className="num">Lower limit</th><th className="num">Upper limit</th><th>Unit</th><th>Distribution</th><th className="num">Mean</th><th className="num">Std</th><th>Confidence</th></tr></thead><tbody>
@@ -121,7 +130,12 @@ export function BuilderScreen() {
                 <Field label="High (kg)"><Num value={payload[1]} min={0} onChange={(v) => setPayload([payload[0], v])} /></Field></div>}
               <label className="check"><input type="checkbox" checked={speedVar} onChange={(e) => setSpeedVar(e.target.checked)} />Vary motion speed scale (uniform, 1 = as defined)</label>
               {speedVar && <div className="form"><Field label="Low"><Num value={speed[0]} min={0.01} onChange={(v) => setSpeed([v, speed[1]])} /></Field>
-                <Field label="High"><Num value={speed[1]} min={0.01} onChange={(v) => setSpeed([speed[0], v])} /></Field></div>}</div>}
+                <Field label="High"><Num value={speed[1]} min={0.01} onChange={(v) => setSpeed([speed[0], v])} /></Field></div>}
+              <label className="check"><input type="checkbox" checked={voltVar} onChange={(e) => setVoltVar(e.target.checked)} />Vary supply voltage (share of the rated supply voltage, uniform)</label>
+              {voltVar && <>{m && !Object.values(m.spec.drives).some((d) => d.motor.torque_constant && d.motor.winding_resistance && d.motor.supply_voltage) &&
+                <Alert kind="warn">No drive has a torque constant, winding resistance and supply voltage, so the voltage has no effect. Set them on the Mechanical model screen.</Alert>}
+                <div className="form"><Field label="Low"><Num value={volt[0]} min={0.01} onChange={(v) => setVolt([v, volt[1]])} /></Field>
+                <Field label="High"><Num value={volt[1]} min={0.01} onChange={(v) => setVolt([volt[0], v])} /></Field></div></>}</div>}
             {step === 3 && <div className="col"><div className="form three">
               <Field label="Method"><select value={method} onChange={(e) => setMethod(e.target.value)}>{Object.keys(SAMPLING).map((k) => <option key={k} value={k}>{k.replace(/_/g, " ")}</option>)}</select></Field>
               <Field label="Samples" hint={method === "boundary" ? "Fixed by the design: 2 × variables + 1" : undefined}><Num value={samples} min={1} max={100000} step={1} disabled={method === "boundary"} onChange={setSamples} /></Field>
@@ -132,7 +146,7 @@ export function BuilderScreen() {
               <p className="small muted">Changing the task clears the constraints, because the available metrics differ per task.</p></div>}
             {step === 5 && <div className="col">
               <div className="row center wrap"><span className="muted">Add a constraint on:</span>
-                {(task ? TASK_METRICS[task.type] : []).filter((k) => metrics.includes(k)).map((k) => <button key={k} className="btn small" onClick={() => addConstraint(k)}><Plus />{metricLabel(k)}</button>)}
+                {(task ? [...TASK_METRICS[task.type], "steps_lost", "end_stop_hits", "winding_temperature_rise"] : []).filter((k) => metrics.includes(k)).map((k) => <button key={k} className="btn small" onClick={() => addConstraint(k)}><Plus />{metricLabel(k)}</button>)}
                 <select style={{ width: 210 }} value="" onChange={(e) => { if (e.target.value) addConstraint(e.target.value); }} aria-label="Other metric">
                   <option value="">Other metric…</option>{metrics.map((k) => <option key={k} value={k}>{metricLabel(k)}</option>)}</select></div>
               {constraints.length === 0 ? <Empty title="No constraints">A constraint turns a measured quantity into a pass/fail requirement. Each new limit starts at the nominal result; set it to your actual requirement.</Empty> : (

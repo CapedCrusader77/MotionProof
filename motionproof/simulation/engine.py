@@ -41,7 +41,11 @@ from motionproof.core.transforms import (
 )
 from motionproof.manufacturing.variants import JointVariant, Variant
 from motionproof.simulation.tasks import Plan, _Task, build_plan
-from motionproof.transmissions.motor import available_torque
+from motionproof.transmissions.motor import (
+    available_torque,
+    stepper_current_lag,
+    stepper_torque_factor,
+)
 
 VEL_SMOOTH = 0.01  # rad/s, sign smoothing used when reporting friction torque
 ROTOR_SMOOTH = 0.05  # rad/s (output-referred), smoothing of motor friction
@@ -139,6 +143,48 @@ class _Drive:
         w = ctl.bandwidth
         self.kp = ctl.kp if ctl.kp is not None else j_total * w * w
         self.kd = ctl.kd if ctl.kd is not None else 1.8 * j_total * w
+        # friction: Coulomb level fc, breakaway level fs >= fc, Stribeck speed vs
+        self.fc = jv.friction
+        self.fs = max(jv.static_friction, jv.friction) if jv.static_friction is not None \
+            else jv.friction
+        self.stribeck = self.fs > self.fc
+        self.vs = drive.stribeck_velocity
+        # position sensing: which shaft is measured and the output-referred quantum
+        self.stepper = ctl.kind == "stepper"
+        self.output_feedback = ctl.feedback == "output" and not self.stepper
+        counts = ctl.encoder_counts
+        self.quantum = 0.0 if counts is None else (
+            2.0 * math.pi / counts if self.output_feedback else 2.0 * math.pi / (counts * n))
+        # stepper: electrical angle per output-referred rotor angle, magnetic stiffness, damping
+        self.elec = float(ctl.pole_pairs) * n
+        self.pole_pairs = ctl.pole_pairs
+        k_mag = self.motor.peak_torque * jv.torque_scale * n * self.elec
+        self.c_step = 2.0 * ctl.stepper_damping_ratio * math.sqrt(k_mag * self.j_rotor)
+        self.detent = ctl.detent_torque * n  # output-referred; rotor angle 0 sits on a detent
+        # driver resolution: the field moves in microsteps of a quarter electrical period / m
+        self.microstep = 0.0 if ctl.microsteps is None else \
+            0.5 * math.pi / (self.elec * ctl.microsteps)
+        # The magnetic spring is stiff against the small rotor inertia: integrate the rotor in
+        # sub-steps so that omega * h stays well inside the explicit stability limit.
+        k_stepper = k_mag + 4.0 * self.elec * self.detent
+        omega = math.sqrt(k_stepper / self.j_rotor)
+        self.substeps = max(1, math.ceil(omega * float(model.opt.timestep) / 0.3)) \
+            if self.stepper else 1
+        self.load_angle_max = 0.0
+        self.last_load_angle = 0.0  # field - rotor, electrical rad, wrapped
+        self.k_outer = ctl.outer_bandwidth if ctl.outer_bandwidth is not None else w / 5.0
+        self.trim = 0.0  # set-point correction from the output loop, rad
+        self.sum_tau2 = 0.0  # shaft torque squared, summed over steps (electrical model)
+        self.tau_peak = 0.0
+        # load-dependent bearing friction from the joint's radial reaction force
+        self.bearing_arm = jv.bearing_friction_arm  # per variant: a tolerance can drive it
+        self.body = int(model.jnt_bodyid[self.jid])
+        self.radial_max = 0.0
+        # end stops
+        self.limits = drive.limits
+        self.stop_contact = False
+        self.stop_hits = 0
+        self.stop_speed = 0.0
         self.th_r = 0.0
         self.w_r = 0.0
         # static friction: while stuck the joint is held by a narrow range (see Engine._run)
@@ -148,6 +194,22 @@ class _Drive:
 
     def te(self, th_r: float) -> float:
         return sum(a * math.sin(c * th_r + ph) for a, c, ph in self.jv.te)
+
+    def sense(self, angle: float) -> float:
+        """Position as the encoder reports it (quantised when a resolution is given)."""
+        q = self.quantum
+        return angle if q == 0.0 else q * math.floor(angle / q + 0.5)
+
+    def place_field(self, angle: float) -> float:
+        """Stepper field angle the driver can produce for a commanded angle (microsteps)."""
+        m = self.microstep
+        return angle if m == 0.0 else m * math.floor(angle / m + 0.5)
+
+    def kinetic_friction(self, w_o: float) -> float:
+        """Friction level while sliding: Stribeck fall from fs to fc."""
+        if not self.stribeck:
+            return self.fc
+        return self.fc + (self.fs - self.fc) * math.exp(-(w_o / self.vs) ** 2)
 
 
 class Engine:
@@ -206,6 +268,15 @@ class Engine:
             # releases spring windup that friction would trap.
             model.dof_solref[dof] = (2.0 * model.opt.timestep, 1.0)
             model.dof_solimp[dof, :3] = (0.999, 0.9999, 1e-6)
+        # Mechanical end stops: a stiff, critically damped one-sided joint limit.
+        for name, drive in self.spec.drives.items():
+            if drive.limits is None:
+                continue
+            jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+            model.jnt_limited[jid] = 1
+            model.jnt_range[jid] = drive.limits
+            model.jnt_solref[jid] = (max(4.0 * model.opt.timestep, 2e-3), 1.0)
+            model.jnt_solimp[jid, :3] = (0.99, 0.999, 1e-4)
         # Held joints (ideal servo): a zero-width joint range enforced by the constraint
         # solver. This is unconditionally stable, unlike a stiff explicit PD loop.
         for name, value in self.spec.held_joints.items():
@@ -222,6 +293,10 @@ class Engine:
     def run(self, variant: Variant, task: _Task, keep_trace: bool = False,
             trace_points: int = MAX_TRACE) -> SimResult:
         plan = build_plan(task, self.driven)
+        if plan.sines and trace_points == MAX_TRACE:
+            # resolve the sine: about 25 points per cycle at the highest frequency
+            trace_points = int(min(6000, max(MAX_TRACE, 25 * plan.sines[-1].freq
+                                              * plan.duration)))
         try:
             return self._run(variant, plan, task.payload_mass, keep_trace, trace_points)
         except (FloatingPointError, mujoco.FatalError) as exc:
@@ -280,9 +355,25 @@ class Engine:
         max_vel = max_acc = 0.0
         qfrc = data.qfrc_applied
 
+        # stepped sine: full-rate samples of command and output inside each fit window
+        windows = [s.fit_window() for s in plan.sines]
+        fit_t: list[list[float]] = [[] for _ in windows]
+        fit_out: list[list[float]] = [[] for _ in windows]
+        win = 0
+        sj = drives[plan.sine_joint] if plan.sines else None
+
+        bearing = [d for d in drives if d.bearing_arm > 0.0]
         for step in range(n_steps + 1):
             t = step * dt
             q_cmd, qd_cmd = plan.command(t)
+            if bearing:
+                mujoco.mj_rnePostConstraint(model, data)  # joint reaction forces
+            if sj is not None:
+                while win < len(windows) and t > windows[win][1]:
+                    win += 1
+                if win < len(windows) and t >= windows[win][0]:
+                    fit_t[win].append(t)
+                    fit_out[win].append(float(data.qpos[sj.qadr]))
             for i, d in enumerate(drives):
                 th_o = float(data.qpos[d.qadr])
                 w_o = float(data.qvel[d.dadr])
@@ -299,7 +390,19 @@ class Engine:
                 # friction constraint is soft, so at rest a torque below the friction limit
                 # (spring windup trapped by friction) would slowly creep out; a stuck output is
                 # therefore held in place instead, until the torque on it exceeds friction.
-                loss = jv.friction + (1.0 - jv.efficiency) * abs(tau_c)
+                mesh = (1.0 - jv.efficiency) * abs(tau_c)
+                if d.bearing_arm > 0.0:
+                    # radial part of the force the parent exerts on the child body
+                    f = data.cfrc_int[d.body, 3:6]
+                    axis = data.xaxis[d.jid]
+                    radial = float(np.linalg.norm(f - float(f @ axis) * axis))
+                    d.radial_max = max(d.radial_max, radial)
+                    mesh += d.bearing_arm * radial
+                loss = jv.friction + mesh
+                loss_k = loss
+                if d.stribeck:  # breakaway at fs, sliding friction falls towards fc
+                    loss = d.fs + mesh
+                    loss_k = d.kinetic_friction(w_o) + mesh
                 net = tau_c - float(data.qfrc_bias[d.dadr])
                 if d.stuck and abs(net) > loss:
                     d.stuck = False
@@ -315,28 +418,80 @@ class Engine:
                     model.jnt_range[d.jid] = (th_o - HELD_BAND, th_o + HELD_BAND)
                     model.jnt_solref[d.jid] = (2.0 * dt, 1.0)
                     model.jnt_solimp[d.jid, :3] = (0.999, 0.9999, 1e-6)
-                model.dof_frictionloss[d.dadr] = 0.0 if d.stuck else loss
+                model.dof_frictionloss[d.dadr] = 0.0 if d.stuck else loss_k
                 qfrc[d.dadr] = tau_c
-                tau_out = tau_c - loss * math.tanh(w_o / VEL_SMOOTH)
+                tau_out = tau_c - loss_k * math.tanh(w_o / VEL_SMOOTH)
+                if d.limits is not None:
+                    on_stop = th_o <= d.limits[0] or th_o >= d.limits[1]
+                    if on_stop and not d.stop_contact:
+                        d.stop_hits += 1
+                        d.stop_speed = max(d.stop_speed, abs(w_o))
+                    d.stop_contact = on_stop
 
-                # Motor-side position control with load feedforward: the drive cancels the
-                # coupling torque and its own friction, so within its torque limit the rotor
-                # follows the command like a stepper or a stiff servo.
                 fric_m = d.motor.friction_torque * d.n * math.tanh(d.w_r / ROTOR_SMOOTH)
-                err = q_cmd[i] - d.th_r
-                want = d.kp * err + d.kd * (qd_cmd[i] - d.w_r) + tau_c + fric_m
-                avail = available_torque(d.motor, d.w_r * d.n, jv.torque_scale) * d.n
-                tau_m = min(max(want, -avail), avail)
-                if tau_m != want:
-                    saturated += 1
-                d.w_r += dt * (tau_m - tau_c - fric_m) / d.j_rotor
-                d.th_r += dt * d.w_r
+                avail = available_torque(d.motor, d.w_r * d.n, jv.torque_scale,
+                                         jv.voltage_scale) * d.n
+                if d.stepper:
+                    # Open-loop stepper: the stator field sits at the commanded angle and pulls
+                    # the rotor with T(w) sin(electrical error); no feedback, no feedforward.
+                    # Cogging pulls the rotor towards the nearest full step.
+                    field = d.place_field(q_cmd[i])
+                    e_el = d.elec * (field - d.th_r)
+                    wrapped = math.remainder(e_el, 2.0 * math.pi)
+                    d.last_load_angle = wrapped
+                    d.load_angle_max = max(d.load_angle_max, abs(wrapped))
+                    if abs(wrapped) > 0.5 * math.pi:
+                        saturated += 1
+                    lag = 0.0
+                    if d.motor.winding_inductance is not None:
+                        # the current follows the commanded field through L/R: smaller, and
+                        # behind it by atan(p w L / R) at the field's speed
+                        field_speed = qd_cmd[i] * d.n
+                        avail *= stepper_torque_factor(d.motor, d.pole_pairs, field_speed)
+                        lag = stepper_current_lag(d.motor, d.pole_pairs, field_speed)
+                    h = dt / d.substeps
+                    for k in range(d.substeps):
+                        # the field moves on during the step (no zero-order hold of the
+                        # command: at speed that alone would lag half a step)
+                        field = d.place_field(q_cmd[i] + qd_cmd[i] * (k + 0.5) * h)
+                        e_el = d.elec * (field - d.th_r) - lag
+                        tau_m = avail * math.sin(e_el) + d.c_step * (qd_cmd[i] - d.w_r)
+                        if d.detent:
+                            tau_m -= d.detent * math.sin(4.0 * d.elec * d.th_r)
+                        d.w_r += h * (tau_m - tau_c - fric_m) / d.j_rotor
+                        d.th_r += h * d.w_r
+                else:
+                    # Position control with load feedforward: the drive cancels the coupling
+                    # torque and its own friction, so within its torque limit the rotor follows
+                    # its set point. With the sensor on the motor, lost motion in the gearbox is
+                    # not corrected; an output sensor trims the set point (dual loop).
+                    step_trim = 0.0
+                    if d.output_feedback:
+                        step_trim = dt * d.k_outer * (q_cmd[i] - d.sense(th_o))
+                        d.trim += step_trim
+                        err = q_cmd[i] + d.trim - d.th_r
+                    else:
+                        err = q_cmd[i] - d.sense(d.th_r)
+                    want = d.kp * err + d.kd * (qd_cmd[i] - d.w_r) + tau_c + fric_m
+                    tau_m = min(max(want, -avail), avail)
+                    if tau_m != want:
+                        saturated += 1
+                        # anti-windup: the output loop does not integrate further into a
+                        # torque limit the motor is already at
+                        if step_trim * (want - tau_m) > 0.0:
+                            d.trim -= step_trim
+                if not d.stepper:
+                    d.w_r += dt * (tau_m - tau_c - fric_m) / d.j_rotor
+                    d.th_r += dt * d.w_r
 
                 shaft_tau = abs(tau_m) / d.n
                 rated = d.motor.peak_torque * jv.torque_scale
                 peak_util = max(peak_util, shaft_tau / rated if rated > 0 else math.inf)
                 peak_speed = max(peak_speed, abs(d.w_r) * d.n / d.motor.max_speed)
                 sum_tau2 += shaft_tau * shaft_tau
+                if d.motor.electrical:
+                    d.sum_tau2 += shaft_tau * shaft_tau
+                    d.tau_peak = max(d.tau_peak, shaft_tau)
                 e_out = q_cmd[i] - th_o
                 max_te = max(max_te, abs(gap))
                 if qd_cmd[i] != 0.0:
@@ -357,6 +512,8 @@ class Engine:
                     trace["tau_available"].append(avail / d.n)
                     trace["tracking_error"].append(e_out)
                     trace["ee_error"].append(float(np.linalg.norm(self._ee(data) - ref)))
+                    if d.stepper:
+                        trace.setdefault("load_angle", []).append(d.last_load_angle)
 
             while mark_idx < len(marks) and t >= marks[mark_idx][0] - 0.5 * dt:
                 label = marks[mark_idx][1]
@@ -400,6 +557,40 @@ class Engine:
             "output_acceleration_max": max_acc,
             "task_duration": plan.duration,
         })
+        steppers = [d for d in drives if d.stepper]
+        if steppers:
+            q_end, _ = plan.command(plan.duration)
+            lost = [abs(round(d.elec * (q - d.th_r) / (2.0 * math.pi))) * 4
+                    for d, q in zip(drives, q_end, strict=True) if d.stepper]
+            metrics["steps_lost"] = float(max(lost))
+            metrics["stepper_load_angle_peak"] = max(d.load_angle_max for d in steppers) / (
+                0.5 * math.pi)
+        electric = [d for d in drives if d.motor.electrical]
+        if electric:
+            # winding current from the torque constant; copper loss I^2 R averaged over the task
+            steps = n_steps + 1
+            metrics["current_peak"] = max(d.tau_peak / (d.motor.torque_constant or 1.0)
+                                          for d in electric)
+            losses = [(d.motor.winding_resistance or 0.0) * d.sum_tau2 / steps
+                      / (d.motor.torque_constant or 1.0) ** 2 for d in electric]
+            metrics["copper_loss_mean"] = sum(losses)
+            # steady winding temperature rise if the task were repeated without a pause
+            rises = [loss * d.motor.thermal_resistance for d, loss in zip(electric, losses,
+                                                                           strict=True)
+                     if d.motor.thermal_resistance is not None]
+            if rises:
+                metrics["winding_temperature_rise"] = max(rises)
+        if sj is not None:
+            frf = _frequency_response(plan, fit_t, fit_out)
+            metrics.update(frf.pop("metrics"))
+            if keep_trace:
+                trace.update(frf)
+        if bearing:
+            metrics["bearing_radial_load_max"] = max(d.radial_max for d in bearing)
+        stops = [d for d in drives if d.limits is not None]
+        if stops:
+            metrics["end_stop_hits"] = float(sum(d.stop_hits for d in stops))
+            metrics["end_stop_impact_speed"] = max(d.stop_speed for d in stops)
         return SimResult(True, metrics, measurements, trace)
 
     def _metrics(self, variant: Variant, meas: list[dict[str, Any]],
@@ -442,3 +633,52 @@ class Engine:
             out["min_fit_clearance"] = min(f.clearance for f in variant.fits)
             out["max_fit_interference"] = max(-f.clearance for f in variant.fits)
         return out
+
+
+def _frequency_response(plan: Plan, fit_t: list[list[float]],
+                        fit_out: list[list[float]]) -> dict[str, Any]:
+    """Gain and phase of the output against the commanded sine at each frequency.
+
+    Least squares of ``a sin + b cos + c`` over whole cycles; gain = |(a, b)| / amplitude,
+    phase = atan2(b, a) (negative = output lags).
+    """
+    freqs, gains, phases, distortion = [], [], [], []
+    amp = plan.sine_amplitude
+    for seg, ts, ys in zip(plan.sines, fit_t, fit_out, strict=True):
+        if len(ts) < 8:
+            continue
+        tau = np.asarray(ts) - seg.t0
+        w = 2.0 * math.pi * seg.freq
+        basis = np.column_stack([np.sin(w * tau), np.cos(w * tau), np.ones_like(tau)])
+        y = np.asarray(ys)
+        coef, *_ = np.linalg.lstsq(basis, y, rcond=None)
+        a, b = float(coef[0]), float(coef[1])
+        freqs.append(seg.freq)
+        gains.append(float(math.hypot(a, b) / amp))
+        phases.append(float(math.atan2(b, a)))
+        # what the sine does not explain (harmonics from backlash, friction, saturation), as
+        # RMS over the fitted amplitude's RMS: 0 for a linear response
+        resid = float(np.sqrt(np.mean((y - basis @ coef) ** 2)))
+        fitted = math.hypot(a, b) / math.sqrt(2.0)
+        distortion.append(resid / fitted if fitted > 0 else math.inf)
+    metrics: dict[str, float] = {}
+    if gains:
+        ref = gains[0]
+        peak = int(np.argmax(gains))
+        metrics["frf_gain_peak"] = gains[peak]
+        metrics["frf_peak_frequency"] = freqs[peak]
+        # first crossing of -3 dB relative to the lowest frequency, interpolated in log f
+        bw = math.inf
+        for i in range(1, len(gains)):
+            if gains[i] < ref / math.sqrt(2.0):
+                g0, g1 = gains[i - 1], gains[i]
+                x0, x1 = math.log(freqs[i - 1]), math.log(freqs[i])
+                target = ref / math.sqrt(2.0)
+                frac = (g0 - target) / (g0 - g1) if g0 != g1 else 0.0
+                bw = math.exp(x0 + frac * (x1 - x0))
+                break
+        metrics["frf_bandwidth"] = bw if math.isfinite(bw) else freqs[-1]
+        metrics["frf_phase_low"] = phases[0]
+        metrics["frf_distortion_max"] = max(distortion)
+    return {"metrics": metrics, "frf_frequency": freqs, "frf_gain": gains,
+            "frf_phase": phases, "frf_distortion": distortion}

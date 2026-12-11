@@ -111,8 +111,9 @@ export const api = {
     request<T.VariantSet>("/assemblies/generate-variants", json("POST", { model_id: modelId, method, samples, seed })),
   variantDetail: (modelId: string, values: T.Dict) =>
     request<T.VariantDetail>("/assemblies/validate", json("POST", { model_id: modelId, values })),
-  runTask: (modelId: string, task: T.Task, values: T.Dict = {}) =>
-    request<T.SimResult>("/tasks", json("POST", { model_id: modelId, task, values })),
+  /** One task on one variant. ``drives`` runs other drive trains without saving them (what-if). */
+  runTask: (modelId: string, task: T.Task, values: T.Dict = {}, drives?: Record<string, T.Drive>) =>
+    request<T.SimResult>("/tasks", json("POST", { model_id: modelId, task, values, ...(drives ? { drives } : {}) })),
 
   experiments: (projectId?: string) => request<T.ExperimentRow[]>(`/experiments${qs({ project_id: projectId })}`),
   experiment: (id: string) => request<T.ExperimentDetail>(`/experiments/${id}`),

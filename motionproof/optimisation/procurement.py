@@ -11,7 +11,9 @@ numbers: each scenario uses the same uniform draws, mapped through each option's
 distributions), and gets a verdict from the Wilson interval of its pass rate on the target:
 
 Options change tolerances by ``scales`` (narrower or wider about the same centre) or by
-``distributions`` (what the part actually delivers, for example a smaller clearance class).
+``distributions`` (what the part actually delivers, for example a smaller clearance class),
+and the drive train by ``drives`` (an output encoder, a stronger motor, a stepper instead of a
+servo), so parts of different kinds compete on the same scenarios.
 
 * QUALIFIES: the lower bound is at least the target pass rate;
 * FAILS: the upper bound is below it;
@@ -60,6 +62,10 @@ class PartOption(_M):
         "(replaces the model's; for a grade that shifts values, not only narrows them)")
     measurements: str | None = Field(None, description="CSV of a supplier batch; relative "
                                      "paths are taken from the options file's folder")
+    drives: dict[str, dict[str, Any]] = Field(
+        default_factory=dict, description="joint -> drive fields this part changes, merged "
+        "into the model's drive (for example an output encoder: "
+        "{shoulder: {controller: {feedback: output}}} or another motor)")
     note: str = ""
 
     @model_validator(mode="after")
@@ -135,7 +141,38 @@ def combo_spec(spec: MechanicalModelSpec, combo: dict[str, PartOption],
         if opt.measurements:
             rows = measurements.load(base / opt.measurements, out)
             out = measurements.apply(out, rows, source=f"{opt.name} batch ({opt.measurements})")
+    patches = [(slot, opt) for slot, opt in combo.items() if opt.drives]
+    if patches:
+        data = out.model_dump(mode="json", by_alias=True)
+        owner: dict[tuple[str, ...], str] = {}
+        for slot, opt in patches:
+            for joint, patch in opt.drives.items():
+                if joint not in data["drives"]:
+                    raise ValueError(f"{slot}/{opt.name}: joint {joint!r} has no drive")
+                for path in _leaves(patch, (joint,)):
+                    if path in owner:
+                        raise ValueError(f"drive field {'.'.join(path)} is set by more than "
+                                         f"one option ({owner[path]} and {slot}/{opt.name})")
+                    owner[path] = f"{slot}/{opt.name}"
+                merge_patch(data["drives"][joint], patch)
+        out = MechanicalModelSpec.model_validate(data)
     return out
+
+
+def _leaves(d: dict[str, Any], prefix: tuple[str, ...]) -> list[tuple[str, ...]]:
+    out: list[tuple[str, ...]] = []
+    for k, v in d.items():
+        out += _leaves(v, (*prefix, k)) if isinstance(v, dict) else [(*prefix, k)]
+    return out
+
+
+def merge_patch(base: dict[str, Any], patch: dict[str, Any]) -> None:
+    """Merge ``patch`` into ``base`` in place: nested dicts merge, other values replace."""
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            merge_patch(base[k], v)
+        else:
+            base[k] = v
 
 
 def _passed(res: dict[str, Any], constraint: str) -> bool:

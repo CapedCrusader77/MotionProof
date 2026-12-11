@@ -2,6 +2,61 @@
 
 ## Unreleased
 
+* Optional drive physics, each off by default (existing models give bit-identical results):
+  breakaway friction with a Stribeck fall to Coulomb friction (`static_friction`,
+  `stribeck_velocity`, and the effect target `static_friction`); an open-loop stepper that
+  lags by its load angle, feels cogging (`detent_torque`) and the driver's microstep resolution (`microsteps`), loses torque
+  and lags in phase at speed through its winding time constant (`winding_inductance`) and loses whole electrical cycles under overload (`controller.kind:
+  stepper`, metrics `steps_lost` and `stepper_load_angle_peak`, trace `load_angle`); an output
+  encoder with a dual-loop set-point trim (with anti-windup) that corrects backlash and windup at rest
+  (`controller.feedback: output`); encoder quantisation (`encoder_counts`); and mechanical end
+  stops (`limits`, metrics `end_stop_hits` and `end_stop_impact_speed`); an electrical motor
+  model, where torque constant, resistance and supply voltage add a back-EMF torque limit and
+  the metrics `current_peak`, `copper_loss_mean` and, with a thermal resistance,
+  `winding_temperature_rise`. Twenty-three closed-form tests
+  in `tests/physics/test_drive_options.py`; see docs/dynamic-simulation.md.
+* Frequency-response task (stepped sine): closed-loop gain and phase per frequency, with
+  bandwidth, resonance frequency, peak gain and distortion (how far the response is from a
+  sine) as metrics, a Bode plot on the Mechanical model
+  screen and a warning when the motor saturates. Checked against the closed-form two-mass
+  transfer function.
+* `examples/drive_options/`: the reference elbow with a motor-encoder servo, a dual-loop servo
+  and an open-loop stepper, and a parts choice where an output encoder competes with bearing
+  and gearbox grades (with the synthetic costs, normal bearings + standard gearbox + output
+  encoder is the cheapest qualifier). The output encoder cuts reversal lost motion from 5.8 to 0.08 mrad;
+  the stepper shows a lightly damped magnetic resonance and starts losing steps between 4 and
+  5 kg of payload held horizontal (synthetic design, assumed values).
+* `motionproof model simulate MODEL TASK`: run one task on the nominal design from the command
+  line; prints the metrics and, for a frequency response, a Bode table (`--json` for scripts;
+  `--drives PATCH` for a what-if without changing the model file).
+* Failure categories for the new metrics: step loss, end stop, thermal, dynamics.
+* Clearer metric names in the web app ("end-effector error max", "FRF bandwidth").
+* New operating condition `supply_voltage_scale` (for example a sagging battery): experiments
+  can vary the motors' supply voltage, which acts through the back-EMF limit; a toggle in the
+  experiment builder warns when no motor has an electrical model.
+* Model readiness names drive settings that are ignored or clamped (supply voltage without
+  kt and R, an encoder on an open-loop stepper, breakaway below Coulomb friction, ...); the
+  Mechanical model screen shows them under the drive's controls.
+* Calibration can fit breakaway friction and the bearing friction arm (a synthetic reversal
+  recording recovers 0.8 N*m of breakaway friction within 10 %).
+* Load-dependent bearing friction (`bearing_friction_arm`): friction grows with the joint's
+  radial reaction force, so payload changes lost motion; metric `bearing_radial_load_max`. A
+  tolerance can drive it (effect target `bearing_friction_arm`, a length).
+* Parts choice options can change the drive train as well as tolerances (`drives`: a patch
+  merged into the drive, for example `{shoulder: {controller: {feedback: output}}}`), so an
+  output encoder or a different motor competes with tighter parts on the same scenarios. The
+  web app's catalogue editor offers "+ output encoder" and "stepper instead" per option. Two
+  options may not set the same drive field.
+* Reports (JSON, Markdown, PDF) state the drive trains an experiment ran with: control
+  (servo with motor or output encoder, or stepper), friction model, end stops, electrical terms.
+* Task results can be downloaded as CSV (every trace column, plus gain and phase for a
+  frequency response).
+* What-if runs: "Run task" on the Mechanical model screen simulates the parameters on screen
+  without saving them (`POST /tasks` takes optional `drives`), and keeps the previous run for
+  comparison: previous values under each result and dashed previous traces and Bode lines.
+* Mechanical model screen: a Control, friction and end stops panel with a drive-train chain
+  diagram; a stepper load-angle chart; an "unsaved changes" marker; single-column forms on narrow screens.
+
 * Parts choice in the web app (Optimisation, Parts choice): a catalogue editor with per-option
   tolerance changes and batch CSV upload; a verdict panel; each combination's pass-rate interval
   drawn against the target; cost against pass rate; and paired slot effects. It runs through

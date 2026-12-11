@@ -7,6 +7,7 @@ model blocked), 2 usage or input error.
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -316,6 +317,64 @@ def model_validate(model_file: Path,
         console.print(table)
         console.print(f"readiness: [bold]{rep['status']}[/bold]  fidelity: {rep['fidelity']}")
     raise typer.Exit(1 if rep["status"] == "blocked" else 0)
+
+
+@model_app.command("simulate")
+@guard
+def model_simulate(
+        model_file: Path,
+        task_file: Annotated[Path, typer.Argument(help="JSON or YAML file with one task")],
+        as_json: Annotated[bool, typer.Option("--json", help="metrics and FRF as JSON")] = False,
+        drives: Annotated[Path | None, typer.Option(
+            "--drives", help="YAML or JSON patch merged into the drives for this run only "
+                             "(a what-if; the model file is not changed)")] = None,
+) -> None:
+    """Run one task on the nominal design and print its metrics.
+
+    The task file holds one task as in an experiment, for example
+    ``{"type": "frequency_response", "pose": {"shoulder": 0}, "joint": "shoulder"}``.
+    ``--drives`` takes a patch such as ``{shoulder: {controller: {kind: stepper}}}``.
+    Exit code 1 when the simulation is invalid.
+    """
+    from pydantic import TypeAdapter
+
+    from motionproof.optimisation.procurement import merge_patch
+    from motionproof.simulation.tasks import Task
+
+    raw = yaml.safe_load(task_file.read_text(encoding="utf-8"))
+    task = TypeAdapter(Task).validate_python(raw.get("task", raw))
+    model = _model(model_file)
+    if drives is not None:
+        patch = yaml.safe_load(drives.read_text(encoding="utf-8")) or {}
+        current = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)["drives"]
+        unknown = sorted(set(patch) - set(current))
+        if unknown:
+            raise typer.BadParameter(f"--drives names joints without a drive: {unknown}")
+        for joint, change in patch.items():
+            merge_patch(current[joint], change)
+        model = model.with_drives(current)
+    res = model.simulate(task, keep_trace=True)
+    frf = {k: res.trace[k] for k in ("frf_frequency", "frf_gain", "frf_phase",
+                                     "frf_distortion") if k in res.trace}
+    if as_json:
+        console.print_json(json.dumps({"valid": res.valid, "message": res.message,
+                                       "metrics": res.metrics, **frf}))
+    else:
+        if not res.valid:
+            console.print(f"[red]invalid simulation:[/red] {res.message}")
+        table = Table("metric", "value")
+        for k, v in sorted(res.metrics.items()):
+            table.add_row(k, f"{v:.6g}")
+        console.print(table)
+        if frf:
+            bode = Table("frequency Hz", "gain", "gain dB", "phase deg", "distortion")
+            for f, g, ph, dist in zip(frf["frf_frequency"], frf["frf_gain"], frf["frf_phase"],
+                                      frf["frf_distortion"], strict=True):
+                db = 20 * math.log10(g) if g > 0 else float("-inf")
+                bode.add_row(f"{f:g}", f"{g:.4g}", f"{db:+.2f}", f"{math.degrees(ph):+.1f}",
+                             f"{100 * dist:.1f}%")
+            console.print(bode)
+    raise typer.Exit(0 if res.valid else 1)
 
 
 @tolerance_app.command("inspect")

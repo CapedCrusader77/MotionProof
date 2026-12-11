@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { FileUp, Play, Plus, Sparkles, Star, Trash2, X } from "lucide-react";
 import { api } from "../lib/api";
 import { useAsync } from "../hooks/useAsync";
-import { useExperiment } from "../hooks/useModel";
+import { useExperiment, useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import type { Procurement, ProcurementRow } from "../lib/types";
 import { Alert, Badge, Empty, Field, Num, Panel, Stat, fmt, pct } from "../components/ui";
@@ -13,7 +13,27 @@ import { JobLine, NoExperiment, useAnalysis } from "./analysis";
    motion target in simulation? Same engine as `motionproof procure`. */
 
 type Change = { tol: string; mode: "scale" | "uniform"; scale: number; low: number; high: number };
-type Opt = { name: string; cost: number; changes: Change[]; batch?: { file: string; text: string } };
+type DriveChange = "none" | "output_encoder" | "stepper" | "custom";
+type Opt = { name: string; cost: number; changes: Change[]; batch?: { file: string; text: string }; drive?: DriveChange;
+  drives?: Record<string, Record<string, unknown>> };
+
+/** What a drive preset changes in every driven joint's drive train. */
+const DRIVE_PATCH: Record<Exclude<DriveChange, "none" | "custom">, Record<string, unknown>> = {
+  output_encoder: { controller: { feedback: "output" } },
+  stepper: { controller: { kind: "stepper" } },
+};
+const DRIVE_LABEL: Record<DriveChange, string> = {
+  none: "drive unchanged", output_encoder: "+ output encoder", stepper: "stepper instead", custom: "custom drive change" };
+function driveKind(drives?: Record<string, Record<string, unknown>>): DriveChange {
+  const first = drives && Object.values(drives)[0];
+  if (!first) return "none";
+  const ctl = first.controller as Record<string, unknown> | undefined;
+  if (Object.keys(first).length === 1 && ctl && Object.keys(ctl).length === 1) {
+    if (ctl.feedback === "output") return "output_encoder";
+    if (ctl.kind === "stepper") return "stepper";
+  }
+  return "custom";
+}
 type Slot = { name: string; options: Opt[] };
 
 const uniform = (tol: string, low: number, high: number): Change => ({ tol, mode: "uniform", scale: 1, low, high });
@@ -39,9 +59,11 @@ const EXAMPLE_TOLS = [...new Set(EXAMPLE.flatMap((s) => s.options.flatMap((o) =>
 const VERDICT: Record<ProcurementRow["verdict"], "ok" | "bad" | "warn" | "plain"> = {
   QUALIFIES: "ok", FAILS: "bad", UNDECIDED: "warn", "OVER BUDGET": "plain" };
 
-function toConfig(slots: Slot[]) {
+function toConfig(slots: Slot[], joints: string[]) {
+  const drivesOf = (o: Opt) => (o.drive === "custom" ? o.drives ?? {}
+    : o.drive && o.drive !== "none" ? Object.fromEntries(joints.map((j) => [j, DRIVE_PATCH[o.drive as "stepper"]])) : {});
   return Object.fromEntries(slots.map((s) => [s.name.trim(), s.options.map((o) => ({
-    name: o.name.trim(), cost: o.cost,
+    name: o.name.trim(), cost: o.cost, drives: drivesOf(o),
     scales: Object.fromEntries(o.changes.filter((c) => c.mode === "scale" && c.tol).map((c) => [c.tol, c.scale])),
     distributions: Object.fromEntries(o.changes.filter((c) => c.mode === "uniform" && c.tol).map((c) => [c.tol, { type: "uniform", low: c.low, high: c.high }])),
   }))]));
@@ -66,6 +88,8 @@ const barFrom = (rows: ProcurementRow[], target: number) =>
 export function ProcurementScreen() {
   const { experimentId, modelId } = useApp();
   const exp = useExperiment();
+  const modelInfo = useModel();
+  const joints = Object.keys(modelInfo.data?.spec.drives ?? {});
   const tols = useAsync(modelId ? () => api.tolerances(modelId) : null, [modelId]);
   const run = useAnalysis<Procurement>(experimentId, "procurement");
   const [slots, setSlots] = useState<Slot[]>([{ name: "part", options: [{ name: "Option 1", cost: 1, changes: [] }, { name: "Option 2", cost: 2, changes: [] }] }]);
@@ -84,7 +108,7 @@ export function ProcurementScreen() {
   useEffect(() => {
     const c = run.result?.status === "completed" ? run.result : null;
     if (!c?.config || touched) return;
-    setSlots(Object.entries(c.config.slots).map(([name, opts]) => ({ name, options: opts.map((o) => ({ name: o.name, cost: o.cost, changes: [
+    setSlots(Object.entries(c.config.slots).map(([name, opts]) => ({ name, options: opts.map((o) => ({ name: o.name, cost: o.cost, drive: driveKind(o.drives), drives: o.drives, changes: [
       ...Object.entries(o.scales).map(([t, k]) => scale(t, k)),
       ...Object.entries(o.distributions).filter(([, d]) => d.type === "uniform").map(([t, d]) => uniform(t, d.low ?? 0, d.high ?? 0))] })) })));
     setConstraint(c.target.constraint); setMinPass(c.target.min_pass); setConfidence(c.target.confidence);
@@ -111,7 +135,7 @@ export function ProcurementScreen() {
     void run.start({
       procurement: { name: exp.data?.name ?? "Parts choice", costs_are_synthetic: synthetic, currency,
         budget: Number.isFinite(budget) ? budget : null, samples, seed,
-        target: { constraint: target, min_pass: minPass, confidence }, slots: toConfig(slots) },
+        target: { constraint: target, min_pass: minPass, confidence }, slots: toConfig(slots, joints) },
       batches: Object.fromEntries(slots.flatMap((s) => s.options.filter((o) => o.batch).map((o) => [`${s.name.trim()}/${o.name.trim()}`, o.batch!.text]))),
     });
     setPick(null);
@@ -162,7 +186,7 @@ export function ProcurementScreen() {
             </div>
           </Panel>
           <Panel title="Catalogue" actions={<button className="btn small" onClick={() => setSlots([...slots, { name: `slot ${slots.length + 1}`, options: [{ name: "Option 1", cost: 1, changes: [] }] }])}><Plus />Slot</button>}
-            foot={<>Each option replaces a tolerance with a uniform range it delivers, or scales its spread about the centre (below 1 tightens). A measured batch CSV (<code>part_id,tolerance,value,unit</code>) replaces the assumption for the tolerances it measured.</>}>
+            foot={<>Each option replaces a tolerance with a uniform range it delivers, or scales its spread about the centre (below 1 tightens), and can change the drive (an output encoder, or a stepper instead of the servo). A measured batch CSV (<code>part_id,tolerance,value,unit</code>) replaces the assumption for the tolerances it measured.</>}>
             <datalist id="tol-ids">{ids.map((t) => <option key={t} value={t} />)}</datalist>
             {slots.map((s, si) => (
               <div key={si} className="slot">
@@ -193,6 +217,11 @@ export function ProcurementScreen() {
                     })}
                     <div className="row center small">
                       <button className="btn ghost small" onClick={() => editOpt(si, oi, (x) => ({ ...x, changes: [...x.changes, uniform("", 0, 0)] }))}><Plus />Tolerance change</button>
+                      <select className="drive-pick" value={o.drive ?? "none"} disabled={joints.length === 0} aria-label={`Drive change of ${o.name}`}
+                        title={`Drive change, applied to ${joints.join(", ") || "no joint"}: an output encoder closes the loop around backlash (dual loop); a stepper runs open loop and can lose steps`}
+                        onChange={(e) => editOpt(si, oi, (x) => ({ ...x, drive: e.target.value as DriveChange }))}>
+                        {(["none", "output_encoder", "stepper", ...(o.drive === "custom" ? ["custom"] : [])] as DriveChange[]).map((k) => <option key={k} value={k}>{DRIVE_LABEL[k]}</option>)}
+                      </select>
                       {o.batch ? <Badge kind="info" title="Measured batch: replaces the assumed distributions it covers">{o.batch.file}
                         <button className="chip-x" onClick={() => editOpt(si, oi, (x) => ({ ...x, batch: undefined }))} aria-label="Remove batch"><X /></button></Badge>
                         : <label className="btn ghost small"><FileUp />Batch CSV<input type="file" accept=".csv,text/csv" hidden onChange={(e) => readBatch(si, oi, e.target.files?.[0])} /></label>}

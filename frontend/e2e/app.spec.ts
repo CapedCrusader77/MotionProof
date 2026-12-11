@@ -128,6 +128,26 @@ test("process batch runs from the UI", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("mechanical model runs a what-if stepper and a frequency response", async ({ page }) => {
+  const errors = watchErrors(page);
+  await selectReferenceModel(page);
+  await page.goto("/#/mechanics");
+  // edit without saving: the run uses the edits, the saved model is untouched
+  await page.getByLabel("Drive type").selectOption("stepper");
+  await expect(page.getByText("unsaved changes")).toBeVisible();
+  await page.getByRole("button", { name: "Run task" }).click();
+  await expect(page.getByText("Steps lost").first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/This run: stepper/)).toBeVisible();
+  // a second run with the servo again is compared with the stepper run
+  await page.getByLabel("Drive type").selectOption("servo");
+  await page.locator("label.field", { has: page.locator("span", { hasText: /^Task$/ }) }).locator("select").selectOption("frequency_response");
+  await page.getByRole("button", { name: "Run task" }).click();
+  await expect(page.getByText(/Closed-loop gain/).first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("FRF bandwidth").first()).toBeVisible();
+  await expect(page.locator(".toast.error, .toasts .error")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("adaptive experiment runs from the UI", async ({ page }) => {
   test.setTimeout(300_000);
   const errors = watchErrors(page);
