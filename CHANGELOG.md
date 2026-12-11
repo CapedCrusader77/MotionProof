@@ -27,9 +27,11 @@
   line; prints the metrics and, for a frequency response, a Bode table (`--json` for scripts).
 * Failure categories for the new metrics: step loss, end stop, thermal, dynamics.
 * Clearer metric names in the web app ("end-effector error max", "FRF bandwidth").
+* What-if runs: "Run task" on the Mechanical model screen simulates the parameters on screen
+  without saving them (`POST /tasks` takes optional `drives`), and keeps the previous run for
+  comparison: previous values under each result and dashed previous traces and Bode lines.
 * Mechanical model screen: a Control, friction and end stops panel with a drive-train chain
-  diagram; a stepper load-angle chart; an "unsaved changes" marker, since task runs use the
-  saved parameters; single-column forms on narrow screens.
+  diagram; a stepper load-angle chart; an "unsaved changes" marker; single-column forms on narrow screens.
 
 * Parts choice in the web app (Optimisation, Parts choice): a catalogue editor with per-option
   tolerance changes and batch CSV upload; a verdict panel; each combination's pass-rate interval

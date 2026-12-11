@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -87,6 +88,23 @@ class MechanicalModel:
             lines = [f"  {'.'.join(str(x) for x in e['loc'])}: {e['msg']}" for e in exc.errors()]
             raise ModelError("invalid model definition:\n" + "\n".join(lines)) from exc
         return cls(spec, Path(directory))
+
+    def with_drives(self, drives: dict[str, Any]) -> MechanicalModel:
+        """A copy of this model with other drive trains (what-if runs; nothing is saved).
+
+        The MuJoCo model is shared, not recompiled: drives change only the drive-train state.
+        """
+        raw = self.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+        raw["drives"] = drives
+        try:
+            spec = MechanicalModelSpec.model_validate(raw)
+        except ValidationError as exc:
+            lines = [f"  {'.'.join(str(x) for x in e['loc'])}: {e['msg']}" for e in exc.errors()]
+            raise ModelError("invalid drive definition:\n" + "\n".join(lines)) from exc
+        other = copy.copy(self)
+        other.spec = spec
+        other._engine = None
+        return other
 
     def save(self) -> Path:
         path = self.directory / "model.yaml"

@@ -106,3 +106,20 @@ def test_cli_model_simulate_runs_a_frequency_response(tmp_path) -> None:  # type
     out = json.loads(res.output)
     assert out["valid"] and len(out["frf_gain"]) == 2
     assert out["frf_gain"][0] == pytest.approx(1.0, abs=0.05)
+
+
+def test_what_if_run_uses_the_given_drives_and_saves_nothing(setup) -> None:  # type: ignore[no-untyped-def]
+    client, mid, drives = setup
+    assert configure(client, mid, drives).status_code == 200
+    before = client.get(f"{API}/models/{mid}").json()["spec"]["drives"]
+    stepper = {**drives, "shoulder": {**drives["shoulder"], "controller": {"kind": "stepper"}}}
+    task = {"type": "reversal", "target": {"shoulder": 1.5708}, "joint": "shoulder",
+            "payload_mass": 0.2}
+    what_if = client.post(f"{API}/tasks", json={"model_id": mid, "task": task,
+                                                "drives": stepper}).json()
+    saved = client.post(f"{API}/tasks", json={"model_id": mid, "task": task}).json()
+    assert "steps_lost" in what_if["metrics"] and "steps_lost" not in saved["metrics"]
+    assert client.get(f"{API}/models/{mid}").json()["spec"]["drives"] == before
+    bad = client.post(f"{API}/tasks", json={"model_id": mid, "task": task, "drives": {
+        "shoulder": {**drives["shoulder"], "limits": [1.0, 0.0]}}})
+    assert bad.status_code == 422 and "lower < upper" in bad.text

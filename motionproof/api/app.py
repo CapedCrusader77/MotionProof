@@ -104,6 +104,8 @@ class TaskRun(_Body):
     model_id: str
     task: Task
     values: dict[str, float] = Field(default_factory=dict)
+    # what-if: run with these drive trains instead of the saved ones (nothing is saved)
+    drives: dict[str, Any] | None = None
 
 
 class ExperimentIn(_Body):
@@ -400,6 +402,8 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     def task_run(body: TaskRun) -> dict[str, Any]:
         """Run one task on one variant, synchronously (a single run takes well under 1 s)."""
         model = services.load_model(store, body.model_id)
+        if body.drives is not None:
+            model = model.with_drives(body.drives)
         variant = model.variant(body.values)
         res = model.engine.run(variant, body.task, keep_trace=True)
         return res.to_dict() | {"variant": variant.to_dict(),

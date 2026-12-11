@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Play, Save } from "lucide-react";
 import { api } from "../lib/api";
 import { useModel } from "../hooks/useModel";
@@ -15,29 +15,37 @@ const FIDELITY: Record<string, string> = {
 };
 
 /** Bode plot of a stepped-sine run: gain in dB and phase in degrees against log frequency. */
-export function BodeCharts({ r }: { r: SimResult }) {
+export function BodeCharts({ r, prev }: { r: SimResult; prev?: SimResult | null }) {
   const f = r.trace.frf_frequency ?? [];
-  const rows = f.map((x, i) => ({ f: x, gain: 20 * Math.log10(r.trace.frf_gain[i]), phase: (r.trace.frf_phase[i] * 180) / Math.PI, ref: -3 }));
+  const same = !!prev?.trace.frf_frequency && prev.trace.frf_frequency.join() === f.join();
+  const rows = f.map((x, i) => ({ f: x, gain: 20 * Math.log10(r.trace.frf_gain[i]), phase: (r.trace.frf_phase[i] * 180) / Math.PI, ref: -3,
+    ...(same && prev ? { gain_prev: 20 * Math.log10(prev.trace.frf_gain[i]), phase_prev: (prev.trace.frf_phase[i] * 180) / Math.PI } : {}) }));
+  const prevSeries = (key: string) => (same ? [{ key, name: "previous run", dashed: true, color: "var(--data-2)" }] : []);
   return (
     <div className="grid2" style={{ marginBottom: 12 }}>
       <div><div className="chart-title">Closed-loop gain, output / command (dB)</div>
-        <Lines data={rows} x="f" xLabel="frequency Hz" logX dots series={[{ key: "gain", name: "gain" }, { key: "ref", name: "−3 dB", dashed: true, color: "var(--faint)" }]} /></div>
+        <Lines data={rows} x="f" xLabel="frequency Hz" logX dots series={[{ key: "gain", name: "gain" }, ...prevSeries("gain_prev"), { key: "ref", name: "−3 dB", dashed: true, color: "var(--faint)" }]} /></div>
       <div><div className="chart-title">Phase (deg; negative = output lags)</div>
-        <Lines data={rows} x="f" xLabel="frequency Hz" logX dots series={[{ key: "phase", name: "phase" }]} /></div>
+        <Lines data={rows} x="f" xLabel="frequency Hz" logX dots series={[{ key: "phase", name: "phase" }, ...prevSeries("phase_prev")]} /></div>
     </div>);
 }
 
-export function TraceCharts({ r }: { r: SimResult }) {
+export function TraceCharts({ r, prev }: { r: SimResult; prev?: SimResult | null }) {
   if (!r.trace.t || r.trace.t.length === 0) return <Empty title="No trace recorded" />;
   const DEG = 180 / Math.PI;
+  // overlay the previous run when it sampled the same time grid (same task)
+  const same = !!prev?.valid && prev.trace.t?.length === r.trace.t.length && prev.trace.t[prev.trace.t.length - 1] === r.trace.t[r.trace.t.length - 1];
+  const withPrev = (rows: Record<string, number>[], key: string, mult: number) =>
+    same && prev ? rows.map((row, i) => ({ ...row, [`${key}_prev`]: (prev.trace[key]?.[i] ?? NaN) * mult })) : rows;
+  const prevLine = (key: string) => (same ? [{ key: `${key}_prev`, name: "previous run", dashed: true, color: "var(--data-2)" }] : []);
   return (<>
-    {r.trace.frf_frequency && r.trace.frf_frequency.length > 1 && <BodeCharts r={r} />}
+    {r.trace.frf_frequency && r.trace.frf_frequency.length > 1 && <BodeCharts r={r} prev={prev} />}
     <div className="grid2">
       <div><div className="chart-title">Joint angle (deg)</div>
-        <Lines data={traceRows(r.trace, { q_cmd: DEG, q_motor: DEG, q_out: DEG })} x="t" xLabel="time s"
-          series={[{ key: "q_cmd", name: "command", dashed: true, color: "var(--faint)" }, { key: "q_motor", name: "motor (÷ ratio)" }, { key: "q_out", name: "output", color: "var(--bad)" }]} /></div>
+        <Lines data={withPrev(traceRows(r.trace, { q_cmd: DEG, q_motor: DEG, q_out: DEG }), "q_out", DEG)} x="t" xLabel="time s"
+          series={[{ key: "q_cmd", name: "command", dashed: true, color: "var(--faint)" }, { key: "q_motor", name: "motor (÷ ratio)" }, { key: "q_out", name: "output", color: "var(--bad)" }, ...prevLine("q_out")]} /></div>
       <div><div className="chart-title">Output tracking error (mrad)</div>
-        <Lines data={traceRows(r.trace, { tracking_error: 1e3 })} x="t" xLabel="time s" series={[{ key: "tracking_error", name: "command − output" }]} /></div>
+        <Lines data={withPrev(traceRows(r.trace, { tracking_error: 1e3 }), "tracking_error", 1e3)} x="t" xLabel="time s" series={[{ key: "tracking_error", name: "command − output" }, ...prevLine("tracking_error")]} /></div>
       <div><div className="chart-title">Motor torque vs. available (N·m at the shaft)</div>
         <Lines data={traceRows(r.trace, { tau_motor: 1, tau_available: 1 })} x="t" xLabel="time s"
           series={[{ key: "tau_motor", name: "demand" }, { key: "tau_available", name: "available", dashed: true, color: "var(--bad)" }]} /></div>
@@ -48,6 +56,15 @@ export function TraceCharts({ r }: { r: SimResult }) {
           <Lines data={traceRows(r.trace, { load_angle: DEG })} x="t" xLabel="time s" series={[{ key: "load_angle", name: "field − rotor" }]} /></div>)}
     </div></>
   );
+}
+
+/** One-line description of a drive, used to label runs. */
+export function describeDrive(d: Drive): string {
+  const c = d.controller;
+  const parts = [c.kind === "stepper" ? "stepper" : c.feedback === "output" ? "servo, output encoder" : "servo, motor encoder",
+    `${fmt(d.gearbox.ratio)}:1`, d.static_friction != null && d.static_friction > d.friction ? "breakaway friction" : null,
+    d.limits ? "end stops" : null];
+  return parts.filter(Boolean).join(", ");
 }
 
 /** A number input that may be left empty (``null`` = not given). */
@@ -92,6 +109,9 @@ export function MechanicsScreen() {
   const [drive, setDrive] = useState<Drive | null>(null);
   const [task, setTask] = useState<Task | null>(null);
   const [result, setResult] = useState<SimResult | null>(null);
+  const [runLabel, setRunLabel] = useState("");
+  const lastType = useRef<string>("");
+  const [previous, setPrevious] = useState<{ result: SimResult; label: string; type: string } | null>(null);
   const [running, setRunning] = useState(false);
   const spec = model.data?.spec;
   const driven = Object.keys(spec?.drives ?? {});
@@ -128,10 +148,18 @@ export function MechanicsScreen() {
   const run = async () => {
     if (!task) return;
     setRunning(true);
-    try { setResult(await api.runTask(modelId, task)); } catch (e) { notify("error", (e as Error).message); setResult(null); } finally { setRunning(false); }
+    // run the parameters on screen, saved or not; nothing is saved by running
+    const drives = spec && active && drive ? { ...spec.drives, [active]: drive } : undefined;
+    const label = drive ? `${describeDrive(drive)}${dirty ? " (unsaved)" : ""}` : "";
+    try {
+      const r = await api.runTask(modelId, task, {}, drives);
+      setPrevious(result && result.valid ? { result, label: runLabel, type: lastType.current } : null);
+      setResult(r); setRunLabel(label); lastType.current = task.type;
+    } catch (e) { notify("error", (e as Error).message); } finally { setRunning(false); }
   };
   const g = (p: Partial<Drive["gearbox"]>) => drive && setDrive({ ...drive, gearbox: { ...drive.gearbox, ...p } });
   const m = (p: Partial<Drive["motor"]>) => drive && setDrive({ ...drive, motor: { ...drive.motor, ...p } });
+  const prev = previous && task && previous.type === task.type ? previous : null;
   const dirty = !!(drive && spec && active && spec.drives[active] && JSON.stringify(drive) !== JSON.stringify(spec.drives[active]));
   const c = (p: Partial<Controller>) => drive && setDrive({ ...drive, controller: { ...drive.controller, ...p } });
   const DEG = 180 / Math.PI;
@@ -144,7 +172,7 @@ export function MechanicsScreen() {
         return (<>
           <div className="page-head"><h1>Mechanical model</h1><span className="sub">{md.name}</span><Badge kind="info">{md.spec.fidelity.replace(/_/g, " ")}</Badge><span className="spacer" />
             {driven.length > 1 && <select style={{ width: 160 }} value={active ?? ""} onChange={(e) => setJoint(e.target.value)} aria-label="Driven joint">{driven.map((j) => <option key={j}>{j}</option>)}</select>}
-            {dirty && <Badge kind="warn" title="Task runs use the saved parameters">unsaved changes</Badge>}
+            {dirty && <Badge kind="warn" title="Task runs try these edits without saving them; save to keep them and use them in experiments">unsaved changes</Badge>}
             <button className="btn primary" disabled={!drive} onClick={save}><Save />Save parameters</button></div>
           <Alert kind="info">{FIDELITY[md.spec.fidelity] ?? md.spec.fidelity}</Alert>
           {!md.has_dynamics ? <Panel><Empty title="Geometry-only model">This model has no dynamics description. Import a URDF or MJCF model (or use the reference design) to configure motors and gearboxes.</Empty></Panel>
@@ -254,7 +282,7 @@ export function MechanicsScreen() {
             </Panel>)}
           {drive && task && (
             <Panel title="Task simulation on the nominal assembly" actions={<>
-              {dirty && <span className="small muted">Runs the saved parameters. <button className="btn ghost small" onClick={async () => { await save(); }}>Save first</button></span>}
+              {dirty && <span className="small muted">Runs your unsaved edits (nothing is saved)</span>}
               <button className="btn primary small" disabled={running} onClick={run}><Play />{running ? "Simulating…" : "Run task"}</button></>}>
               <div className="row">
                 <div style={{ width: 330, flex: "none" }}><TaskEditor task={task} joints={driven} onChange={setTask} /></div>
@@ -263,13 +291,15 @@ export function MechanicsScreen() {
                     : !result.valid ? <Alert kind="bad">The simulation is invalid: {result.message}</Alert> : (<>
                       <div className="grid4" style={{ marginBottom: 8 }}>
                         {["backlash", "ee_error_max", "lost_motion", "frf_bandwidth", "frf_peak_frequency", "frf_gain_peak", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits", "current_peak", "copper_loss_mean", "winding_temperature_rise"].filter((k) => k in result.metrics).map((k) => (
-                          <Stat key={k} label={metricLabel(k)} value={metricFmt(k, result.metrics[k])} />))}
+                          <Stat key={k} label={metricLabel(k)} value={metricFmt(k, result.metrics[k])}
+                            sub={prev && k in prev.result.metrics ? `previous ${metricFmt(k, prev.result.metrics[k])}` : undefined} />))}
                       </div>
                       {task.type === "frequency_response" && (result.trace.frf_gain?.[0] ?? 1) < 0.5 && (
                         <Alert kind="warn">At the lowest frequency the output moves only {pct(result.trace.frf_gain[0])} of the command: the amplitude is probably inside the backlash dead band (no load holds a flank in contact). Increase the amplitude, or test at a pose where gravity preloads the gearbox.</Alert>)}
                       {task.type === "frequency_response" && (result.metrics.saturated_fraction ?? 0) > 0 && (
                         <Alert kind="warn">The motor reached its torque limit during {metricFmt("saturated_fraction", result.metrics.saturated_fraction)} of the run, so the response is not linear at this amplitude. Reduce the amplitude or the highest frequency.</Alert>)}
-                      <TraceCharts r={result} /></>)}
+                      {runLabel && <p className="small muted" style={{ margin: "0 0 8px" }}>This run: {runLabel}.{prev ? <> Dashed lines and “previous” values: {prev.label}. <button className="btn ghost small" onClick={() => setPrevious(null)}>Clear comparison</button></> : " Run again after changing a parameter to compare."}</p>}
+                      <TraceCharts r={result} prev={prev?.result} /></>)}
                 </div>
               </div>
             </Panel>)}
