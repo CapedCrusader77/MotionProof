@@ -115,7 +115,9 @@ machine in about a minute. Open **Robustness** to see which virtual assemblies f
   3D-printed planetary gearbox also fails: the model predicts 1.4 to 5.5 mrad of backlash where
   10.3 mrad was measured (X7).
 * **Reduced-order physics.** Rigid bodies and a drive train with backlash, stiffness and
-  friction; no gear-tooth or bearing contact, deformation, heat or wear.
+  friction, optionally a stepper that can lose steps, an output encoder, end stops and a
+  winding temperature estimate ([optional drive physics](docs/dynamic-simulation.md#optional-drive-physics));
+  no gear-tooth or bearing contact, deformation, transient heating or wear.
 * **Narrower than a CAD tool.** Only revolute joints can be driven; geometric tolerances are
   scalar deviations, not full GD&T zones.
 
