@@ -167,6 +167,7 @@ class _Drive:
         self.substeps = max(1, math.ceil(omega * float(model.opt.timestep) / 0.3)) \
             if self.stepper else 1
         self.load_angle_max = 0.0
+        self.last_load_angle = 0.0  # field - rotor, electrical rad, wrapped
         self.k_outer = ctl.outer_bandwidth if ctl.outer_bandwidth is not None else w / 5.0
         self.trim = 0.0  # set-point correction from the output loop, rad
         self.sum_tau2 = 0.0  # shaft torque squared, summed over steps (electrical model)
@@ -429,6 +430,7 @@ class Engine:
                         field = d.microstep * math.floor(field / d.microstep + 0.5)
                     e_el = d.elec * (field - d.th_r)
                     wrapped = math.remainder(e_el, 2.0 * math.pi)
+                    d.last_load_angle = wrapped
                     d.load_angle_max = max(d.load_angle_max, abs(wrapped))
                     if abs(wrapped) > 0.5 * math.pi:
                         saturated += 1
@@ -495,8 +497,7 @@ class Engine:
                     trace["tracking_error"].append(e_out)
                     trace["ee_error"].append(float(np.linalg.norm(self._ee(data) - ref)))
                     if d.stepper:
-                        trace.setdefault("load_angle", []).append(
-                            math.remainder(d.elec * (q_cmd[0] - d.th_r), 2.0 * math.pi))
+                        trace.setdefault("load_angle", []).append(d.last_load_angle)
 
             while mark_idx < len(marks) and t >= marks[mark_idx][0] - 0.5 * dt:
                 label = marks[mark_idx][1]
