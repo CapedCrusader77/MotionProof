@@ -36,9 +36,9 @@ services.py ──> api.app (FastAPI, api.auth, api.jobs) ──> frontend (Reac
 | `cad` | Import, mesh validation, cylinder detection, exact distance and interference |
 | `tolerances` | Distributions, copula sampling, designs, capability, validation findings |
 | `manufacturing` | Turns actual dimensions into fits, backlash, play and misalignment |
-| `transmissions` | Planetary relations, motor torque availability |
+| `transmissions` | Planetary relations, motor torque availability (torque-speed curve, back EMF, stepper current lag) |
 | `reference` | The synthetic NEMA 17 planetary-joint design (parametric CadQuery) |
-| `simulation` | Tasks, motion plans, the drive-train dynamics loop around MuJoCo |
+| `simulation` | Tasks (including the stepped-sine frequency response), motion plans, the drive-train dynamics loop around MuJoCo (servo or stepper, encoders, friction, end stops) |
 | `experiments` | Immutable manifests, checkpointed execution, replay, SDK |
 | `statistics`, `sensitivity`, `optimisation`, `calibration`, `reporting` | Analyses on stored results |
 | `persistence` | Workspace folders and the SQLite index |
