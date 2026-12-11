@@ -86,3 +86,23 @@ def test_new_metrics_have_failure_categories() -> None:
     assert cat("winding_temperature_rise") == "thermal"
     assert cat("frf_gain_peak") == "dynamics"
     assert cat("lost_motion") == "backlash"  # unchanged
+
+
+def test_cli_model_simulate_runs_a_frequency_response(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import json
+
+    from typer.testing import CliRunner
+
+    from motionproof.cli.main import app
+    from motionproof.reference.nema17_arm import write_reference_project
+
+    model = write_reference_project(tmp_path / "ref")
+    task = tmp_path / "task.json"
+    task.write_text(json.dumps({"type": "frequency_response", "pose": {"shoulder": 0.0},
+                                "joint": "shoulder", "amplitude": 0.002,
+                                "frequencies": [1, 4], "cycles": 6}), encoding="utf-8")
+    res = CliRunner().invoke(app, ["model", "simulate", str(model), str(task), "--json"])
+    assert res.exit_code == 0, res.output
+    out = json.loads(res.output)
+    assert out["valid"] and len(out["frf_gain"]) == 2
+    assert out["frf_gain"][0] == pytest.approx(1.0, abs=0.05)

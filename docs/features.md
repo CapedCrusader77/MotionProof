@@ -15,4 +15,4 @@
 | **Hardware** | JSON-lines rig protocol, safety monitor, ESP32 firmware sketch, encoder analysis without the model |
 | **Accounts** | sign-in with salted scrypt hashes and HttpOnly sessions; every account gets its own workspace and private jobs |
 | **AI (optional)** | explanations of an experiment's results from a local Ollama model or, with a server-side API key, Anthropic or an OpenAI-compatible API; daily limit per account; see [AI assistant](ai-assistant.md) |
-| **Interfaces** | web app (30 screens), REST API (83 routes), CLI (56 commands), Python SDK, PDF/Markdown/JSON/CSV reports |
+| **Interfaces** | web app (30 screens), REST API (83 routes), CLI (57 commands), Python SDK, PDF/Markdown/JSON/CSV reports |

@@ -7,6 +7,7 @@ model blocked), 2 usage or input error.
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -316,6 +317,48 @@ def model_validate(model_file: Path,
         console.print(table)
         console.print(f"readiness: [bold]{rep['status']}[/bold]  fidelity: {rep['fidelity']}")
     raise typer.Exit(1 if rep["status"] == "blocked" else 0)
+
+
+@model_app.command("simulate")
+@guard
+def model_simulate(
+        model_file: Path,
+        task_file: Annotated[Path, typer.Argument(help="JSON or YAML file with one task")],
+        as_json: Annotated[bool, typer.Option("--json", help="metrics and FRF as JSON")] = False,
+) -> None:
+    """Run one task on the nominal design and print its metrics.
+
+    The task file holds one task as in an experiment, for example
+    ``{"type": "frequency_response", "pose": {"shoulder": 0}, "joint": "shoulder"}``.
+    Exit code 1 when the simulation is invalid.
+    """
+    from pydantic import TypeAdapter
+
+    from motionproof.simulation.tasks import Task
+
+    raw = yaml.safe_load(task_file.read_text(encoding="utf-8"))
+    task = TypeAdapter(Task).validate_python(raw.get("task", raw))
+    res = _model(model_file).simulate(task, keep_trace=True)
+    frf = {k: res.trace[k] for k in ("frf_frequency", "frf_gain", "frf_phase")
+           if k in res.trace}
+    if as_json:
+        console.print_json(json.dumps({"valid": res.valid, "message": res.message,
+                                       "metrics": res.metrics, **frf}))
+    else:
+        if not res.valid:
+            console.print(f"[red]invalid simulation:[/red] {res.message}")
+        table = Table("metric", "value")
+        for k, v in sorted(res.metrics.items()):
+            table.add_row(k, f"{v:.6g}")
+        console.print(table)
+        if frf:
+            bode = Table("frequency Hz", "gain", "gain dB", "phase deg")
+            for f, g, ph in zip(frf["frf_frequency"], frf["frf_gain"], frf["frf_phase"],
+                                strict=True):
+                db = 20 * math.log10(g) if g > 0 else float("-inf")
+                bode.add_row(f"{f:g}", f"{g:.4g}", f"{db:+.2f}", f"{math.degrees(ph):+.1f}")
+            console.print(bode)
+    raise typer.Exit(0 if res.valid else 1)
 
 
 @tolerance_app.command("inspect")
