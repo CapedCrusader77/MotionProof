@@ -123,3 +123,21 @@ def test_what_if_run_uses_the_given_drives_and_saves_nothing(setup) -> None:  # 
     bad = client.post(f"{API}/tasks", json={"model_id": mid, "task": task, "drives": {
         "shoulder": {**drives["shoulder"], "limits": [1.0, 0.0]}}})
     assert bad.status_code == 422 and "lower < upper" in bad.text
+
+
+def test_readiness_says_which_drive_settings_are_ignored() -> None:
+    from motionproof.core.schema import JointDrive
+    from motionproof.services import drive_findings
+
+    base = {"motor": {"continuous_torque": 1, "peak_torque": 2, "max_speed": 100,
+                      "rotor_inertia": 1e-5, "source": "t", "confidence": "assumed"},
+            "gearbox": {"ratio": 10, "efficiency": 0.9, "stiffness": 1e3, "source": "t",
+                        "confidence": "assumed"}}
+    assert drive_findings("j", JointDrive.model_validate(base)) == []
+    odd = JointDrive.model_validate(base | {
+        "friction": 0.2, "static_friction": 0.1,
+        "motor": base["motor"] | {"supply_voltage": 24.0, "winding_inductance": 1e-3},
+        "controller": {"kind": "stepper", "encoder_counts": 1000}})
+    text = " | ".join(m for _, m in drive_findings("j", odd))
+    assert "raised to it" in text and "supply voltage" in text
+    assert "needs the winding resistance" in text and "uses no encoder" in text

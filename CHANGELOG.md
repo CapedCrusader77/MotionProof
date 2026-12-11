@@ -29,6 +29,8 @@
   line; prints the metrics and, for a frequency response, a Bode table (`--json` for scripts).
 * Failure categories for the new metrics: step loss, end stop, thermal, dynamics.
 * Clearer metric names in the web app ("end-effector error max", "FRF bandwidth").
+* Model readiness names drive settings that are ignored or clamped (supply voltage without
+  kt and R, an encoder on an open-loop stepper, breakaway below Coulomb friction, ...).
 * Load-dependent bearing friction (`bearing_friction_arm`): friction grows with the joint's
   radial reaction force, so payload changes lost motion; metric `bearing_radial_load_max`.
 * Parts choice options can change the drive train as well as tolerances (`drives`: a patch
