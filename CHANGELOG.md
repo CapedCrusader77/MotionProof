@@ -12,8 +12,13 @@
   stops (`limits`, metrics `end_stop_hits` and `end_stop_impact_speed`); an electrical motor
   model, where torque constant, resistance and supply voltage add a back-EMF torque limit and
   the metrics `current_peak`, `copper_loss_mean` and, with a thermal resistance,
-  `winding_temperature_rise`. Eleven closed-form tests
+  `winding_temperature_rise`. Thirteen closed-form tests
   in `tests/physics/test_drive_options.py`; see docs/dynamic-simulation.md.
+* Frequency-response task (stepped sine): closed-loop gain and phase per frequency, with
+  bandwidth, resonance frequency and peak gain as metrics, a Bode plot on the Mechanical model
+  screen and a warning when the motor saturates. Checked against the closed-form two-mass
+  transfer function.
+* Clearer metric names in the web app ("end-effector error max", "FRF bandwidth").
 * Mechanical model screen: a Control, friction and end stops panel with a drive-train chain
   diagram; a stepper load-angle chart; an "unsaved changes" marker, since task runs use the
   saved parameters; single-column forms on narrow screens.

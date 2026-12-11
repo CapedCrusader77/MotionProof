@@ -14,10 +14,24 @@ const FIDELITY: Record<string, string> = {
   F2_reduced_order_dynamics: "Fidelity 2 — reduced-order dynamics: rigid bodies, motor limits, effective gearbox with backlash, stiffness and friction. No tooth contact, no structural or thermal effects.",
 };
 
+/** Bode plot of a stepped-sine run: gain in dB and phase in degrees against log frequency. */
+export function BodeCharts({ r }: { r: SimResult }) {
+  const f = r.trace.frf_frequency ?? [];
+  const rows = f.map((x, i) => ({ f: x, gain: 20 * Math.log10(r.trace.frf_gain[i]), phase: (r.trace.frf_phase[i] * 180) / Math.PI, ref: -3 }));
+  return (
+    <div className="grid2" style={{ marginBottom: 12 }}>
+      <div><div className="chart-title">Closed-loop gain, output / command (dB)</div>
+        <Lines data={rows} x="f" xLabel="frequency Hz" logX dots series={[{ key: "gain", name: "gain" }, { key: "ref", name: "−3 dB", dashed: true, color: "var(--faint)" }]} /></div>
+      <div><div className="chart-title">Phase (deg; negative = output lags)</div>
+        <Lines data={rows} x="f" xLabel="frequency Hz" logX dots series={[{ key: "phase", name: "phase" }]} /></div>
+    </div>);
+}
+
 export function TraceCharts({ r }: { r: SimResult }) {
   if (!r.trace.t || r.trace.t.length === 0) return <Empty title="No trace recorded" />;
   const DEG = 180 / Math.PI;
-  return (
+  return (<>
+    {r.trace.frf_frequency && r.trace.frf_frequency.length > 1 && <BodeCharts r={r} />}
     <div className="grid2">
       <div><div className="chart-title">Joint angle (deg)</div>
         <Lines data={traceRows(r.trace, { q_cmd: DEG, q_motor: DEG, q_out: DEG })} x="t" xLabel="time s"
@@ -32,7 +46,7 @@ export function TraceCharts({ r }: { r: SimResult }) {
       {r.trace.load_angle && r.trace.load_angle.length > 0 && (
         <div><div className="chart-title">Stepper load angle (electrical deg; ±90° is pull-out)</div>
           <Lines data={traceRows(r.trace, { load_angle: DEG })} x="t" xLabel="time s" series={[{ key: "load_angle", name: "field − rotor" }]} /></div>)}
-    </div>
+    </div></>
   );
 }
 
@@ -241,9 +255,11 @@ export function MechanicsScreen() {
                   {!result ? <Empty title="Not simulated yet">Run the task to see joint motion, torque demand and positioning error of the nominal design.</Empty>
                     : !result.valid ? <Alert kind="bad">The simulation is invalid: {result.message}</Alert> : (<>
                       <div className="grid4" style={{ marginBottom: 8 }}>
-                        {["backlash", "ee_error_max", "lost_motion", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits", "current_peak", "copper_loss_mean", "winding_temperature_rise"].filter((k) => k in result.metrics).map((k) => (
+                        {["backlash", "ee_error_max", "lost_motion", "frf_bandwidth", "frf_peak_frequency", "frf_gain_peak", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits", "current_peak", "copper_loss_mean", "winding_temperature_rise"].filter((k) => k in result.metrics).map((k) => (
                           <Stat key={k} label={metricLabel(k)} value={metricFmt(k, result.metrics[k])} />))}
                       </div>
+                      {task.type === "frequency_response" && (result.metrics.saturated_fraction ?? 0) > 0 && (
+                        <Alert kind="warn">The motor reached its torque limit during {metricFmt("saturated_fraction", result.metrics.saturated_fraction)} of the run, so the response is not linear at this amplitude. Reduce the amplitude or the highest frequency.</Alert>)}
                       <TraceCharts r={result} /></>)}
                 </div>
               </div>

@@ -158,3 +158,37 @@ def test_current_and_copper_loss_of_a_static_hold(drive) -> None:  # type: ignor
     # repeated without a pause, the winding settles R_th * P above ambient
     assert res.metrics["winding_temperature_rise"] == pytest.approx(
         4.0 * res.metrics["copper_loss_mean"], rel=1e-12)
+
+
+def test_frequency_response_matches_the_two_mass_transfer_function(drive) -> None:  # type: ignore[no-untyped-def]
+    """No gravity, no friction, no backlash, small amplitude: the drive is linear.
+
+    Rotor loop (feedforward cancels the coupling): (kd s + kp) / (Jr s^2 + kd s + kp).
+    Output on the gearbox spring: (c s + k) / (JL s^2 + c s + k). The stepped-sine gain must
+    match their product; the peak sits at the gearbox resonance sqrt(k / JL) / 2 pi = 23.7 Hz.
+    """
+    from motionproof.simulation.tasks import FrequencyResponse
+
+    freqs = [1.0, 4.0, 8.0, 16.0, 24.0, 32.0]
+    res = drive(gravity=False).simulate(FrequencyResponse(
+        pose={"j": 0.0}, joint="j", amplitude=0.002, frequencies=freqs, cycles=30),
+        keep_trace=True)
+    assert res.valid
+    jr, jl, k = 1e-5 * RATIO**2, 0.09 + 1e-5, STIFFNESS
+    c = 2 * 0.3 * math.sqrt(k * jr)
+    jt, w = jr + jl, 40.0
+    kp, kd = jt * w * w, 1.8 * jt * w
+    for f, gain in zip(res.trace["frf_frequency"], res.trace["frf_gain"], strict=True):
+        s = 2j * math.pi * f
+        h = (kd * s + kp) / (jr * s * s + kd * s + kp) * (c * s + k) / (jl * s * s + c * s + k)
+        assert gain == pytest.approx(abs(h), rel=0.06 if f == 24.0 else 0.03), f
+    assert res.metrics["frf_peak_frequency"] == 24.0
+    assert abs(res.metrics["frf_phase_low"]) < 1e-3
+
+
+def test_frequency_response_rejects_unordered_frequencies(drive) -> None:  # type: ignore[no-untyped-def]
+    from motionproof.simulation.tasks import FrequencyResponse
+
+    task = FrequencyResponse(pose={"j": 0.0}, joint="j", frequencies=[4.0, 2.0])
+    with pytest.raises(ValueError, match="increasing"):
+        drive(gravity=False).simulate(task)

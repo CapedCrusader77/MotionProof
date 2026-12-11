@@ -165,6 +165,7 @@ const UNITS: Record<string, [number, string]> = {
   output_acceleration: [1, "rad/s²"], task_duration: [1, "s"], settling_speed: [1e3, "mrad/s"],
   stepper_load_angle: [100, "%"], steps_lost: [1, "full steps"], end_stop_hits: [1, "hits"],
   end_stop_impact_speed: [1, "rad/s"], current_peak: [1, "A"], copper_loss: [1, "W"], winding_temperature: [1, "K"],
+  frf_bandwidth: [1, "Hz"], frf_peak_frequency: [1, "Hz"], frf_gain_peak: [1, "×"], frf_phase: [180 / Math.PI, "°"],
 };
 /** Display scaling for a metric key: [multiplier, unit]. The API always carries SI values. */
 export function metricUnit(key: string): [number, string] {
@@ -175,4 +176,6 @@ export function metricFmt(key: string, v: number | null | undefined): string {
   const [k, u] = metricUnit(key);
   return v === null || v === undefined ? "–" : `${fmt(v * k)}${u ? " " + u : ""}`;
 }
-export const metricLabel = (key: string) => key.replace(/_/g, " ");
+const LABEL_PREFIX: [RegExp, string][] = [[/^ee_/, "end-effector "], [/_ee$/, " (end effector)"], [/^frf_/, "FRF "]];
+/** Human-readable metric name: underscores to spaces, a few abbreviations spelled out. */
+export const metricLabel = (key: string) => LABEL_PREFIX.reduce((k, [re, rep]) => k.replace(re, rep), key).replace(/_/g, " ");

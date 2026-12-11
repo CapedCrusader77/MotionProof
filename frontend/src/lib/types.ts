@@ -150,7 +150,8 @@ export type Task =
   | { type: "reversal"; target: Dict; joint: string; excursion?: number; move_time?: number; settle?: number; payload_mass?: number }
   | { type: "static_hold"; pose: Dict; duration?: number; payload_mass?: number }
   | { type: "repeat_cycles"; a: Dict; b: Dict; cycles?: number; move_time?: number; settle?: number; payload_mass?: number }
-  | { type: "workspace_sweep"; poses: Dict[]; move_time?: number; settle?: number; payload_mass?: number };
+  | { type: "workspace_sweep"; poses: Dict[]; move_time?: number; settle?: number; payload_mass?: number }
+  | { type: "frequency_response"; pose: Dict; joint: string; amplitude?: number; frequencies?: number[]; cycles?: number; payload_mass?: number };
 export type Trace = Dict<number[]>;
 export interface SimResult {
   valid: boolean; metrics: Dict; message: string; trace: Trace; fidelity?: string;

@@ -268,6 +268,10 @@ class Engine:
     def run(self, variant: Variant, task: _Task, keep_trace: bool = False,
             trace_points: int = MAX_TRACE) -> SimResult:
         plan = build_plan(task, self.driven)
+        if plan.sines and trace_points == MAX_TRACE:
+            # resolve the sine: about 25 points per cycle at the highest frequency
+            trace_points = int(min(6000, max(MAX_TRACE, 25 * plan.sines[-1].freq
+                                              * plan.duration)))
         try:
             return self._run(variant, plan, task.payload_mass, keep_trace, trace_points)
         except (FloatingPointError, mujoco.FatalError) as exc:
@@ -326,9 +330,22 @@ class Engine:
         max_vel = max_acc = 0.0
         qfrc = data.qfrc_applied
 
+        # stepped sine: full-rate samples of command and output inside each fit window
+        windows = [s.fit_window() for s in plan.sines]
+        fit_t: list[list[float]] = [[] for _ in windows]
+        fit_out: list[list[float]] = [[] for _ in windows]
+        win = 0
+        sj = drives[plan.sine_joint] if plan.sines else None
+
         for step in range(n_steps + 1):
             t = step * dt
             q_cmd, qd_cmd = plan.command(t)
+            if sj is not None:
+                while win < len(windows) and t > windows[win][1]:
+                    win += 1
+                if win < len(windows) and t >= windows[win][0]:
+                    fit_t[win].append(t)
+                    fit_out[win].append(float(data.qpos[sj.qadr]))
             for i, d in enumerate(drives):
                 th_o = float(data.qpos[d.qadr])
                 w_o = float(data.qvel[d.dadr])
@@ -501,6 +518,11 @@ class Engine:
                      if d.motor.thermal_resistance is not None]
             if rises:
                 metrics["winding_temperature_rise"] = max(rises)
+        if sj is not None:
+            frf = _frequency_response(plan, fit_t, fit_out)
+            metrics.update(frf.pop("metrics"))
+            if keep_trace:
+                trace.update(frf)
         stops = [d for d in drives if d.limits is not None]
         if stops:
             metrics["end_stop_hits"] = float(sum(d.stop_hits for d in stops))
@@ -547,3 +569,44 @@ class Engine:
             out["min_fit_clearance"] = min(f.clearance for f in variant.fits)
             out["max_fit_interference"] = max(-f.clearance for f in variant.fits)
         return out
+
+
+def _frequency_response(plan: Plan, fit_t: list[list[float]],
+                        fit_out: list[list[float]]) -> dict[str, Any]:
+    """Gain and phase of the output against the commanded sine at each frequency.
+
+    Least squares of ``a sin + b cos + c`` over whole cycles; gain = |(a, b)| / amplitude,
+    phase = atan2(b, a) (negative = output lags).
+    """
+    freqs, gains, phases = [], [], []
+    amp = plan.sine_amplitude
+    for seg, ts, ys in zip(plan.sines, fit_t, fit_out, strict=True):
+        if len(ts) < 8:
+            continue
+        tau = np.asarray(ts) - seg.t0
+        w = 2.0 * math.pi * seg.freq
+        basis = np.column_stack([np.sin(w * tau), np.cos(w * tau), np.ones_like(tau)])
+        (a, b, _), *_ = np.linalg.lstsq(basis, np.asarray(ys), rcond=None)
+        freqs.append(seg.freq)
+        gains.append(float(math.hypot(a, b) / amp))
+        phases.append(float(math.atan2(b, a)))
+    metrics: dict[str, float] = {}
+    if gains:
+        ref = gains[0]
+        peak = int(np.argmax(gains))
+        metrics["frf_gain_peak"] = gains[peak]
+        metrics["frf_peak_frequency"] = freqs[peak]
+        # first crossing of -3 dB relative to the lowest frequency, interpolated in log f
+        bw = math.inf
+        for i in range(1, len(gains)):
+            if gains[i] < ref / math.sqrt(2.0):
+                g0, g1 = gains[i - 1], gains[i]
+                x0, x1 = math.log(freqs[i - 1]), math.log(freqs[i])
+                target = ref / math.sqrt(2.0)
+                frac = (g0 - target) / (g0 - g1) if g0 != g1 else 0.0
+                bw = math.exp(x0 + frac * (x1 - x0))
+                break
+        metrics["frf_bandwidth"] = bw if math.isfinite(bw) else freqs[-1]
+        metrics["frf_phase_low"] = phases[0]
+    return {"metrics": metrics, "frf_frequency": freqs, "frf_gain": gains,
+            "frf_phase": phases}

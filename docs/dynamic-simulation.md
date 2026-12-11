@@ -4,8 +4,22 @@ Engine: MuJoCo 3.14 for the rigid bodies, `implicitfast` integrator, default tim
 Payload is added as a point mass at the end effector. Joint misalignment (tilt, offset) is
 applied to the model geometry of the variant.
 
-**Tasks:** point-to-point, joint reversal, static hold, repeated cycles, workspace sweep. Motion
-between poses is a rest-to-rest quintic.
+**Tasks:** point-to-point, joint reversal, static hold, repeated cycles, workspace sweep,
+frequency response. Motion between poses is a rest-to-rest quintic.
+
+**Frequency response** (`type: frequency_response`): a stepped sine of `amplitude` rad on one
+joint about `pose`, at each of `frequencies` (Hz) for `cycles` whole periods. Each frequency
+fades in over its first cycle and out over its last, so command position and velocity stay
+continuous. Least squares of `a sin + b cos + c` over the settled second half gives the
+closed-loop gain (output / command) and phase. Metrics: `frf_gain_peak`, `frf_peak_frequency`,
+`frf_bandwidth` (first -3 dB crossing relative to the lowest frequency, interpolated in log
+frequency; the highest tested frequency when the gain never falls that far) and
+`frf_phase_low`. The trace adds `frf_frequency`, `frf_gain` and `frf_phase`, and the
+Mechanical model screen draws them as a Bode plot. On the linear analytic model the gain
+matches the two-mass transfer function `(kd s + kp)/(Jr s^2 + kd s + kp) * (c s + k)/(JL s^2 +
+c s + k)` within 3 % (6 % at the lightly damped 24 Hz resonance, 30 cycles). Backlash,
+friction and torque saturation make the response amplitude dependent; the screen warns when
+the motor saturated.
 
 **Metrics:** end-effector error (final, max, mean, RMS) against the nominal design at the
 commanded pose; angle error; tracking error; lost motion and direction-dependent error

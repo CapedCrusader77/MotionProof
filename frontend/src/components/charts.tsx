@@ -37,19 +37,20 @@ export function Histogram(props: { hist: Hist; scale?: number; unit?: string; li
 
 export interface SeriesDef { key: string; name: string; color?: string; dashed?: boolean }
 export function Lines(props: { data: Record<string, number>[]; x: string; series: SeriesDef[]; height?: number;
-  xLabel?: string; yLabel?: string }) {
+  xLabel?: string; yLabel?: string; logX?: boolean; dots?: boolean }) {
   const palette = [C.main, C.bad, C.ok, C.alt, C.muted];
   return (
     <ResponsiveContainer width="100%" height={props.height ?? 190}>
       <LineChart data={props.data} margin={{ top: 6, right: 12, bottom: 14, left: 4 }}>
         <CartesianGrid />
         <XAxis dataKey={props.x} type="number" domain={["dataMin", "dataMax"]} tickFormatter={tick}
+          scale={props.logX ? "log" : "auto"} allowDataOverflow={false}
           label={{ value: props.xLabel ?? "", position: "insideBottom", offset: -8 }} />
         <YAxis width={52} tickFormatter={tick} domain={["auto", "auto"]}
           label={props.yLabel ? { value: props.yLabel, angle: -90, position: "insideLeft", offset: 8 } : undefined} />
         <Tooltip {...tip} labelFormatter={(v) => `${props.xLabel ?? props.x} ${fmt(Number(v))}`} />
         {props.series.map((s, i) => (
-          <Line key={s.key} dataKey={s.key} name={s.name} dot={false} isAnimationActive={false} strokeWidth={1.6}
+          <Line key={s.key} dataKey={s.key} name={s.name} dot={props.dots ? { r: 2.5 } : false} isAnimationActive={false} strokeWidth={1.6}
             stroke={s.color ?? palette[i % palette.length]} strokeDasharray={s.dashed ? "5 3" : undefined} />
         ))}
       </LineChart>
