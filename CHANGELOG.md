@@ -39,6 +39,8 @@
   output encoder or a different motor competes with tighter parts on the same scenarios. The
   web app's catalogue editor offers "+ output encoder" and "stepper instead" per option. Two
   options may not set the same drive field.
+* Reports (JSON, Markdown, PDF) state the drive trains an experiment ran with: control
+  (servo with motor or output encoder, or stepper), friction model, end stops, electrical terms.
 * Task results can be downloaded as CSV (every trace column, plus gain and phase for a
   frequency response).
 * What-if runs: "Run task" on the Mechanical model screen simulates the parameters on screen
