@@ -49,3 +49,11 @@ def stepper_torque_factor(motor: Motor, pole_pairs: int, speed: float) -> float:
         return 1.0
     x = pole_pairs * abs(speed) * motor.winding_inductance / motor.winding_resistance
     return float(1.0 / math.sqrt(1.0 + x * x))
+
+
+def stepper_current_lag(motor: Motor, pole_pairs: int, speed: float) -> float:
+    """Electrical angle (rad) by which the phase current, and so the field, lags the commanded
+    microstep at shaft ``speed``: ``atan(p w L / R)``, signed with the speed."""
+    if motor.winding_inductance is None or motor.winding_resistance is None:
+        return 0.0
+    return math.atan(pole_pairs * speed * motor.winding_inductance / motor.winding_resistance)

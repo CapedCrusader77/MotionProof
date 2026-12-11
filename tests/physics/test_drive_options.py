@@ -230,15 +230,15 @@ def test_stepper_torque_rolls_off_with_the_electrical_time_constant() -> None:
 
 def test_fast_stepper_move_loses_steps_only_with_inductance(drive) -> None:  # type: ignore[no-untyped-def]
     """A 1 rad move in 0.25 s needs about 9 N*m at the output; 40 N*m are available at rest but
-    at 150 rad/s motor speed an L/R of 1 ms leaves about 13 % of it, so the rotor falls behind
-    the field and slips."""
+    at 150 rad/s motor speed an L/R of 2 ms leaves about 7 % of it, and the current lags the
+    field by 86 degrees, so the rotor falls behind the field and slips."""
     motor = {"continuous_torque": 1.0, "peak_torque": 2.0, "max_speed": 300.0,
              "rotor_inertia": 1e-5, "winding_resistance": 1.0, "source": "test",
              "confidence": "assumed"}
     task = PointToPoint(start={"j": 0.0}, target={"j": 1.0}, duration=0.25)
     plain = drive(gravity=False, drive={"motor": motor},
                   controller={"kind": "stepper"}).simulate(task)
-    slow = drive(gravity=False, drive={"motor": {**motor, "winding_inductance": 1e-3}},
+    slow = drive(gravity=False, drive={"motor": {**motor, "winding_inductance": 2e-3}},
                  controller={"kind": "stepper"}).simulate(task)
     assert plain.valid and slow.valid
     assert plain.metrics["steps_lost"] == 0
@@ -330,3 +330,22 @@ def test_supply_voltage_scale_limits_a_fast_move(drive) -> None:  # type: ignore
     assert results[0.5]["tracking_error_max"] > 3 * results[1.0]["tracking_error_max"]
     with pytest.raises(ExperimentError, match="positive"):
         apply_supply_voltage(model.variant({}), {"supply_voltage_scale": 0.0})
+
+
+def test_stepper_rotor_trails_by_the_current_lag_at_speed(drive) -> None:  # type: ignore[no-untyped-def]
+    """No load, no friction. At mid-move of a quintic the acceleration is zero, so the angle
+    between commanded field and rotor is the current lag atan(p w L / R), up to the residual
+    swing of the rotor against the arm through the gearbox (within 8 %)."""
+    L_over_R = 1e-3
+    motor = {"continuous_torque": 1.0, "peak_torque": 2.0, "max_speed": 300.0,
+             "rotor_inertia": 1e-5, "winding_resistance": 1.0, "winding_inductance": L_over_R,
+             "source": "test", "confidence": "assumed"}
+    res = drive(gravity=False, drive={"motor": motor},
+                controller={"kind": "stepper", "stepper_damping_ratio": 0.7}).simulate(
+        PointToPoint(start={"j": 0.0}, target={"j": 1.0}, duration=2.0, pre_settle=0.2))
+    t = res.trace["t"]
+    i = min(range(len(t)), key=lambda k: abs(t[k] - 1.2))  # mid-move
+    motor_speed = 1.875 * 1.0 / 2.0 * RATIO  # peak quintic speed, at the motor
+    lag = math.atan(POLE_PAIRS * motor_speed * L_over_R)
+    assert res.trace["load_angle"][i] == pytest.approx(lag, rel=0.08)
+    assert res.metrics["steps_lost"] == 0

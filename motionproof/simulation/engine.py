@@ -41,7 +41,11 @@ from motionproof.core.transforms import (
 )
 from motionproof.manufacturing.variants import JointVariant, Variant
 from motionproof.simulation.tasks import Plan, _Task, build_plan
-from motionproof.transmissions.motor import available_torque, stepper_torque_factor
+from motionproof.transmissions.motor import (
+    available_torque,
+    stepper_current_lag,
+    stepper_torque_factor,
+)
 
 VEL_SMOOTH = 0.01  # rad/s, sign smoothing used when reporting friction torque
 ROTOR_SMOOTH = 0.05  # rad/s (output-referred), smoothing of motor friction
@@ -195,6 +199,11 @@ class _Drive:
         """Position as the encoder reports it (quantised when a resolution is given)."""
         q = self.quantum
         return angle if q == 0.0 else q * math.floor(angle / q + 0.5)
+
+    def place_field(self, angle: float) -> float:
+        """Stepper field angle the driver can produce for a commanded angle (microsteps)."""
+        m = self.microstep
+        return angle if m == 0.0 else m * math.floor(angle / m + 0.5)
 
     def kinetic_friction(self, w_o: float) -> float:
         """Friction level while sliding: Stribeck fall from fs to fc."""
@@ -426,20 +435,26 @@ class Engine:
                     # Open-loop stepper: the stator field sits at the commanded angle and pulls
                     # the rotor with T(w) sin(electrical error); no feedback, no feedforward.
                     # Cogging pulls the rotor towards the nearest full step.
-                    field = q_cmd[i]
-                    if d.microstep:  # the driver can only place the field on a microstep
-                        field = d.microstep * math.floor(field / d.microstep + 0.5)
+                    field = d.place_field(q_cmd[i])
                     e_el = d.elec * (field - d.th_r)
                     wrapped = math.remainder(e_el, 2.0 * math.pi)
                     d.last_load_angle = wrapped
                     d.load_angle_max = max(d.load_angle_max, abs(wrapped))
                     if abs(wrapped) > 0.5 * math.pi:
                         saturated += 1
+                    lag = 0.0
                     if d.motor.winding_inductance is not None:
-                        avail *= stepper_torque_factor(d.motor, d.pole_pairs, d.w_r * d.n)
+                        # the current follows the commanded field through L/R: smaller, and
+                        # behind it by atan(p w L / R) at the field's speed
+                        field_speed = qd_cmd[i] * d.n
+                        avail *= stepper_torque_factor(d.motor, d.pole_pairs, field_speed)
+                        lag = stepper_current_lag(d.motor, d.pole_pairs, field_speed)
                     h = dt / d.substeps
-                    for _ in range(d.substeps):
-                        e_el = d.elec * (field - d.th_r)
+                    for k in range(d.substeps):
+                        # the field moves on during the step (no zero-order hold of the
+                        # command: at speed that alone would lag half a step)
+                        field = d.place_field(q_cmd[i] + qd_cmd[i] * (k + 0.5) * h)
+                        e_el = d.elec * (field - d.th_r) - lag
                         tau_m = avail * math.sin(e_el) + d.c_step * (qd_cmd[i] - d.w_r)
                         if d.detent:
                             tau_m -= d.detent * math.sin(4.0 * d.elec * d.th_r)
