@@ -36,6 +36,8 @@
 * Model readiness names drive settings that are ignored or clamped (supply voltage without
   kt and R, an encoder on an open-loop stepper, breakaway below Coulomb friction, ...); the
   Mechanical model screen shows them under the drive's controls.
+* Calibration can fit breakaway friction and the bearing friction arm (a synthetic reversal
+  recording recovers 0.8 N*m of breakaway friction within 10 %).
 * Load-dependent bearing friction (`bearing_friction_arm`): friction grows with the joint's
   radial reaction force, so payload changes lost motion; metric `bearing_radial_load_max`. A
   tolerance can drive it (effect target `bearing_friction_arm`, a length).

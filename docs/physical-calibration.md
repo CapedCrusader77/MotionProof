@@ -12,7 +12,9 @@ Time must be strictly increasing; at least 10 samples. The recording must be the
 calibration simulates, with the same timing.
 
 **Parameters:** backlash, stiffness, friction, efficiency, damping, zero offset, damping ratio,
-each with bounds. Estimation is bounded nonlinear least squares from three starting points.
+breakaway friction (`static_friction`), bearing friction arm, each with bounds. A synthetic
+reversal recording recovers a breakaway friction of 0.8 N*m within 10 %
+(tests/integration/test_pipeline_components.py). Estimation is bounded nonlinear least squares from three starting points.
 
 **Holdout.** A separate recording is independent evidence. Without one, the last 30 % of the
 calibration recording is held out and the report states that this is weaker.
