@@ -349,3 +349,17 @@ def test_stepper_rotor_trails_by_the_current_lag_at_speed(drive) -> None:  # typ
     lag = math.atan(POLE_PAIRS * motor_speed * L_over_R)
     assert res.trace["load_angle"][i] == pytest.approx(lag, rel=0.08)
     assert res.metrics["steps_lost"] == 0
+
+
+def test_frequency_response_reports_distortion(drive) -> None:  # type: ignore[no-untyped-def]
+    """A linear drive answers a sine with a sine (distortion near 0); backlash wider than the
+    amplitude, with no load to hold a flank, does not."""
+    from motionproof.simulation.tasks import FrequencyResponse
+
+    task = FrequencyResponse(pose={"j": 0.0}, joint="j", amplitude=0.004,
+                             frequencies=[2.0, 4.0], cycles=8)
+    linear = drive(gravity=False).simulate(task)
+    loose = drive(gravity=False, drive={"friction": 0.3}, backlash=0.02).simulate(task)
+    assert linear.metrics["frf_distortion_max"] < 0.01
+    assert loose.metrics["frf_distortion_max"] > 0.1
+    assert len(linear.trace["frf_distortion"]) == 2

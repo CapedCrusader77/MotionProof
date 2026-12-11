@@ -12,7 +12,7 @@ export const TASK_METRICS: Record<Task["type"], string[]> = {
   static_hold: ["ee_error_final", "angle_error_final", "torque_utilisation_peak", "torque_rms_ratio"],
   repeat_cycles: ["repeatability", "ee_error_max", "torque_rms_ratio"],
   workspace_sweep: ["ee_error_max", "ee_error_rms", "torque_utilisation_peak"],
-  frequency_response: ["frf_bandwidth", "frf_gain_peak", "frf_peak_frequency", "torque_utilisation_peak"],
+  frequency_response: ["frf_bandwidth", "frf_gain_peak", "frf_peak_frequency", "frf_distortion_max", "torque_utilisation_peak"],
 };
 
 export function defaultTask(type: Task["type"], joint: string): Task {

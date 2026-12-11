@@ -321,6 +321,8 @@ export function MechanicsScreen() {
                       </div>
                       {task.type === "frequency_response" && (result.trace.frf_gain?.[0] ?? 1) < 0.5 && (
                         <Alert kind="warn">At the lowest frequency the output moves only {pct(result.trace.frf_gain[0])} of the command: the amplitude is probably inside the backlash dead band (no load holds a flank in contact). Increase the amplitude, or test at a pose where gravity preloads the gearbox.</Alert>)}
+                      {task.type === "frequency_response" && (result.metrics.frf_distortion_max ?? 0) > 0.1 && (result.trace.frf_gain?.[0] ?? 1) >= 0.5 && (
+                        <Alert kind="warn">The output is not a clean sine (distortion up to {pct(result.metrics.frf_distortion_max, 0)} of the response): backlash, friction or saturation make it nonlinear, so gain and phase describe only the fundamental at this amplitude.</Alert>)}
                       {task.type === "frequency_response" && (result.metrics.saturated_fraction ?? 0) > 0 && (
                         <Alert kind="warn">The motor reached its torque limit during {metricFmt("saturated_fraction", result.metrics.saturated_fraction)} of the run, so the response is not linear at this amplitude. Reduce the amplitude or the highest frequency.</Alert>)}
                       {runLabel && <p className="small muted" style={{ margin: "0 0 8px" }}>

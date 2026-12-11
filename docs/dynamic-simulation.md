@@ -13,8 +13,9 @@ fades in over its first cycle and out over its last, so command position and vel
 continuous. Least squares of `a sin + b cos + c` over the settled second half gives the
 closed-loop gain (output / command) and phase. Metrics: `frf_gain_peak`, `frf_peak_frequency`,
 `frf_bandwidth` (first -3 dB crossing relative to the lowest frequency, interpolated in log
-frequency; the highest tested frequency when the gain never falls that far) and
-`frf_phase_low`. The trace adds `frf_frequency`, `frf_gain` and `frf_phase`, and the
+frequency; the highest tested frequency when the gain never falls that far), `frf_phase_low`
+and `frf_distortion_max` (RMS of what the fitted sine does not explain, over the fitted RMS:
+near 0 for a linear drive; the screen warns above 10 %). The trace adds `frf_frequency`, `frf_gain`, `frf_phase` and `frf_distortion`, and the
 Mechanical model screen draws them as a Bode plot. On the linear analytic model the gain
 matches the two-mass transfer function `(kd s + kp)/(Jr s^2 + kd s + kp) * (c s + k)/(JL s^2 +
 c s + k)` within 3 % (6 % at the lightly damped 24 Hz resonance, 30 cycles). Backlash,

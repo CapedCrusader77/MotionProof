@@ -354,8 +354,8 @@ def model_simulate(
             merge_patch(current[joint], change)
         model = model.with_drives(current)
     res = model.simulate(task, keep_trace=True)
-    frf = {k: res.trace[k] for k in ("frf_frequency", "frf_gain", "frf_phase")
-           if k in res.trace}
+    frf = {k: res.trace[k] for k in ("frf_frequency", "frf_gain", "frf_phase",
+                                     "frf_distortion") if k in res.trace}
     if as_json:
         console.print_json(json.dumps({"valid": res.valid, "message": res.message,
                                        "metrics": res.metrics, **frf}))
@@ -367,11 +367,12 @@ def model_simulate(
             table.add_row(k, f"{v:.6g}")
         console.print(table)
         if frf:
-            bode = Table("frequency Hz", "gain", "gain dB", "phase deg")
-            for f, g, ph in zip(frf["frf_frequency"], frf["frf_gain"], frf["frf_phase"],
-                                strict=True):
+            bode = Table("frequency Hz", "gain", "gain dB", "phase deg", "distortion")
+            for f, g, ph, dist in zip(frf["frf_frequency"], frf["frf_gain"], frf["frf_phase"],
+                                      frf["frf_distortion"], strict=True):
                 db = 20 * math.log10(g) if g > 0 else float("-inf")
-                bode.add_row(f"{f:g}", f"{g:.4g}", f"{db:+.2f}", f"{math.degrees(ph):+.1f}")
+                bode.add_row(f"{f:g}", f"{g:.4g}", f"{db:+.2f}", f"{math.degrees(ph):+.1f}",
+                             f"{100 * dist:.1f}%")
             console.print(bode)
     raise typer.Exit(0 if res.valid else 1)
 

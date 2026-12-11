@@ -642,7 +642,7 @@ def _frequency_response(plan: Plan, fit_t: list[list[float]],
     Least squares of ``a sin + b cos + c`` over whole cycles; gain = |(a, b)| / amplitude,
     phase = atan2(b, a) (negative = output lags).
     """
-    freqs, gains, phases = [], [], []
+    freqs, gains, phases, distortion = [], [], [], []
     amp = plan.sine_amplitude
     for seg, ts, ys in zip(plan.sines, fit_t, fit_out, strict=True):
         if len(ts) < 8:
@@ -650,10 +650,17 @@ def _frequency_response(plan: Plan, fit_t: list[list[float]],
         tau = np.asarray(ts) - seg.t0
         w = 2.0 * math.pi * seg.freq
         basis = np.column_stack([np.sin(w * tau), np.cos(w * tau), np.ones_like(tau)])
-        (a, b, _), *_ = np.linalg.lstsq(basis, np.asarray(ys), rcond=None)
+        y = np.asarray(ys)
+        coef, *_ = np.linalg.lstsq(basis, y, rcond=None)
+        a, b = float(coef[0]), float(coef[1])
         freqs.append(seg.freq)
         gains.append(float(math.hypot(a, b) / amp))
         phases.append(float(math.atan2(b, a)))
+        # what the sine does not explain (harmonics from backlash, friction, saturation), as
+        # RMS over the fitted amplitude's RMS: 0 for a linear response
+        resid = float(np.sqrt(np.mean((y - basis @ coef) ** 2)))
+        fitted = math.hypot(a, b) / math.sqrt(2.0)
+        distortion.append(resid / fitted if fitted > 0 else math.inf)
     metrics: dict[str, float] = {}
     if gains:
         ref = gains[0]
@@ -672,5 +679,6 @@ def _frequency_response(plan: Plan, fit_t: list[list[float]],
                 break
         metrics["frf_bandwidth"] = bw if math.isfinite(bw) else freqs[-1]
         metrics["frf_phase_low"] = phases[0]
+        metrics["frf_distortion_max"] = max(distortion)
     return {"metrics": metrics, "frf_frequency": freqs, "frf_gain": gains,
-            "frf_phase": phases}
+            "frf_phase": phases, "frf_distortion": distortion}
