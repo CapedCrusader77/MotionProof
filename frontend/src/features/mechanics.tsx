@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import type { Drive, SimResult, Task } from "../lib/types";
+import type { Controller } from "../lib/types";
 import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Stat, fmt, metricFmt, metricLabel } from "../components/ui";
 import { Lines, traceRows } from "../components/charts";
 import { TaskEditor, defaultTask } from "../components/TaskEditor";
@@ -28,6 +29,36 @@ export function TraceCharts({ r }: { r: SimResult }) {
           series={[{ key: "tau_motor", name: "demand" }, { key: "tau_available", name: "available", dashed: true, color: "var(--bad)" }]} /></div>
       <div><div className="chart-title">End-effector position error (mm)</div>
         <Lines data={traceRows(r.trace, { ee_error: 1e3 })} x="t" xLabel="time s" series={[{ key: "ee_error", name: "|actual − nominal|" }]} /></div>
+      {r.trace.load_angle && r.trace.load_angle.length > 0 && (
+        <div><div className="chart-title">Stepper load angle (electrical deg; ±90° is pull-out)</div>
+          <Lines data={traceRows(r.trace, { load_angle: DEG })} x="t" xLabel="time s" series={[{ key: "load_angle", name: "field − rotor" }]} /></div>)}
+    </div>
+  );
+}
+
+/** The drive train as a chain of blocks, with what each block contributes to lost motion. */
+export function DriveChain({ drive }: { drive: Drive }) {
+  const c = drive.controller;
+  const stepper = c.kind === "stepper";
+  const out = c.feedback === "output" && !stepper;
+  const fs = drive.static_friction ?? drive.friction;
+  const blocks: { title: string; lines: string[]; tone?: string }[] = [
+    { title: stepper ? "Stepper (open loop)" : out ? "Servo, dual loop" : "Servo, motor encoder",
+      lines: stepper ? [`pull-out ${fmt(drive.motor.peak_torque * drive.gearbox.ratio)} N·m at output`, `${c.pole_pairs ?? 50} pole pairs`]
+        : [`bandwidth ${fmt(c.bandwidth)} rad/s`, c.encoder_counts ? `${c.encoder_counts} counts/rev` : "ideal sensor"], tone: stepper ? "warn" : "info" },
+    { title: "Motor", lines: [`peak ${fmt(drive.motor.peak_torque)} N·m`, `rotor ${fmt(drive.motor.rotor_inertia)} kg·m²`] },
+    { title: `Gearbox ${fmt(drive.gearbox.ratio)}:1`, lines: [`η ${fmt(drive.gearbox.efficiency)}`, `k ${fmt(drive.gearbox.stiffness)} N·m/rad`, `+${fmt(drive.gearbox.backlash * 1e3)} mrad backlash`] },
+    { title: "Output", lines: [fs > drive.friction ? `friction ${fmt(drive.friction)} → breakaway ${fmt(fs)} N·m` : `friction ${fmt(drive.friction)} N·m`,
+      drive.limits ? `stops ${fmt((drive.limits[0] * 180) / Math.PI)}° … ${fmt((drive.limits[1] * 180) / Math.PI)}°` : "no end stops"], tone: out ? "ok" : undefined },
+  ];
+  return (
+    <div className="chain" role="figure" aria-label="Drive-train chain">
+      {blocks.map((b, i) => (
+        <div key={b.title} className="chain-step">
+          <div className={`chain-block ${b.tone ?? ""}`}><b>{b.title}</b>{b.lines.map((l) => <span key={l}>{l}</span>)}</div>
+          {i < blocks.length - 1 && <span className="chain-arrow" aria-hidden>→</span>}
+        </div>))}
+      {out && <div className="chain-loop small muted">Output encoder: the outer loop trims the motor set point, so backlash and windup are corrected at rest.</div>}
     </div>
   );
 }
@@ -79,6 +110,9 @@ export function MechanicsScreen() {
   };
   const g = (p: Partial<Drive["gearbox"]>) => drive && setDrive({ ...drive, gearbox: { ...drive.gearbox, ...p } });
   const m = (p: Partial<Drive["motor"]>) => drive && setDrive({ ...drive, motor: { ...drive.motor, ...p } });
+  const dirty = !!(drive && spec && active && spec.drives[active] && JSON.stringify(drive) !== JSON.stringify(spec.drives[active]));
+  const c = (p: Partial<Controller>) => drive && setDrive({ ...drive, controller: { ...drive.controller, ...p } });
+  const DEG = 180 / Math.PI;
 
   return (
     <div className="page">
@@ -88,6 +122,7 @@ export function MechanicsScreen() {
         return (<>
           <div className="page-head"><h1>Mechanical model</h1><span className="sub">{md.name}</span><Badge kind="info">{md.spec.fidelity.replace(/_/g, " ")}</Badge><span className="spacer" />
             {driven.length > 1 && <select style={{ width: 160 }} value={active ?? ""} onChange={(e) => setJoint(e.target.value)} aria-label="Driven joint">{driven.map((j) => <option key={j}>{j}</option>)}</select>}
+            {dirty && <Badge kind="warn" title="Task runs use the saved parameters">unsaved changes</Badge>}
             <button className="btn primary" disabled={!drive} onClick={save}><Save />Save parameters</button></div>
           <Alert kind="info">{FIDELITY[md.spec.fidelity] ?? md.spec.fidelity}</Alert>
           {!md.has_dynamics ? <Panel><Empty title="Geometry-only model">This model has no dynamics description. Import a URDF or MJCF model (or use the reference design) to configure motors and gearboxes.</Empty></Panel>
@@ -141,15 +176,57 @@ export function MechanicsScreen() {
                   <ul className="small muted" style={{ margin: "0 0 8px", paddingLeft: 26 }}>{md.spec.assumptions.map((a, i) => <li key={i}>{a}</li>)}</ul>
                 </Panel>
               </div>)}
+          {drive && md.has_dynamics && (
+            <Panel title="Control, friction and end stops" actions={<Badge kind="info">optional physics</Badge>}>
+              <DriveChain drive={drive} />
+              <div className="form three" style={{ marginTop: 12 }}>
+                <Field label="Drive type" hint="Stepper: open loop, can lose steps under overload">
+                  <select value={drive.controller.kind ?? "servo"} onChange={(e) => c({ kind: e.target.value as Controller["kind"] })}>
+                    <option value="servo">Servo (closed loop)</option><option value="stepper">Stepper (open loop)</option></select></Field>
+                {(drive.controller.kind ?? "servo") === "servo" ? (<>
+                  <Field label="Position sensor" hint="On the output, the loop closes around backlash">
+                    <select value={drive.controller.feedback ?? "motor"} onChange={(e) => c({ feedback: e.target.value as Controller["feedback"] })}>
+                      <option value="motor">Motor encoder</option><option value="output">Motor + output encoder (dual loop)</option></select></Field>
+                  <Field label="Loop bandwidth (rad/s)"><Num value={drive.controller.bandwidth} min={1e-3} onChange={(v) => c({ bandwidth: v })} /></Field>
+                  <Field label="Encoder counts per revolution" hint="Of the sensed shaft. Empty = ideal sensor">
+                    <input className="input num" type="number" min={1} step={1} value={drive.controller.encoder_counts ?? ""}
+                      onChange={(e) => c({ encoder_counts: e.target.value ? Math.max(1, Math.round(Number(e.target.value))) : null })} /></Field>
+                  {drive.controller.feedback === "output" && (
+                    <Field label="Output loop bandwidth (rad/s)" hint="Empty = loop bandwidth / 5">
+                      <input className="input num" type="number" min={0} step="any" value={drive.controller.outer_bandwidth ?? ""}
+                        onChange={(e) => c({ outer_bandwidth: e.target.value && Number(e.target.value) > 0 ? Number(e.target.value) : null })} /></Field>)}
+                </>) : (<>
+                  <Field label="Pole pairs" hint="50 for a 1.8° hybrid stepper, 100 for 0.9°"><Num value={drive.controller.pole_pairs ?? 50} min={1} step={1} onChange={(v) => c({ pole_pairs: Math.max(1, Math.round(v)) })} /></Field>
+                  <Field label="Stepper damping ratio"><Num value={drive.controller.stepper_damping_ratio ?? 0.15} min={0} onChange={(v) => c({ stepper_damping_ratio: v })} /></Field>
+                  <Field label="Pull-out torque at the output" hint="Peak motor torque × ratio, at standstill"><input className="input num" readOnly value={`${fmt(drive.motor.peak_torque * drive.gearbox.ratio)} N·m`} /></Field>
+                </>)}
+                <Field label="Breakaway friction (N·m)" hint="Empty = same as Coulomb friction (no Stribeck effect)">
+                  <input className="input num" type="number" min={0} step="any" value={drive.static_friction ?? ""}
+                    onChange={(e) => setDrive({ ...drive, static_friction: e.target.value === "" ? null : Math.max(0, Number(e.target.value)) })} /></Field>
+                <Field label="Stribeck velocity (rad/s)"><Num value={drive.stribeck_velocity ?? 0.01} min={1e-6} onChange={(v) => setDrive({ ...drive, stribeck_velocity: v })} /></Field>
+                <Field label="End stops" hint="Mechanical limits of the output, degrees">
+                  <div className="row" style={{ gap: 6 }}>
+                    <input type="checkbox" aria-label="End stops enabled" checked={!!drive.limits}
+                      onChange={(e) => setDrive({ ...drive, limits: e.target.checked ? [-Math.PI / 2, Math.PI / 2] : null })} />
+                    {drive.limits && <>
+                      <Num ariaLabel="Lower stop (deg)" value={drive.limits[0] * DEG} onChange={(v) => setDrive({ ...drive, limits: [v / DEG, drive.limits![1]] })} />
+                      <Num ariaLabel="Upper stop (deg)" value={drive.limits[1] * DEG} onChange={(v) => setDrive({ ...drive, limits: [drive.limits![0], v / DEG] })} /></>}
+                  </div></Field>
+              </div>
+              {drive.limits && drive.limits[0] >= drive.limits[1] && <Alert kind="bad">The lower end stop must be below the upper one.</Alert>}
+              {drive.static_friction != null && drive.static_friction < drive.friction && <Alert kind="warn">Breakaway friction below Coulomb friction is raised to the Coulomb level in the simulation.</Alert>}
+            </Panel>)}
           {drive && task && (
-            <Panel title="Task simulation on the nominal assembly" actions={<button className="btn primary small" disabled={running} onClick={run}><Play />{running ? "Simulating…" : "Run task"}</button>}>
+            <Panel title="Task simulation on the nominal assembly" actions={<>
+              {dirty && <span className="small muted">Runs the saved parameters. <button className="btn ghost small" onClick={async () => { await save(); }}>Save first</button></span>}
+              <button className="btn primary small" disabled={running} onClick={run}><Play />{running ? "Simulating…" : "Run task"}</button></>}>
               <div className="row">
                 <div style={{ width: 330, flex: "none" }}><TaskEditor task={task} joints={driven} onChange={setTask} /></div>
                 <div className="grow">
                   {!result ? <Empty title="Not simulated yet">Run the task to see joint motion, torque demand and positioning error of the nominal design.</Empty>
                     : !result.valid ? <Alert kind="bad">The simulation is invalid: {result.message}</Alert> : (<>
                       <div className="grid4" style={{ marginBottom: 8 }}>
-                        {["backlash", "ee_error_max", "lost_motion", "torque_utilisation_peak"].filter((k) => k in result.metrics).map((k) => (
+                        {["backlash", "ee_error_max", "lost_motion", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits"].filter((k) => k in result.metrics).map((k) => (
                           <Stat key={k} label={metricLabel(k)} value={metricFmt(k, result.metrics[k])} />))}
                       </div>
                       <TraceCharts r={result} /></>)}

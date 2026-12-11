@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+* Optional drive physics, each off by default (existing models give bit-identical results):
+  breakaway friction with a Stribeck fall to Coulomb friction (`static_friction`,
+  `stribeck_velocity`, and the effect target `static_friction`); an open-loop stepper that
+  lags by its load angle and loses whole electrical cycles under overload (`controller.kind:
+  stepper`, metrics `steps_lost` and `stepper_load_angle_peak`, trace `load_angle`); an output
+  encoder with a dual-loop set-point trim that corrects backlash and windup at rest
+  (`controller.feedback: output`); encoder quantisation (`encoder_counts`); and mechanical end
+  stops (`limits`, metrics `end_stop_hits` and `end_stop_impact_speed`). Ten closed-form tests
+  in `tests/physics/test_drive_options.py`; see docs/dynamic-simulation.md.
+* Mechanical model screen: a Control, friction and end stops panel with a drive-train chain
+  diagram; a stepper load-angle chart; an "unsaved changes" marker, since task runs use the
+  saved parameters; single-column forms on narrow screens.
+
 * Parts choice in the web app (Optimisation, Parts choice): a catalogue editor with per-option
   tolerance changes and batch CSV upload; a verdict panel; each combination's pass-rate interval
   drawn against the target; cost against pass rate; and paired slot effects. It runs through

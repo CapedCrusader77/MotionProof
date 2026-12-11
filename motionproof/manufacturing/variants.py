@@ -59,6 +59,8 @@ class JointVariant:
     zero_offset: float = 0.0
     # transmission-error harmonics: (amplitude at output rad, cycles per output rev, phase)
     te: list[tuple[float, float, float]] = field(default_factory=list)
+    # breakaway friction at the output, N*m; None = same as ``friction`` (no Stribeck effect)
+    static_friction: float | None = None
 
 
 @dataclass
@@ -74,13 +76,20 @@ class Variant:
     def to_dict(self) -> dict[str, Any]:
         return {
             "values": self.values,
-            "joints": {k: asdict(v) for k, v in self.joints.items()},
+            "joints": {k: _joint_dict(v) for k, v in self.joints.items()},
             "fits": [f.to_dict() for f in self.fits],
             "stages": [s.to_dict() for s in self.stages],
             "out_of_spec": self.out_of_spec,
             "violations": self.violations,
             "levels": self.levels,
         }
+
+
+def _joint_dict(jv: JointVariant) -> dict[str, Any]:
+    d = asdict(jv)
+    if d["static_friction"] is None:  # keep records of models without Stribeck friction as before
+        del d["static_friction"]
+    return d
 
 
 def nominal_values(spec: MechanicalModelSpec) -> dict[str, float]:
@@ -130,7 +139,7 @@ def resolve_variant(spec: MechanicalModelSpec, values: dict[str, float]) -> Vari
         joints[name] = JointVariant(
             joint=name, ratio=g.ratio, backlash=g.backlash, efficiency=g.efficiency,
             stiffness=g.stiffness, damping_ratio=g.damping_ratio, friction=drive.friction,
-            damping=drive.damping,
+            damping=drive.damping, static_friction=drive.static_friction,
         )
 
     # --- specification conformance ------------------------------------------------
@@ -197,6 +206,9 @@ def resolve_variant(spec: MechanicalModelSpec, values: dict[str, float]) -> Vari
             off = list(jv.offset)
             off[idx] = _apply(off[idx], e.mode, e.gain, actual, dev)
             jv.offset = (off[0], off[1], off[2])
+        elif e.target == "static_friction":
+            base = jv.static_friction if jv.static_friction is not None else jv.friction
+            jv.static_friction = _apply(base, e.mode, e.gain, actual, dev)
         else:
             setattr(jv, e.target, _apply(getattr(jv, e.target), e.mode, e.gain, actual, dev))
 
@@ -226,6 +238,8 @@ def resolve_variant(spec: MechanicalModelSpec, values: dict[str, float]) -> Vari
             jv.efficiency = float(np.clip(jv.efficiency, 1e-3, 1.0))
         jv.backlash = max(jv.backlash, 0.0)
         jv.friction = max(jv.friction, 0.0)
+        if jv.static_friction is not None:
+            jv.static_friction = max(jv.static_friction, jv.friction)
         jv.stiffness = max(jv.stiffness, 1e-6)
 
     return Variant({k: float(v) for k, v in values.items()}, joints, fits, stages,

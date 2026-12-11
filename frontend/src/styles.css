@@ -566,3 +566,18 @@ table.grid tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--accent);
 .verdict-foot { color: var(--muted); font-size: 12px; margin-top: 4px; }
 .nowrap { white-space: nowrap; }
 .rec-star { width: 14px; height: 14px; margin-left: 6px; vertical-align: -3px; color: var(--ok); fill: var(--ok); }
+
+/* drive-train chain on the mechanical model screen */
+.chain { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; }
+.chain-step { display: flex; align-items: stretch; gap: 6px; flex: 1 1 170px; min-width: 0; }
+.chain-block { flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--surface-2); font-size: 12px; min-width: 0; }
+.chain-block b { font-size: 12.5px; }
+.chain-block span { color: var(--muted); overflow-wrap: anywhere; }
+.chain-block.info { border-color: var(--info); }
+.chain-block.warn { border-color: var(--warn); }
+.chain-block.ok { border-color: var(--ok); }
+.chain-arrow { color: var(--faint); font-size: 16px; align-self: center; }
+.chain-loop { flex-basis: 100%; }
+@media (max-width: 1100px) { .form.three { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .form, .form.three, .grid4 { grid-template-columns: minmax(0, 1fr); } .chain-arrow { display: none; } }

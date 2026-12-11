@@ -60,9 +60,15 @@ export interface Gearbox {
   ratio: number; efficiency: number; backlash: number; stiffness: number;
   damping_ratio: number; source: string; confidence: string;
 }
+export interface Controller {
+  kind?: "servo" | "stepper"; bandwidth: number; kp?: number | null; kd?: number | null;
+  feedback?: "motor" | "output"; outer_bandwidth?: number | null; encoder_counts?: number | null;
+  pole_pairs?: number; stepper_damping_ratio?: number;
+}
 export interface Drive {
-  motor: Motor; gearbox: Gearbox; controller: { bandwidth: number };
+  motor: Motor; gearbox: Gearbox; controller: Controller;
   friction: number; damping: number;
+  static_friction?: number | null; stribeck_velocity?: number; limits?: [number, number] | null;
 }
 export interface GearStage {
   id: string; joint: string; order: number; sun_teeth: number; planet_teeth: number;

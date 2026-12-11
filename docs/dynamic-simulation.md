@@ -20,3 +20,31 @@ A run is `invalid` when the state is non-finite or MuJoCo reports unstable accel
 invalid runs are counted separately and never as passes.
 
 Typical cost on the development laptop: about 0.05–0.1 s per reversal scenario.
+
+## Optional drive physics
+
+Each of these is off by default. A model that does not set them gives bit-identical results
+to earlier versions (`tests/physics/test_drive_options.py` checks this). All are set per drive
+in `model.yaml` or on the **Mechanical model** screen (Control, friction and end stops).
+
+| Option | `model.yaml` | Model | New metrics |
+|---|---|---|---|
+| Breakaway (Stribeck) friction | `drives.<j>.static_friction`, `stribeck_velocity` | The output sticks until the torque on it exceeds `static_friction`; while sliding, friction falls as `fc + (fs - fc) exp(-(w / vs)^2)`. A tolerance can drive it with the effect target `static_friction`. | – |
+| Open-loop stepper | `controller.kind: stepper`, `pole_pairs`, `stepper_damping_ratio` | Two-phase hybrid stepper, ideal microstepping: rotor torque `T(w) sin(p N (q_cmd - th_r))` plus damping against the field speed. No feedback and no load feedforward, so the rotor lags by its load angle and slips whole electrical cycles (4 full steps) when the load passes pull-out. | `steps_lost`, `stepper_load_angle_peak` (1.0 = pull-out); trace `load_angle` |
+| Output encoder (dual loop) | `controller.feedback: output`, `outer_bandwidth` | The motor loop runs as before; an integrating outer loop trims its set point until the output encoder reads the command, so backlash and windup are corrected at rest (not during fast reversals). | – |
+| Encoder resolution | `controller.encoder_counts` | Counts per revolution of the sensed shaft. The measured position is quantised; a motor encoder resolves `2 pi / (counts N)` at the output. | – |
+| End stops | `drives.<j>.limits: [lower, upper]` (rad) | A stiff, critically damped one-sided joint limit at the output. | `end_stop_hits`, `end_stop_impact_speed` |
+
+Closed-form checks (all in `tests/physics/test_drive_options.py`):
+
+* a stepper holding a horizontal arm settles at `asin(m g L / (N T)) / (p N) + m g L / k`
+  (agrees to 0.1 %); a load above `N T` loses a multiple of 4 full steps;
+* breakaway friction raises reversal lost motion from about `2 fc / k` towards `2 fs / k`,
+  never above;
+* an output encoder brings lost motion on a reversal below 1 % of the backlash and removes
+  gravity windup at a static hold;
+* a motor encoder of `c` counts settles within one quantum `2 pi / (c N)` of the command.
+
+Limits: the stepper model has no detent torque, no electrical time constant (current is
+assumed to follow the microstep command) and no mid-band resonance from the driver; the
+outer loop has no anti-windup, so a long saturated move can overshoot.

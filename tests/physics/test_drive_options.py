@@ -1,0 +1,131 @@
+"""Optional drive-train physics against closed-form references.
+
+Same analytic model as test_engine_analytic.py: point mass m = 1 kg on a massless arm of
+L = 0.30 m, gearbox ratio 20, motor peak torque 2 N*m, gearbox stiffness 2000 N*m/rad.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from motionproof.model import MechanicalModel
+from motionproof.simulation.tasks import PointToPoint, Reversal, StaticHold
+from tests.conftest import ARM_LENGTH, ARM_MASS, SINGLE_XML, single_joint_dict
+
+G = 9.81
+LOAD = ARM_MASS * G * ARM_LENGTH  # N*m with the arm horizontal
+RATIO, PEAK, STIFFNESS, POLE_PAIRS = 20.0, 2.0, 2000.0, 50
+REVERSAL = Reversal(target={"j": 0.3}, joint="j", excursion=0.2, move_time=0.8, settle=1.0)
+
+
+@pytest.fixture
+def drive(tmp_path: Path):  # type: ignore[no-untyped-def]
+    def make(gravity: bool = True, drive: dict[str, Any] | None = None,
+             controller: dict[str, Any] | None = None, **gearbox: Any) -> MechanicalModel:
+        (tmp_path / "single.xml").write_text(SINGLE_XML, encoding="utf-8")
+        raw = single_joint_dict(**gearbox)
+        raw["drives"]["j"].update(drive or {})
+        raw["drives"]["j"]["controller"].update(controller or {})
+        if not gravity:
+            raw["simulation"]["gravity"] = [0.0, 0.0, 0.0]
+        return MechanicalModel.from_dict(raw, tmp_path)
+
+    return make
+
+
+def test_defaults_leave_existing_results_unchanged(drive) -> None:  # type: ignore[no-untyped-def]
+    """Explicit defaults (motor sensor, no Stribeck, no stops) give bit-identical results."""
+    plain = drive(gravity=False, drive={"friction": 0.4}, backlash=0.006).simulate(REVERSAL)
+    explicit = drive(gravity=False, drive={"friction": 0.4, "static_friction": 0.4},
+                     controller={"kind": "servo", "feedback": "motor"},
+                     backlash=0.006).simulate(REVERSAL)
+    assert plain.metrics == explicit.metrics
+    assert "steps_lost" not in plain.metrics and "end_stop_hits" not in plain.metrics
+
+
+def test_stepper_holds_at_its_load_angle(drive) -> None:  # type: ignore[no-untyped-def]
+    """Open-loop stepper holding a horizontal arm: N T sin(p N e) = m g L.
+
+    The rotor lags by e = asin(mgL / (N T)) / (p N) and the gearbox winds up by mgL / k.
+    """
+    res = drive(controller={"kind": "stepper"}).simulate(StaticHold(pose={"j": 0.0},
+                                                                     duration=1.0))
+    assert res.valid
+    lag = math.asin(LOAD / (RATIO * PEAK)) / (POLE_PAIRS * RATIO)
+    expected = lag + LOAD / STIFFNESS
+    assert res.measurements[-1]["angle_error"]["j"] == pytest.approx(expected, rel=1e-3)
+    assert res.metrics["steps_lost"] == 0.0
+    # the load is picked up suddenly at t = 0, so the peak overshoots the static load angle,
+    # but stays well inside pull-out (1.0)
+    load_angle = math.asin(LOAD / (RATIO * PEAK)) / (0.5 * math.pi)
+    assert load_angle < res.metrics["stepper_load_angle_peak"] < 0.5
+
+
+def test_overloaded_stepper_loses_whole_electrical_cycles(drive) -> None:  # type: ignore[no-untyped-def]
+    """A load above the pull-out torque N T makes the rotor slip in steps of 4 full steps."""
+    payload = 1.5 * RATIO * PEAK / (G * ARM_LENGTH)
+    res = drive(controller={"kind": "stepper"}).simulate(
+        StaticHold(pose={"j": 0.0}, duration=0.8, payload_mass=payload))
+    assert res.valid
+    assert res.metrics["steps_lost"] >= 4 and res.metrics["steps_lost"] % 4 == 0
+    assert res.metrics["stepper_load_angle_peak"] > 1.0
+
+
+def test_stribeck_breakaway_traps_more_windup(drive) -> None:  # type: ignore[no-untyped-def]
+    """With breakaway friction fs > fc the output sticks at a deflection up to fs / k, so lost
+    motion grows from about 2 fc / k towards 2 fs / k, never beyond."""
+    fc, fs = 0.4, 0.8
+    coulomb = drive(gravity=False, drive={"friction": fc}).simulate(REVERSAL)
+    stribeck = drive(gravity=False, drive={"friction": fc, "static_friction": fs}
+                     ).simulate(REVERSAL)
+    assert coulomb.valid and stribeck.valid
+    assert stribeck.metrics["lost_motion"] > 1.3 * coulomb.metrics["lost_motion"]
+    assert stribeck.metrics["lost_motion"] <= 2 * fs / STIFFNESS + 2e-5
+
+
+def test_end_stop_limits_travel(drive) -> None:  # type: ignore[no-untyped-def]
+    res = drive(drive={"limits": [-0.5, 0.2]}).simulate(
+        PointToPoint(start={"j": 0.0}, target={"j": 0.4}, duration=0.5))
+    assert res.valid
+    assert res.measurements[-1]["output"]["j"] == pytest.approx(0.2, abs=5e-4)
+    assert res.metrics["end_stop_hits"] >= 1
+    assert res.metrics["end_stop_impact_speed"] > 0
+
+
+def test_end_stop_limits_must_be_ordered(drive) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(ValueError, match="lower < upper"):
+        drive(drive={"limits": [0.2, -0.5]})
+
+
+def test_output_encoder_closes_the_loop_around_backlash(drive) -> None:  # type: ignore[no-untyped-def]
+    """Motor sensor: lost motion is at least the backlash. Output sensor (dual loop): the outer
+    loop trims the set point until the output reads the command, from either side."""
+    backlash = 0.01
+    motor = drive(gravity=False, drive={"friction": 0.4}, backlash=backlash).simulate(REVERSAL)
+    output = drive(gravity=False, drive={"friction": 0.4}, controller={"feedback": "output"},
+                   backlash=backlash).simulate(REVERSAL)
+    assert motor.metrics["lost_motion"] >= backlash
+    assert output.metrics["lost_motion"] < 0.01 * backlash
+
+
+def test_output_encoder_removes_gravity_windup(drive) -> None:  # type: ignore[no-untyped-def]
+    """Under a steady load the motor-sensed drive sags by b/2 + mgL/k; the output-sensed one
+    does not."""
+    res = drive(controller={"feedback": "output"}, backlash=0.01).simulate(
+        StaticHold(pose={"j": 0.0}, duration=2.0))
+    assert abs(res.measurements[-1]["angle_error"]["j"]) < 1e-5
+
+
+def test_encoder_resolution_bounds_the_settled_error(drive) -> None:  # type: ignore[no-untyped-def]
+    """A motor encoder of c counts per motor revolution resolves 2 pi / (c N) at the output:
+    the rotor settles within one quantum of the command, not exactly on it."""
+    counts = 200
+    quantum = 2 * math.pi / (counts * RATIO)
+    res = drive(gravity=False, controller={"encoder_counts": counts}).simulate(
+        StaticHold(pose={"j": 0.3}, duration=1.0))
+    err = abs(res.measurements[-1]["motor"]["j"] - 0.3)
+    assert 1e-6 < err <= quantum

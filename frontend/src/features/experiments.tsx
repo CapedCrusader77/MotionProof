@@ -132,7 +132,7 @@ export function BuilderScreen() {
               <p className="small muted">Changing the task clears the constraints, because the available metrics differ per task.</p></div>}
             {step === 5 && <div className="col">
               <div className="row center wrap"><span className="muted">Add a constraint on:</span>
-                {(task ? TASK_METRICS[task.type] : []).filter((k) => metrics.includes(k)).map((k) => <button key={k} className="btn small" onClick={() => addConstraint(k)}><Plus />{metricLabel(k)}</button>)}
+                {(task ? [...TASK_METRICS[task.type], "steps_lost", "end_stop_hits"] : []).filter((k) => metrics.includes(k)).map((k) => <button key={k} className="btn small" onClick={() => addConstraint(k)}><Plus />{metricLabel(k)}</button>)}
                 <select style={{ width: 210 }} value="" onChange={(e) => { if (e.target.value) addConstraint(e.target.value); }} aria-label="Other metric">
                   <option value="">Other metric…</option>{metrics.map((k) => <option key={k} value={k}>{metricLabel(k)}</option>)}</select></div>
               {constraints.length === 0 ? <Empty title="No constraints">A constraint turns a measured quantity into a pass/fail requirement. Each new limit starts at the nominal result; set it to your actual requirement.</Empty> : (
