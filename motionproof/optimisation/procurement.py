@@ -154,7 +154,7 @@ def combo_spec(spec: MechanicalModelSpec, combo: dict[str, PartOption],
                         raise ValueError(f"drive field {'.'.join(path)} is set by more than "
                                          f"one option ({owner[path]} and {slot}/{opt.name})")
                     owner[path] = f"{slot}/{opt.name}"
-                _merge(data["drives"][joint], patch)
+                merge_patch(data["drives"][joint], patch)
         out = MechanicalModelSpec.model_validate(data)
     return out
 
@@ -166,10 +166,11 @@ def _leaves(d: dict[str, Any], prefix: tuple[str, ...]) -> list[tuple[str, ...]]
     return out
 
 
-def _merge(base: dict[str, Any], patch: dict[str, Any]) -> None:
+def merge_patch(base: dict[str, Any], patch: dict[str, Any]) -> None:
+    """Merge ``patch`` into ``base`` in place: nested dicts merge, other values replace."""
     for k, v in patch.items():
         if isinstance(v, dict) and isinstance(base.get(k), dict):
-            _merge(base[k], v)
+            merge_patch(base[k], v)
         else:
             base[k] = v
 

@@ -26,7 +26,8 @@
   the stepper shows a lightly damped magnetic resonance and starts losing steps between 4 and
   5 kg of payload held horizontal (synthetic design, assumed values).
 * `motionproof model simulate MODEL TASK`: run one task on the nominal design from the command
-  line; prints the metrics and, for a frequency response, a Bode table (`--json` for scripts).
+  line; prints the metrics and, for a frequency response, a Bode table (`--json` for scripts;
+  `--drives PATCH` for a what-if without changing the model file).
 * Failure categories for the new metrics: step loss, end stop, thermal, dynamics.
 * Clearer metric names in the web app ("end-effector error max", "FRF bandwidth").
 * New operating condition `supply_voltage_scale` (for example a sagging battery): experiments

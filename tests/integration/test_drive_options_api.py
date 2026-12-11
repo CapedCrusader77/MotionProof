@@ -141,3 +141,30 @@ def test_readiness_says_which_drive_settings_are_ignored() -> None:
     text = " | ".join(m for _, m in drive_findings("j", odd))
     assert "raised to it" in text and "supply voltage" in text
     assert "needs the winding resistance" in text and "uses no encoder" in text
+
+
+def test_cli_model_simulate_what_if_drives(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import json
+
+    from typer.testing import CliRunner
+
+    from motionproof.cli.main import app
+    from motionproof.reference.nema17_arm import write_reference_project
+
+    model = write_reference_project(tmp_path / "ref")
+    before = model.read_text(encoding="utf-8")
+    task = tmp_path / "task.json"
+    task.write_text(json.dumps({"type": "reversal", "target": {"shoulder": 1.5708},
+                                "joint": "shoulder", "payload_mass": 0.2}), encoding="utf-8")
+    patch = tmp_path / "patch.yaml"
+    patch.write_text("shoulder: {controller: {kind: stepper, microsteps: 16}}\n",
+                     encoding="utf-8")
+    res = CliRunner().invoke(app, ["model", "simulate", str(model), str(task), "--json",
+                                   "--drives", str(patch)])
+    assert res.exit_code == 0, res.output
+    assert "steps_lost" in json.loads(res.output)["metrics"]
+    assert model.read_text(encoding="utf-8") == before  # a what-if changes no file
+    patch.write_text("elbow: {friction: 0.1}\n", encoding="utf-8")
+    bad = CliRunner().invoke(app, ["model", "simulate", str(model), str(task),
+                                   "--drives", str(patch)])
+    assert bad.exit_code != 0
