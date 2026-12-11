@@ -281,5 +281,5 @@ export interface Procurement {
   reproduce: { motionproof: string; seed: number; scenarios: number; model: string; model_sha256: string };
   method: string;
   config?: { samples: number; seed: number; slots: Record<string, { name: string; cost: number; scales: Record<string, number>;
-    distributions: Record<string, { type: string; low?: number; high?: number }>; measurements?: string | null }[]> };
+    distributions: Record<string, { type: string; low?: number; high?: number }>; measurements?: string | null; drives?: Record<string, Record<string, unknown>> }[]> };
 }

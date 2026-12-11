@@ -27,6 +27,11 @@
   line; prints the metrics and, for a frequency response, a Bode table (`--json` for scripts).
 * Failure categories for the new metrics: step loss, end stop, thermal, dynamics.
 * Clearer metric names in the web app ("end-effector error max", "FRF bandwidth").
+* Parts choice options can change the drive train as well as tolerances (`drives`: a patch
+  merged into the drive, for example `{shoulder: {controller: {feedback: output}}}`), so an
+  output encoder or a different motor competes with tighter parts on the same scenarios. The
+  web app's catalogue editor offers "+ output encoder" and "stepper instead" per option. Two
+  options may not set the same drive field.
 * What-if runs: "Run task" on the Mechanical model screen simulates the parameters on screen
   without saving them (`POST /tasks` takes optional `drives`), and keeps the previous run for
   comparison: previous values under each result and dashed previous traces and Bode lines.

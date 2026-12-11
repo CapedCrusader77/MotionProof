@@ -59,7 +59,20 @@ slots:
       cost: 38
       scales: {s1_backlash_sp: 0.6}   # narrower spread about the same centre
       measurements: batch.csv          # optional: a measured batch replaces the assumption
+  sensor:
+    - name: motor encoder only
+      cost: 0
+    - name: add an output encoder
+      cost: 15
+      drives:                      # merged into the model's drive train for this joint
+        shoulder: {controller: {feedback: output, encoder_counts: 4096}}
 ```
+
+`drives` lets parts other than toleranced ones compete on the same scenarios: an output
+encoder, a stronger motor (`motor: {...}`), a stepper instead of a servo
+(`controller: {kind: stepper}`), a lubricant with less breakaway friction
+(`static_friction`). Each option's patch is merged into the named joint's drive; two options
+may not set the same field. See [dynamic simulation](dynamic-simulation.md#optional-drive-physics).
 
 Optional keys: `model` (path of a `model.yaml`; default: the reference elbow) and
 `experiment` (task and constraints; default: the reversal experiment of the demo, whose

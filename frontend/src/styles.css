@@ -591,3 +591,4 @@ details.fold { border-top: 1px solid var(--border); padding-top: 6px; }
 details.fold > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 4px 0 8px; user-select: none; }
 details.fold > summary:hover { color: var(--text); }
 details.fold[open] > summary { color: var(--text); font-weight: 600; }
+.drive-pick { width: auto; max-width: 240px; font-size: 12px; padding: 2px 6px; }
