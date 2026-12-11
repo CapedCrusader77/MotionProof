@@ -174,9 +174,16 @@ s   = gap − clip(gap, −b/2, +b/2)       engaged deflection (zero inside the 
   torque-speed curve. Lost motion is therefore not corrected, as with a stepper or a motor-side
   encoder.
 * Joints that are not driven are locked with a zero-width range.
+* Optional, off by default (existing results unchanged): breakaway friction with a Stribeck
+  fall and load-dependent bearing friction; an open-loop stepper (load angle, step loss,
+  cogging, microsteps, current lag through L/R); an output encoder whose integrating outer loop
+  (with anti-windup) trims the motor set point; encoder resolution; end stops; back EMF, winding
+  current, copper loss and steady temperature rise. Each is checked against a closed form in
+  `tests/physics/test_drive_options.py`; see [dynamic simulation](dynamic-simulation.md#optional-drive-physics).
 
-Five tasks exist: point-to-point, reversal, static hold, repeated cycles and workspace sweep.
-Each uses a quintic trajectory. Metrics include:
+Six tasks exist: point-to-point, reversal, static hold, repeated cycles, workspace sweep and
+frequency response (stepped sine; gain, phase, bandwidth). The first five use quintic
+trajectories. Metrics include:
 
 * end-effector error and direction-dependent error;
 * lost motion;
