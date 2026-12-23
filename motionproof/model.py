@@ -12,6 +12,7 @@ import mujoco
 import yaml
 from pydantic import ValidationError
 
+from motionproof.core.files import write_atomic
 from motionproof.core.schema import MechanicalModelSpec
 from motionproof.manufacturing.variants import Variant, nominal_values, resolve_variant
 from motionproof.simulation.engine import Engine, SimResult, apply_axes
@@ -109,8 +110,7 @@ class MechanicalModel:
     def save(self) -> Path:
         path = self.directory / "model.yaml"
         data = self.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
-        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-        return path
+        return write_atomic(path, yaml.safe_dump(data, sort_keys=False))
 
     # ------------------------------------------------------------------ identity
 

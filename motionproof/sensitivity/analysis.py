@@ -202,7 +202,9 @@ def analyse(names: list[str], x: np.ndarray, metrics: dict[str, np.ndarray],
     """Sample-based sensitivity of one metric from experiment results."""
     if metric not in metrics:
         raise KeyError(f"metric {metric!r} not available; choose from {sorted(metrics)}")
-    y = metrics[metric]
+    y = np.asarray(metrics[metric], dtype=float)
+    finite = np.isfinite(y)
+    x, y = x[finite], y[finite]
     return {
         "metric": metric, "scenarios": int(len(y)),
         "rank_correlation": {"method": "Spearman rank correlation, Fisher-z 95% interval",

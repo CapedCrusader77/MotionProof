@@ -16,6 +16,7 @@ import numpy as np
 import yaml
 
 from motionproof.cad.importers import detect_format, import_file, safe_name
+from motionproof.core.files import write_atomic
 from motionproof.core.schema import Confidence, JointAxis, MechanicalModelSpec
 from motionproof.core.transforms import quat_to_matrix
 from motionproof.core.units import length_factor
@@ -156,17 +157,20 @@ def apply_mechanism(model: MechanicalModel, request: Any,
     inv_path = model.geometry_dir / "inventory.json"
     before = inv_path.read_text(encoding="utf-8")
     try:
-        path.write_text(xml, encoding="utf-8")
-        inv_path.write_text(json.dumps(inventory, indent=1), encoding="utf-8")
+        # building the same mechanism again leaves its file alone: experiments replay from it
+        if not path.is_file() or path.read_text(encoding="utf-8") != xml:
+            write_atomic(path, xml)
+        write_atomic(inv_path, json.dumps(inventory, indent=1))
         return save(raw)
     except Exception:
-        inv_path.write_text(before, encoding="utf-8")
+        write_atomic(inv_path, before)
         raise
 
 
 def build_mechanism(store: Store, model_id: str, request: Any) -> MechanicalModel:
-    model = apply_mechanism(load_model(store, model_id), request,
-                            lambda raw: save_spec(store, model_id, raw))
+    with _editing(store, model_id):
+        model = apply_mechanism(load_model(store, model_id), request,
+                                lambda raw: save_spec(store, model_id, raw))
     store.audit("model.mechanism", {"id": model_id, "bodies": [b.id for b in request.bodies]})
     return model
 
@@ -219,6 +223,18 @@ def as_made(model: MechanicalModel, values: dict[str, float], magnify: float = 1
         _SOLIDS.release()
 
 
+_EDITING: dict[Path, threading.RLock] = {}
+_EDITING_LOCK = threading.Lock()
+
+
+def _editing(store: Store, model_id: str) -> threading.RLock:
+    """One lock per model: an edit reads the file, changes it and writes it back, and two at the
+    same time would lose one of the changes. Requests are served by several threads."""
+    directory = Path(store.model(model_id)["directory"]).resolve()
+    with _EDITING_LOCK:
+        return _EDITING.setdefault(directory, threading.RLock())
+
+
 def load_model(store: Store, model_id: str) -> MechanicalModel:
     return MechanicalModel.load(Path(store.model(model_id)["directory"]))
 
@@ -226,13 +242,14 @@ def load_model(store: Store, model_id: str) -> MechanicalModel:
 def save_spec(store: Store, model_id: str, raw: dict[str, Any]) -> MechanicalModel:
     """Validate and persist an edited specification (the previous file is kept as .bak)."""
     directory = Path(store.model(model_id)["directory"])
-    model = MechanicalModel.from_dict(raw, directory)  # validates, compiles dynamics
-    if model.mj_model is not None and model.spec.drives:
-        _ = model.engine  # checks joint and end-effector references
-    path = directory / "model.yaml"
-    if path.exists():
-        shutil.copy2(path, directory / "model.yaml.bak")
-    model.save()
+    with _editing(store, model_id):
+        model = MechanicalModel.from_dict(raw, directory)  # validates, compiles dynamics
+        if model.mj_model is not None and model.spec.drives:
+            _ = model.engine  # checks joint and end-effector references
+        path = directory / "model.yaml"
+        if path.exists():
+            shutil.copy2(path, directory / "model.yaml.bak")
+        model.save()
     store.audit("model.update", {"id": model_id, "fingerprint": model.fingerprint})
     return model
 
@@ -477,8 +494,9 @@ def variant_detail(model: MechanicalModel, values: dict[str, float]) -> dict[str
 
 
 def edit_spec(store: Store, model_id: str, mutate: Any) -> MechanicalModel:
-    model = load_model(store, model_id)
-    raw = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
-    mutate(raw)
-    MechanicalModelSpec.model_validate(raw)
-    return save_spec(store, model_id, raw)
+    with _editing(store, model_id):
+        model = load_model(store, model_id)
+        raw = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+        mutate(raw)
+        MechanicalModelSpec.model_validate(raw)
+        return save_spec(store, model_id, raw)

@@ -33,6 +33,7 @@ from motionproof.calibration.fit import (
     preview_csv,
     read_csv,
 )
+from motionproof.core.files import write_atomic
 from motionproof.core.schema import Feature, Tolerance
 from motionproof.experiments.runner import (
     Experiment,
@@ -165,6 +166,9 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     root.mkdir(parents=True, exist_ok=True)
     # every route sees the signed-in user's own workspace through this stand-in
     store: Store = UserStores(root)  # type: ignore[assignment]
+    for home_dir in (root, *sorted((root / "users").glob("*"))):
+        if (home_dir / "motionproof.db").is_file():
+            Store(home_dir).recover()
     security_cfg = SecurityConfig.from_env()
     jobs = JobManager(workers=1, max_per_user=security_cfg.max_jobs_per_user)
     app = FastAPI(title="MotionProof", version=motionproof.__version__,
@@ -250,6 +254,13 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     def project_delete(project_id: str, confirm: str = Query(...)) -> dict[str, Any]:
         if confirm != project_id:
             raise HTTPException(400, "confirm must equal the project id")
+        mine = {project_id} | {row["id"] for rows in (
+            store.models(project_id), store.experiments(project_id),
+            store.artifacts(project_id=project_id)) for row in rows}
+        busy = [j for j in jobs.active() if j["subject"] in mine]
+        if busy:
+            raise HTTPException(409, f"a job ({busy[0]['kind'].replace('_', ' ')}) is still "
+                                     "running in this project; stop it or wait for it first")
         store.delete_project(project_id)
         return {"deleted": project_id}
 
@@ -415,7 +426,10 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     @app.delete(f"{API}/tolerances/{{tolerance_id}}")
     def tolerance_delete(tolerance_id: str, model_id: str) -> dict[str, Any]:
         def mutate(raw: dict[str, Any]) -> None:
+            before = len(raw.get("tolerances", []))
             raw["tolerances"] = [t for t in raw.get("tolerances", []) if t["id"] != tolerance_id]
+            if len(raw["tolerances"]) == before:
+                raise NotFound(f"tolerance {tolerance_id!r} not found")
             # what the tolerance does to a solid belongs to it and goes with it
             raw["geometry_effects"] = [e for e in raw.get("geometry_effects", [])
                                        if e["tolerance"] != tolerance_id]
@@ -636,8 +650,7 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             else:
                 out = alloc.compare_specs(model, cfg, body.variants or {}, body.samples,
                                                body.seed)
-            (exp.directory / f"{body.kind}.json").write_text(json.dumps(out, default=float),
-                                                             encoding="utf-8")
+            write_atomic(exp.directory / f"{body.kind}.json", json.dumps(out, default=float))
             return {"kind": body.kind, "status": out.get("status", "completed")}
         return jobs.submit(body.kind, experiment_id, work)
 
@@ -690,7 +703,7 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         def work(_progress: Any, _cancel: Any) -> dict[str, Any]:
             result = calibrate(model, body.config, cal, hold)
             result["model_fingerprint"] = model.fingerprint
-            out_path.write_text(json.dumps(result), encoding="utf-8")
+            write_atomic(out_path, json.dumps(result))
             return {"status": "completed"}
         return jobs.submit("calibration", body.model_id, work)
 

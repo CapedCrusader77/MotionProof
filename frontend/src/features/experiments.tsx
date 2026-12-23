@@ -240,6 +240,7 @@ export function MonitorScreen() {
               </div>
               {p?.job?.error && <Alert kind="bad">The run failed: {p.job.error}</Alert>}
               {p?.status === "cancelled" && <Alert kind="info">Cancelled after {done} scenarios. Completed scenarios are stored; Resume continues from scenario {done + 1}.</Alert>}
+              {p?.status === "interrupted" && <Alert kind="warn">The server stopped while this experiment was running. {done} of {total} scenarios are stored; {done < total ? `Resume continues from scenario ${done + 1}.` : "all of them finished."}</Alert>}
               <p className="small faint" style={{ marginTop: 8 }}>Progress is read from the backend job and the stored results file. One worker runs at a time.</p>
             </Panel>
             <Load state={exp}>{(e) => (

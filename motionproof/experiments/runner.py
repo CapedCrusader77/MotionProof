@@ -27,6 +27,7 @@ import scipy
 from pydantic import BaseModel, ConfigDict, Field
 
 import motionproof
+from motionproof.core.files import write_atomic
 from motionproof.core.schema import Distribution, MechanicalModelSpec
 from motionproof.model import MechanicalModel
 from motionproof.simulation.tasks import Task, _Task
@@ -260,7 +261,7 @@ class Experiment:
             "versions": versions(),
         }
         out.mkdir(parents=True, exist_ok=True)
-        (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+        write_atomic(out / "manifest.json", json.dumps(manifest, indent=1))
         return cls(out, manifest)
 
     @classmethod
@@ -284,18 +285,23 @@ class Experiment:
         return dict(zip(self.names, self.manifest["design"]["values"][index], strict=True))
 
     def results(self) -> list[dict[str, Any]]:
+        return self._read()[0]
+
+    def _read(self) -> tuple[list[dict[str, Any]], bool]:
+        """(stored results, whether the file ends cleanly after them)."""
         if not self.results_path.exists():
-            return []
+            return [], True
         out = []
         with self.results_path.open(encoding="utf-8") as f:
             for line in f:
-                line = line.strip()
-                if line:
+                if line.strip():
                     try:
                         out.append(json.loads(line))
                     except json.JSONDecodeError:
-                        break  # truncated final line from an interrupted run
-        return out
+                        return out, False  # truncated final line from an interrupted run
+                    if not line.endswith("\n"):
+                        return out, False  # complete, but the next record would join it
+        return out, True
 
     def model(self) -> MechanicalModel:
         """Rebuild the model exactly as snapshotted (not as the model file is today)."""
@@ -318,12 +324,9 @@ class Experiment:
             raise ExperimentError(
                 "the model differs from the one this experiment was created with; results of "
                 "different model revisions must not be mixed - create a new experiment")
-        done = self.results()
-        # drop a possibly truncated tail so the file only holds complete records
-        if self.results_path.exists():
-            with self.results_path.open("w", encoding="utf-8") as f:
-                for r in done:
-                    f.write(json.dumps(r) + "\n")
+        done, clean = self._read()
+        if not clean:  # drop the truncated tail so the file only holds complete records
+            write_atomic(self.results_path, "".join(json.dumps(r) + "\n" for r in done))
         counts = {"passed": sum(r["passed"] for r in done),
                   "failed": sum((not r["passed"]) and r["valid"] for r in done),
                   "invalid": sum(not r["valid"] for r in done)}

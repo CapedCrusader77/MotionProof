@@ -218,9 +218,10 @@ def serve(host: str = "127.0.0.1", port: int = 8000, home: HomeOpt = None,
             console.print("[bold yellow]Registration is open: anyone who can reach this server "
                           "can create an account. Use --production or "
                           "MOTIONPROOF_REGISTRATION=closed.[/]")
+    server = create_app(home)  # before the demo starts: it marks what a crash left running
     if cfg.local:
         _seed_demo_in_background(home)
-    uvicorn.run(create_app(home), host=host, port=port, log_level="info",
+    uvicorn.run(server, host=host, port=port, log_level="info",
                 server_header=False, proxy_headers=production,
                 forwarded_allow_ips=trusted_proxies if production else None)
 
@@ -588,7 +589,6 @@ def experiment_run(experiment_file: Path, home: HomeOpt = None,
                             "cores, at most 4; small runs always use one)")] = None) -> None:
     """Run an experiment defined in YAML (keys: model, plus the experiment configuration)."""
     from motionproof.experiments.runner import Experiment, ExperimentConfig
-    from motionproof.statistics.robustness import summarise
 
     raw = yaml.safe_load(experiment_file.read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or "model" not in raw:
@@ -609,17 +609,52 @@ def experiment_run(experiment_file: Path, home: HomeOpt = None,
     store.register_experiment(eid, pid, mid, config.name, directory)
     console.print(f"experiment [bold]{eid}[/bold]: {exp.total} scenarios "
                   f"({config.sampling.method}, seed {config.sampling.seed})")
-    with console.status("running") as status:
-        out = exp.run(model, workers=workers, progress=lambda p: status.update(
-            f"{p['done']}/{p['total']}  passed {p['passed']}  failed {p['failed']}  "
-            f"invalid {p['invalid']}"))
+    _run_and_record(store, eid, exp, workers)
+
+
+def _run_and_record(store: Any, eid: str, exp: Any, workers: int | None) -> None:
+    """Run (or finish) an experiment with a progress line, then store and print its result."""
+    try:
+        with console.status("running") as status:
+            out = exp.run(workers=workers, progress=lambda p: status.update(
+                f"{p['done']}/{p['total']}  passed {p['passed']}  failed {p['failed']}  "
+                f"invalid {p['invalid']}"))
+    except KeyboardInterrupt:
+        store.update_experiment(eid, "interrupted")
+        console.print(f"stopped after {len(exp.results())} of {exp.total} scenarios; continue with "
+                      f"[bold]motionproof experiment resume {eid}[/bold]")
+        raise typer.Exit(130) from None
+    from motionproof.statistics.robustness import summarise
+
     summary = summarise(exp.manifest, exp.results())
     store.update_experiment(eid, out["status"], {
         "scenarios": summary["scenarios"], "all_constraints": summary["all_constraints"],
         "failure_categories": summary["failure_categories"]})
     _print_summary(summary)
-    console.print(f"stored in {directory}  ({out['elapsed']:.1f} s)")
+    console.print(f"stored in {exp.directory}  ({out['elapsed']:.1f} s)")
     raise typer.Exit(1 if summary["scenarios"]["failed"] else 0)
+
+
+@experiment_app.command("resume")
+@guard
+def experiment_resume(experiment: str, home: HomeOpt = None,
+                      workers: Annotated[int | None, typer.Option(
+                          min=1, help="Worker processes (default: half the CPU cores, at most 4)"
+                          )] = None) -> None:
+    """Continue an experiment that was stopped, from its last stored scenario."""
+    from motionproof.experiments.runner import Experiment
+    from motionproof.statistics.robustness import summarise
+
+    store = Store(home)
+    exp = Experiment.open(store.experiment(experiment)["directory"])
+    done = len(exp.results())
+    if done >= exp.total:
+        console.print(f"{experiment} is complete: {done} scenarios")
+        _print_summary(summarise(exp.manifest, exp.results()))
+        return
+    console.print(f"{experiment}: {done} of {exp.total} scenarios stored, "
+                  f"{exp.total - done} to run")
+    _run_and_record(store, experiment, exp, workers)
 
 
 def _print_summary(summary: dict[str, Any]) -> None:
