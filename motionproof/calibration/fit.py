@@ -69,6 +69,9 @@ class CalibrationConfig(BaseModel):
     time_column: str = "time"
     time_unit: str = "s"
     signals: dict[str, ColumnMap]
+    joint: str | None = Field(
+        default=None, description="joint the signals were recorded on (None = the joint the task "
+                                  "is about: the one it names, or the first that moves)")
     parameters: list[FitParameter] = Field(min_length=1)
     holdout_fraction: float = Field(default=0.3, gt=0, lt=0.9,
                                     description="used only when no separate holdout file")
@@ -150,7 +153,11 @@ def _simulate(model: MechanicalModel, config: CalibrationConfig,
     res = model.engine.run(variant, config.task, keep_trace=True, trace_points=4000)
     if not res.valid:
         return None
-    return {k: np.asarray(v) for k, v in res.trace.items()}
+    if config.joint is None or len(model.spec.drives) == 1:
+        return {k: np.asarray(v) for k, v in res.trace.items()}
+    mine = f"@{config.joint}"
+    return {k.removesuffix(mine): np.asarray(v) for k, v in res.trace.items()
+            if k == "t" or k.endswith(mine)}
 
 
 def _predict(trace: dict[str, np.ndarray], ds: Dataset, signal: str) -> np.ndarray:
@@ -171,6 +178,9 @@ def calibrate(model: MechanicalModel, config: CalibrationConfig, calibration: Da
               holdout: Dataset | None = None) -> dict[str, Any]:
     """Least-squares estimate of the selected parameters, assessed on separate data."""
     split: Literal["separate_recording", "same_recording_tail"]
+    if config.joint is not None and config.joint not in model.spec.drives:
+        raise CalibrationError(f"the signals are of joint {config.joint!r}, which has no drive; "
+                               f"driven joints: {sorted(model.spec.drives)}")
     if holdout is None:
         n_cal = int(round(len(calibration.time) * (1 - config.holdout_fraction)))
         mask = np.arange(len(calibration.time)) < n_cal

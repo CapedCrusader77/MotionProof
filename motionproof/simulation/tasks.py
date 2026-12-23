@@ -112,6 +112,7 @@ class Plan:
     sines: list[Sine] = field(default_factory=list)
     sine_joint: int = 0
     sine_amplitude: float = 0.0
+    focus: int = 0  # the joint the task is about: traced first, and whose lost motion is reported
 
     def add(self, dt: float, pose: Pose, label: str | None = None) -> None:
         t = (self.times[-1] if self.times else 0.0) + (dt if self.times else 0.0)
@@ -148,7 +149,6 @@ class Plan:
         qd = [(b - a) * rate for a, b in zip(q0, q1, strict=True)]
         return q, qd
 
-
     def _sine(self, t: float) -> tuple[list[float], list[float]]:
         seg = self.sines[bisect.bisect_right([s.t0 for s in self.sines], t) - 1]
         w = 2.0 * math.pi * seg.freq
@@ -180,6 +180,7 @@ def build_plan(task: _Task, joints: list[str]) -> Plan:
     elif isinstance(task, Reversal):
         if task.joint not in joints:
             raise KeyError(f"reversal joint {task.joint!r} is not a driven joint")
+        plan.focus = joints.index(task.joint)
         centre = task.target.get(task.joint, 0.0)
         below = {**task.target, task.joint: centre - task.excursion}
         above = {**task.target, task.joint: centre + task.excursion}
@@ -222,8 +223,12 @@ def build_plan(task: _Task, joints: list[str]) -> Plan:
             t = plan.sines[-1].t1
         plan.add(t - task.pre_settle, task.pose)
         plan.add(0.2, task.pose, "end")
-        plan.sine_joint = joints.index(task.joint)
+        plan.sine_joint = plan.focus = joints.index(task.joint)
         plan.sine_amplitude = task.amplitude
     else:
         raise TypeError(f"unsupported task {type(task).__name__}")
+    if not isinstance(task, Reversal | FrequencyResponse):
+        # no joint named: the first one that moves
+        plan.focus = next((i for i in range(len(joints))
+                           if len({pose[i] for pose in plan.poses}) > 1), 0)
     return plan

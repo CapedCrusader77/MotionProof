@@ -30,6 +30,7 @@ from typing import Any
 
 import mujoco
 import numpy as np
+from scipy import linalg
 
 from motionproof.core.schema import MechanicalModelSpec
 from motionproof.core.transforms import (
@@ -60,6 +61,8 @@ STICK_SPEED = 1e-3  # rad/s: below this an output whose net torque is within fri
 STEP_LIMIT = 1.5
 STEP_TARGET = 0.75
 MAX_REFINEMENT = 100
+JOINT_TRACE = ("q_cmd", "q_motor", "q_out", "w_out", "acc_out", "tau_motor", "tau_out",
+               "tau_available", "tracking_error")
 
 
 class SimulationError(RuntimeError):
@@ -217,8 +220,11 @@ class _Drive:
         self.last_load_angle = 0.0  # field - rotor, electrical rad, wrapped
         self.k_outer = ctl.outer_bandwidth if ctl.outer_bandwidth is not None else w / 5.0
         self.trim = 0.0  # set-point correction from the output loop, rad
-        self.sum_tau2 = 0.0  # shaft torque squared, summed over steps (electrical model)
+        self.sum_tau2 = 0.0  # shaft torque squared, summed over steps
         self.tau_peak = 0.0
+        self.saturated = 0  # steps at the torque limit
+        self.max_acc = 0.0
+        self.trace: dict[str, list[float]] = {}
         # load-dependent bearing friction from the joint's radial reaction force
         self.bearing_arm = jv.bearing_friction_arm  # per variant: a tolerance can drive it
         self.body = int(model.jnt_bodyid[self.jid])
@@ -386,7 +392,45 @@ class Engine:
                 mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, n)])))
             for n in self.driven
         ]
+        if len(drives) > 1:
+            self._couple(model, plan, drives)
         return model, data, drives
+
+    def _couple(self, model: mujoco.MjModel, plan: Plan, drives: list[_Drive]) -> None:
+        """Joints in series: raise each drive's ``mode_step`` to that of the coupled system.
+
+        Seen from one joint, the links behind it are not rigidly attached but sit on the next
+        gearbox, so a light link between two joints swings far faster than its joint's own
+        inertia says. The modes of all rotors and links together tell, at every pose of the task.
+        """
+        n, nv, dt = len(drives), model.nv, float(model.opt.timestep)
+        held = {int(model.jnt_dofadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j)])
+                for j in self.spec.held_joints}
+        dofs = [i for i in range(nv) if i not in held]
+        at = [n + dofs.index(d.dadr) for d in drives]
+        inertia = np.zeros((n + len(dofs),) * 2)
+        spring, damper = np.zeros_like(inertia), np.zeros_like(inertia)
+        for i, d in enumerate(drives):
+            inertia[i, i] = d.j_rotor
+            pair = np.ix_((i, at[i]), (i, at[i]))
+            spring[pair] += d.k * np.array([[1.0, -1.0], [-1.0, 1.0]])
+            damper[pair] += d.c * np.array([[1.0, -1.0], [-1.0, 1.0]])
+        data, full = mujoco.MjData(model), np.zeros((nv, nv))
+        for joint, value in self.spec.held_joints.items():
+            jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, joint)
+            data.qpos[model.jnt_qposadr[jid]] = value
+        for pose in {tuple(p) for p in plan.poses}:
+            for d, q in zip(drives, pose, strict=True):
+                data.qpos[d.qadr] = q
+            mujoco.mj_forward(model, data)
+            mujoco.mj_fullM(model, data, full)
+            inertia[n:, n:] = full[np.ix_(dofs, dofs)]
+            for matrix, step in ((spring, lambda v: math.sqrt(max(v, 0.0)) * dt),
+                                 (damper, lambda v: v * dt)):
+                values, modes = linalg.eigh(matrix, inertia)
+                mode = np.abs(modes[:, -1])
+                worst = drives[int(np.argmax([mode[i] + mode[at[i]] for i in range(n)]))]
+                worst.mode_step = max(worst.mode_step, step(float(values[-1])))
 
     def _run(self, variant: Variant, plan: Plan, payload: float, keep_trace: bool,
              trace_points: int = MAX_TRACE) -> SimResult:
@@ -421,15 +465,18 @@ class Engine:
         marks = sorted(plan.measurements)
         mark_idx = 0
         measurements: list[dict[str, Any]] = []
-        trace: dict[str, list[float]] = {k: [] for k in (
-            "t", "q_cmd", "q_motor", "q_out", "w_out", "acc_out", "tau_motor", "tau_out",
-            "tau_available", "tracking_error", "ee_error")} if keep_trace else {}
-        primary = drives[0]
+        # the columns follow the joint the task is about; with several drives every joint gets its
+        # own columns next to them, named "column@joint" (see _joined_trace)
+        focus = drives[plan.focus]
+        trace: dict[str, list[float]] = {"t": [], "ee_error": []} if keep_trace else {}
+        if keep_trace:
+            for d in drives:
+                d.trace = {k: [] for k in JOINT_TRACE}
 
         peak_util = peak_speed = 0.0
-        sum_tau2 = sum_err2 = max_err = max_te = 0.0
-        saturated = moving = 0
-        max_vel = max_acc = 0.0
+        sum_err2 = max_err = max_te = 0.0
+        moving = 0
+        max_vel = 0.0
         qfrc = data.qfrc_applied
 
         # stepped sine: full-rate samples of command and output inside each fit window
@@ -518,7 +565,7 @@ class Engine:
                     d.last_load_angle = wrapped
                     d.load_angle_max = max(d.load_angle_max, abs(wrapped))
                     if abs(wrapped) > 0.5 * math.pi:
-                        saturated += 1
+                        d.saturated += 1
                     lag = 0.0
                     if d.motor.winding_inductance is not None:
                         # the current follows the commanded field through L/R: smaller, and
@@ -559,7 +606,7 @@ class Engine:
                         want = d.kp * err + d.kd * (qd_cmd[i] - d.w_r) + tau_c + fric_m
                     tau_m = min(max(want, -avail), avail)
                     if tau_m != want:
-                        saturated += 1
+                        d.saturated += 1
                         # anti-windup: the output loop does not integrate further into a
                         # torque limit the motor is already at
                         if step_trim * (want - tau_m) > 0.0:
@@ -572,10 +619,8 @@ class Engine:
                 rated = d.motor.peak_torque * jv.torque_scale
                 peak_util = max(peak_util, shaft_tau / rated if rated > 0 else math.inf)
                 peak_speed = max(peak_speed, abs(d.w_r) * d.n / d.motor.max_speed)
-                sum_tau2 += shaft_tau * shaft_tau
-                if d.motor.electrical:
-                    d.sum_tau2 += shaft_tau * shaft_tau
-                    d.tau_peak = max(d.tau_peak, shaft_tau)
+                d.sum_tau2 += shaft_tau * shaft_tau
+                d.tau_peak = max(d.tau_peak, shaft_tau)
                 e_out = q_cmd[i] - th_o
                 max_te = max(max_te, abs(gap))
                 if qd_cmd[i] != 0.0:
@@ -583,21 +628,23 @@ class Engine:
                     sum_err2 += e_out * e_out
                     max_err = max(max_err, abs(e_out))
                 max_vel = max(max_vel, abs(w_o))
-                if i == 0 and keep_trace and step % stride == 0:
-                    ref = self.reference_ee(dict(zip(self.driven, q_cmd, strict=True)))
-                    trace["t"].append(t)
-                    trace["q_cmd"].append(q_cmd[0])
-                    trace["q_motor"].append(d.th_r)
-                    trace["q_out"].append(th_o)
-                    trace["w_out"].append(w_o)
-                    trace["acc_out"].append(float(data.qacc[d.dadr]))
-                    trace["tau_motor"].append(tau_m / d.n)
-                    trace["tau_out"].append(tau_out)
-                    trace["tau_available"].append(avail / d.n)
-                    trace["tracking_error"].append(e_out)
-                    trace["ee_error"].append(float(np.linalg.norm(self._ee(data) - ref)))
+                if keep_trace and step % stride == 0:
+                    col = d.trace
+                    col["q_cmd"].append(q_cmd[i])
+                    col["q_motor"].append(d.th_r)
+                    col["q_out"].append(th_o)
+                    col["w_out"].append(w_o)
+                    col["acc_out"].append(float(data.qacc[d.dadr]))
+                    col["tau_motor"].append(tau_m / d.n)
+                    col["tau_out"].append(tau_out)
+                    col["tau_available"].append(avail / d.n)
+                    col["tracking_error"].append(e_out)
                     if d.stepper:
-                        trace.setdefault("load_angle", []).append(d.last_load_angle)
+                        col.setdefault("load_angle", []).append(d.last_load_angle)
+            if keep_trace and step % stride == 0:
+                ref = self.reference_ee(dict(zip(self.driven, q_cmd, strict=True)))
+                trace["t"].append(t)
+                trace["ee_error"].append(float(np.linalg.norm(self._ee(data) - ref)))
 
             while mark_idx < len(marks) and t >= marks[mark_idx][0] - 0.5 * dt:
                 label = marks[mark_idx][1]
@@ -618,27 +665,30 @@ class Engine:
                 mark_idx += 1
 
             mujoco.mj_step(model, data)
-            max_acc = max(max_acc, abs(float(data.qacc[primary.dadr])))
-            if not (math.isfinite(float(data.qpos[primary.qadr]))
-                    and math.isfinite(primary.th_r)):
-                return SimResult(False, {}, measurements, trace,
-                                 f"non-finite state at t = {t:.4f} s")
+            for d in drives:
+                d.max_acc = max(d.max_acc, abs(float(data.qacc[d.dadr])))
+                if not (math.isfinite(float(data.qpos[d.qadr])) and math.isfinite(d.th_r)):
+                    return SimResult(False, {}, measurements, _joined_trace(trace, drives, focus),
+                                     f"non-finite state of {d.name!r} at t = {t:.4f} s")
+        trace = _joined_trace(trace, drives, focus)
         if data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number:
             return SimResult(False, {}, measurements, trace, "MuJoCo reported unstable qacc")
 
-        total = (n_steps + 1) * len(drives)
-        metrics = self._metrics(variant, measurements, primary)
-        cont = primary.motor.continuous_torque * primary.jv.torque_scale
+        steps = n_steps + 1
+        metrics = self._metrics(variant, measurements, focus)
+        # with several motors these are the values of the one that is worst off
         metrics.update({
             "torque_utilisation_peak": peak_util,
-            "torque_rms_ratio": math.sqrt(sum_tau2 / total) / cont,
+            "torque_rms_ratio": max(_ratio(math.sqrt(d.sum_tau2 / steps),
+                                           d.motor.continuous_torque * d.jv.torque_scale)
+                                    for d in drives),
             "motor_speed_ratio_peak": peak_speed,
-            "saturated_fraction": saturated / total,
+            "saturated_fraction": max(d.saturated for d in drives) / steps,
             "tracking_error_max": max_err,
             "tracking_error_rms": math.sqrt(sum_err2 / moving) if moving else 0.0,
             "transmission_deflection_max": max_te,
             "output_velocity_max": max_vel,
-            "output_acceleration_max": max_acc,
+            "output_acceleration_max": max(d.max_acc for d in drives),
             "task_duration": plan.duration,
         })
         steppers = [d for d in drives if d.stepper]
@@ -652,7 +702,6 @@ class Engine:
         electric = [d for d in drives if d.motor.electrical]
         if electric:
             # winding current from the torque constant; copper loss I^2 R averaged over the task
-            steps = n_steps + 1
             metrics["current_peak"] = max(d.tau_peak / (d.motor.torque_constant or 1.0)
                                           for d in electric)
             losses = [(d.motor.winding_resistance or 0.0) * d.sum_tau2 / steps
@@ -678,7 +727,7 @@ class Engine:
         return SimResult(True, metrics, measurements, trace, note)
 
     def _metrics(self, variant: Variant, meas: list[dict[str, Any]],
-                 primary: _Drive) -> dict[str, float]:
+                 focus: _Drive) -> dict[str, float]:
         ee_err = np.array([m["ee_error"] for m in meas]) if meas else np.zeros(1)
         ang = np.array([max(abs(v) for v in m["angle_error"].values()) for m in meas]
                        ) if meas else np.zeros(1)
@@ -704,8 +753,8 @@ class Engine:
         for m in meas:
             by_label.setdefault(m["label"], []).append(m)
         if "approach_up" in by_label and "approach_down" in by_label:
-            up = by_label["approach_up"][-1]["output"][primary.name]
-            down = by_label["approach_down"][-1]["output"][primary.name]
+            up = by_label["approach_up"][-1]["output"][focus.name]
+            down = by_label["approach_down"][-1]["output"][focus.name]
             out["lost_motion"] = abs(down - up)
             out["direction_error_ee"] = float(np.linalg.norm(
                 np.array(by_label["approach_down"][-1]["ee"])
@@ -723,6 +772,21 @@ class Engine:
             out["min_fit_clearance"] = min(f.clearance for f in variant.fits)
             out["max_fit_interference"] = max(-f.clearance for f in variant.fits)
         return out
+
+
+def _ratio(value: float, limit: float) -> float:
+    return value / limit if limit > 0 else math.inf
+
+
+def _joined_trace(trace: dict[str, list[float]], drives: list[_Drive], focus: _Drive
+                  ) -> dict[str, list[float]]:
+    """The columns of the joint the task is about; with several joints, those of each as well."""
+    if not trace:
+        return trace
+    out = {"t": trace["t"], **focus.trace, "ee_error": trace["ee_error"]}
+    if len(drives) > 1:
+        out |= {f"{k}@{d.name}": v for d in drives for k, v in d.trace.items()}
+    return out
 
 
 def _frequency_response(plan: Plan, fit_t: list[list[float]],

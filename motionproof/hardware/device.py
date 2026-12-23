@@ -200,6 +200,7 @@ class SimulatedDevice(Device):
     def _generate(self, test: HardwareTest) -> None:
         variant = self.model.nominal_variant()
         jv = variant.joints[test.joint]
+        self.ratio = self.model.spec.drives[test.joint].gearbox.ratio
         variant.joints[test.joint] = with_parameters(jv, self.truth)
         res = self.model.engine.run(variant, test.task(), keep_trace=True, trace_points=100_000)
         if not res.valid:
