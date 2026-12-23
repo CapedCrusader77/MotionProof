@@ -95,6 +95,20 @@ def _fmt(v: Any) -> str:
     return f"{v:.4g}" if isinstance(v, float) else str(v)
 
 
+def criteria_table(criteria: list[dict[str, Any]]) -> list[str]:
+    """Markdown table of the acceptance criteria that are checked one by one."""
+    return ["| Criterion | Value | Limit | Met |", "|---|---|---|---|"] + [
+        f"| {c['criterion']} | {c['value']:.3f} | ≤ {c['limit']:g} | "
+        f"{'yes' if c['pass'] else '**no**'} |" for c in criteria]
+
+
+def per_file_table(rows: list[dict[str, Any]]) -> list[str]:
+    """Markdown table of one error row per validation recording."""
+    cols = [k for k in rows[0] if k not in ("file", "n")]
+    return ["| File | " + " | ".join(cols) + " |", "|---" * (len(cols) + 1) + "|"] + [
+        f"| {r['file']} | " + " | ".join(_fmt(r[c]) for c in cols) + " |" for r in rows]
+
+
 def report_md(rec: dict[str, Any]) -> str:
     r = rec["result"]
     info = DATASETS[r["dataset"]]
@@ -108,6 +122,14 @@ def report_md(rec: dict[str, Any]) -> str:
          f"- Scope: {r['scope']}", ""]
     if r.get("reason"):
         L += [f"Reason: {r['reason']}", ""]
+    if r.get("headline"):
+        L += [f"Result: {r['headline']}", ""]
+    if r.get("details"):
+        L += [f"- {line}" for line in r["details"]] + [""]
+    if r.get("criteria"):
+        L += ["## Acceptance criteria", "", *criteria_table(r["criteria"]), ""]
+    if r.get("per_file_validation"):
+        L += ["## Validation files", "", *per_file_table(r["per_file_validation"]), ""]
 
     def metric_rows(name: str, m: dict[str, Any]) -> None:
         if "model" in m and "baseline" in m:

@@ -10,6 +10,7 @@ models are fitted by functions that receive identification trials only.
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from scipy.signal import savgol_filter
 
 from motionproof.external_validation.adapters import ADAPTERS
 from motionproof.external_validation.adapters.kuka_kr300 import KukaKR300
+from motionproof.external_validation.adapters.stuttgart_cycloid import operating_point
 from motionproof.external_validation.experiments.protocols import PROTOCOLS
 from motionproof.external_validation.metrics.errors import (
     by_group,
@@ -27,6 +29,7 @@ from motionproof.external_validation.metrics.errors import (
     residual_histogram,
     thin,
 )
+from motionproof.external_validation.provenance import store
 from motionproof.external_validation.provenance.store import evidence
 from motionproof.external_validation.schemas.trial import SchemaError, Signal, Trial, align
 
@@ -1111,7 +1114,262 @@ def validate_compact_backlash(root: Path) -> dict[str, Any]:
     return out
 
 
+# ---- X13 cycloidal-drive transmission error -------------------------------------------------
+
+CYC_KMAX = 120          # integer orders 1..120 (cycles per input revolution), fixed by protocol
+CYC_ORDERS = 30
+CYC_STEP = 1e-3         # rad, uniform grid for the order-selection spectrum
+CYC_CHUNK = 100_000     # rows per block, to bound memory on the 45 MB recordings
+CYC_RTOL = 1e-12        # eigenvalue cut-off of the scaled normal matrix
+CYC_FILES = {"identification": 224, "validation": 19}  # published split; the protocol uses all
+CYC_B1 = ("c0", "c1_load", "c2_temp", "b_half", "v_windup")
+
+
+def _cyc_arrays(root: Path, rel: str) -> tuple[np.ndarray, np.ndarray]:
+    """theta and theta_TE of one recording. The parsed values are cached next to the raw
+    files (never in them) as .npy, so the passes below parse each CSV once. The cache name
+    holds the raw file's size and modification time, so a replaced file is parsed again."""
+    a = ADAPTERS["stuttgart-cycloid"]
+    st = (a.raw(root) / rel).stat()
+    cache = (store.dataset_dir(root, a.key) / "cache"
+             / f"{rel.replace('/', '__')}.{st.st_size}-{st.st_mtime_ns}.npy")
+    if cache.exists():
+        arr = np.load(cache)
+    else:
+        tr = a.load(root, rel)
+        arr = np.column_stack([tr.signals["theta"].values, tr.signals["theta_TE"].values])
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache.with_name(f"{cache.name}.{os.getpid()}.part")
+        with tmp.open("wb") as fh:  # renamed when complete: an interrupted run leaves no half file
+            np.save(fh, arr)
+        tmp.replace(cache)
+    return arr[:, 0], arr[:, 1]
+
+
+def _cyc_design(u: np.ndarray, op: tuple[float, float, float],
+                orders: list[int] | None) -> np.ndarray:
+    """Columns of B1 (c0, c1 L, c2 Tc, b/2 sign(w), v w), then for each order k
+    sin, cos, L sin, L cos. L = load / 1000 N*m, Tc = T - 40 degC."""
+    tau, w, temp = op
+    load = tau / 1000.0
+    cols = [np.ones_like(u), np.full_like(u, load), np.full_like(u, temp - 40.0),
+            np.full_like(u, math.copysign(1.0, w)), np.full_like(u, w)]
+    for k in orders or []:
+        s, c = np.sin(k * u), np.cos(k * u)
+        cols += [s, c, load * s, load * c]
+    return np.column_stack(cols)
+
+
+def _cyc_normal(root: Path, rels: list[str], orders: list[int] | None
+                ) -> tuple[np.ndarray, np.ndarray]:
+    """Normal equations with every file weighted equally (each file's squared residuals divided
+    by its sample count)."""
+    n = len(CYC_B1) + 4 * len(orders or [])
+    a, b = np.zeros((n, n)), np.zeros(n)
+    for rel in rels:
+        u, y = _cyc_arrays(root, rel)
+        op, wgt = operating_point(rel), 1.0 / len(u)
+        for s in range(0, len(u), CYC_CHUNK):
+            x = _cyc_design(u[s:s + CYC_CHUNK], op, orders)
+            a += wgt * (x.T @ x)
+            b += wgt * (x.T @ y[s:s + CYC_CHUNK])
+    return a, b
+
+
+def _cyc_solve(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
+    """Least-squares solution of column-scaled normal equations. The condition number is that
+    of the scaled design matrix (the square root of the normal matrix's), as elsewhere here."""
+    d = np.diag(a)
+    s = np.where(d > 0, 1.0 / np.sqrt(np.where(d > 0, d, 1.0)), 0.0)
+    a_s = a * np.outer(s, s)
+    beta = s * (np.linalg.pinv(a_s, rtol=CYC_RTOL, hermitian=True) @ (s * b))
+    ev = np.linalg.eigvalsh(a_s)
+    return beta, {"condition_number_scaled": math.sqrt(ev[-1] / ev[0]) if ev[0] > 0 else None,
+                  "rank": int(np.sum(ev > CYC_RTOL * ev[-1])), "columns": len(d)}
+
+
+def _cyc_orders(root: Path, ident: list[str], beta1: np.ndarray) -> list[int]:
+    """The 30 orders with the largest mean amplitude among the zero-load identification
+    recordings after removing B1, restricted to at least 2 periods over the shortest
+    identification recording. Each spectrum is scaled to amplitude (rad), so a long recording
+    does not count for more than a short one."""
+    spec, count = np.zeros(CYC_KMAX + 1), 0
+    for rel in ident:
+        op = operating_point(rel)
+        if abs(op[0]) > 0.1:
+            continue
+        u, y = _cyc_arrays(root, rel)
+        order = np.argsort(u)
+        u, y = u[order], y[order]
+        res = y - _cyc_design(u, op, None) @ beta1
+        grid = np.arange(u[0], u[-1], CYC_STEP)
+        if len(grid) < 64:
+            continue
+        g = np.interp(grid, u, res)
+        win = np.hanning(len(g))
+        amp = 2.0 * np.abs(np.fft.rfft((g - g.mean()) * win)) / win.sum()
+        k = np.fft.rfftfreq(len(g), d=CYC_STEP) * 2 * math.pi
+        spec += np.interp(np.arange(CYC_KMAX + 1), k, amp)
+        count += 1
+    if count == 0:
+        raise SchemaError("no zero-load identification recording to choose the orders from")
+    spec /= count
+    spec[0] = 0
+    span = min(float(np.ptp(_cyc_arrays(root, r)[0])) for r in ident)
+    if span <= 0:
+        raise SchemaError("an identification recording covers no input rotation")
+    spec[: int(math.ceil(2 * 2 * math.pi / span))] = 0
+    return sorted(int(i) for i in np.argsort(spec)[::-1][:CYC_ORDERS] if spec[i] > 0)
+
+
+def _cyc_file(root: Path, rel: str, orders: list[int], beta1: np.ndarray, beta: np.ndarray,
+              mean: float) -> dict[str, Any]:
+    u, y = _cyc_arrays(root, rel)
+    op = operating_point(rel)
+    sse = {"m": 0.0, "b0": 0.0, "b1": 0.0}
+    sae = mx = bias = 0.0
+    for s in range(0, len(u), CYC_CHUNK):
+        uu, yy = u[s:s + CYC_CHUNK], y[s:s + CYC_CHUNK]
+        rm = yy - _cyc_design(uu, op, orders) @ beta
+        r1 = yy - _cyc_design(uu, op, None) @ beta1
+        sse["m"] += float(rm @ rm)
+        sse["b1"] += float(r1 @ r1)
+        sse["b0"] += float(np.sum((yy - mean) ** 2))
+        sae += float(np.sum(np.abs(rm)))
+        bias += float(np.sum(rm))
+        mx = max(mx, float(np.max(np.abs(rm))))
+    n = len(u)
+    sst = float(np.sum((y - y.mean()) ** 2))
+    r = {k: math.sqrt(v / n) for k, v in sse.items()}
+    return {"file": rel, "n": n, "tau_load_Nm": op[0], "theta_dot_rad_s": op[1],
+            "T_degC": op[2], "rmse_model": r["m"], "rmse_b0": r["b0"], "rmse_b1": r["b1"],
+            "mae_model": sae / n, "max_abs_model": mx, "mean_error_model": bias / n,
+            "r2_model": 1 - sse["m"] / sst if sst > 0 else None,
+            "ratio_to_b0": r["m"] / r["b0"], "ratio_to_b1": r["m"] / r["b1"]}
+
+
+def _cyc_group(rows: list[dict[str, Any]], key: str, limits: tuple[float, float], unit: str
+               ) -> dict[str, dict[str, float]]:
+    """Mean errors of the files in three bands of one operating-point value (magnitude)."""
+    lo, hi = limits
+    bands = [(f"< {lo:g} {unit}", 0.0, lo), (f"{lo:g} to {hi:g} {unit}", lo, hi),
+             (f">= {hi:g} {unit}", hi, math.inf)]
+    out: dict[str, dict[str, float]] = {}
+    for name, a, b in bands:
+        sel = [r for r in rows if a <= abs(r[key]) < b]
+        if sel:
+            out[name] = {"files": len(sel)} | {
+                f"mean_{m}": float(np.mean([r[m] for r in sel]))
+                for m in ("rmse_model", "mean_error_model", "ratio_to_b0", "ratio_to_b1")}
+    return out
+
+
+def _cyc_plot(root: Path, rel: str, orders: list[int], beta: np.ndarray) -> dict[str, Any]:
+    """Measured and predicted over the first input revolution of one recording. Thinning a
+    whole recording to plot size would alias the higher orders into false slow waves."""
+    u, y = _cyc_arrays(root, rel)
+    sel = np.abs(u - u[0]) <= 2 * math.pi
+    u, y = u[sel], y[sel]
+    p = _cyc_design(u, operating_point(rel), orders) @ beta
+    return dict(zip(("x", "measured", "predicted"), thin(u, y, p), strict=True)) | {
+        "x_label": "theta (rad), first input revolution", "y_label": "theta_TE (rad)",
+        "trial": rel}
+
+
+def validate_cycloidal_te(root: Path, pid: str = "cycloidal-te") -> dict[str, Any]:
+    out = _base(pid)
+    have = ADAPTERS["stuttgart-cycloid"].available(root)
+    sets = {role: [r for r in have if r.startswith(f"{role}/")] for role in CYC_FILES}
+    ident, valid = sets["identification"], sets["validation"]
+    if not ident and not valid:
+        return _not_imported(pid, "stuttgart-cycloid")
+    if any(len(sets[role]) != n for role, n in CYC_FILES.items()):
+        # a verdict on part of the published split would not be the protocol's verdict
+        return out | {"status": "NOT RUN", "reason": "incomplete import: " + ", ".join(
+            f"{len(sets[role])} of {n} {role} files" for role, n in CYC_FILES.items())
+            + "; the protocol uses all of them. 'motionproof external import "
+              "stuttgart-cycloid' continues where it stopped"}
+    check_disjoint(ident, valid)
+    # B1 and the pooled identification mean (B0)
+    beta1, fit1 = _cyc_solve(*_cyc_normal(root, ident, None))
+    tot, n_tot = 0.0, 0
+    for rel in ident:
+        _, y = _cyc_arrays(root, rel)
+        tot, n_tot = tot + float(y.sum()), n_tot + len(y)
+    mean = tot / n_tot
+    orders = _cyc_orders(root, ident, beta1)
+    beta, fit = _cyc_solve(*_cyc_normal(root, ident, orders))
+    rows_i = [_cyc_file(root, r, orders, beta1, beta, mean) for r in ident]
+    rows_v = [_cyc_file(root, r, orders, beta1, beta, mean) for r in valid]
+    mean_i = float(np.mean([r["rmse_model"] for r in rows_i]))
+    mean_v = float(np.mean([r["rmse_model"] for r in rows_v]))
+    criteria = [{"criterion": text, "value": v, "limit": lim, "pass": v <= lim}
+                for text, v, lim in (
+        ("1. mean of RMSE(M)/RMSE(B0) over the validation files",
+         float(np.mean([r["ratio_to_b0"] for r in rows_v])), 0.5),
+        ("2. largest RMSE(M)/RMSE(B0) of any validation file",
+         float(np.max([r["ratio_to_b0"] for r in rows_v])), 0.8),
+        ("3. mean of RMSE(M)/RMSE(B1) over the validation files",
+         float(np.mean([r["ratio_to_b1"] for r in rows_v])), 0.8),
+        ("4. mean validation RMSE(M) / mean identification RMSE(M)", mean_v / mean_i, 1.5))]
+    failed = [str(c["criterion"])[0] for c in criteria if not c["pass"]]
+    periodic = beta[len(CYC_B1):].reshape(-1, 4)
+    out["details"] = [
+        "Protocol docs/x13-cycloidal-protocol.md (88cc558) was committed before any data file "
+        "was opened. Files were downloaded and checksum-checked first.",
+        "B1 fit (identification): " + "; ".join(
+            f"{n} {v:.3e}" for n, v in zip(CYC_B1, beta1, strict=True)) + ".",
+        f"{len(orders)} orders chosen: {orders}."
+        + ("" if len(orders) == CYC_ORDERS else f" Fewer than {CYC_ORDERS} qualified."),
+        "OLS has no parameter bounds; none is at a bound.",
+        f"Pooled identification mean (B0): {mean:.3e} rad."]
+    if fit["rank"] < fit["columns"]:
+        out["details"].append(f"The model's design is rank deficient ({fit['rank']} of "
+                              f"{fit['columns']} columns); the minimum-norm fit is used.")
+    out |= {
+        "status": _status(not failed),
+        "headline": "validation RMSE model/constant {:.3f} mean, {:.3f} worst file; "
+                    "model/static {:.3f}; validation/identification {:.2f}".format(
+                        *(c["value"] for c in criteria))
+                    + (f"; criteri{'on' if len(failed) == 1 else 'a'} {', '.join(failed)} not met"
+                       if failed else ""),
+        "criteria": criteria, "orders": orders,
+        "fit": fit | {"harmonics": len(orders),
+                      "parameters": dict(zip(CYC_B1, map(float, beta), strict=False)),
+                      "b1_alone": fit1 | {"parameters": dict(zip(CYC_B1, map(float, beta1),
+                                                                 strict=True))}},
+        "periodic_terms": [{"order": k} | dict(zip(("sin", "cos", "sin_load", "cos_load"),
+                                                   map(float, p), strict=True))
+                           for k, p in zip(orders, periodic, strict=True)],
+        "files_used": ident + valid,
+        "identification_trials": ident, "validation_trials": valid,
+        "mean_rmse": {"identification": mean_i, "validation": mean_v},
+        "per_file_validation": rows_v,
+        "validation_by_load": _cyc_group(rows_v, "tau_load_Nm", (300, 600), "N*m"),
+        "validation_by_speed": _cyc_group(rows_v, "theta_dot_rad_s", (0.05, 0.1), "rad/s"),
+        "validation_by_temperature": _cyc_group(rows_v, "T_degC", (30, 40), "degC"),
+        "plot": _cyc_plot(root, valid[len(valid) // 2], orders, beta),
+        "evidence": [evidence("EXTERNAL_CALIBRATION", "stuttgart-cycloid", r, "identification",
+                              "fitted B1 and periodic terms") for r in ident]
+                    + [evidence("EXTERNAL_VALIDATION", "stuttgart-cycloid", r, "validation",
+                                "holdout comparison of predicted and measured theta_TE")
+                       for r in valid],
+        "transformations": ["none: theta_TE compared at the published samples",
+                            "operating point read from the file name; units (N*m, rad/s, degC) "
+                            "as the protocol states them, not converted",
+                            "orders chosen from the zero-load identification spectrum only "
+                            "(uniform theta grid, step 1e-3 rad, Hann window, scaled to "
+                            "amplitude)",
+                            "per-file equal weight in the fit; B0 is the pooled sample mean"],
+        "limitations": ["A cycloidal reducer on a test stand: no evidence about the reference "
+                        "planetary gearbox or about the step from part tolerances to motion.",
+                        "Transmission error is wider than backlash; backlash is not measured "
+                        "directly."]}
+    return out
+
+
 VALIDATIONS: dict[str, Callable[[Path], dict[str, Any]]] = {
+    "cycloidal-te": validate_cycloidal_te,
     "transmission-error": validate_transmission_error,
     "transmission-error-v2": lambda root: validate_transmission_error(
         root, "transmission-error-v2", min_periods=2.0),

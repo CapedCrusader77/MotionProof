@@ -1,6 +1,7 @@
 # External datasets
 
-All four datasets were inspected file by file before the adapters were written. Citations and
+The datasets were inspected file by file before their adapters were written, except the
+cycloidal-drive data (DaRUS-4454), whose files stay unopened until X13 is run. Citations and
 licences are reproduced in every run record and report. Keep them when you publish results.
 
 ## NVIDIA Anchor-Lab
@@ -41,6 +42,28 @@ licences are reproduced in every run record and report. Keep them when you publi
 * Integrity: MD5 per file from the DaRUS API, verified at import (original CSV format).
 * Split: published `identification/` and `validation/` folders for axes 2 and 3. Axis 1 has
   identification files only and is not used.
+
+## Stuttgart cycloidal-drive transmission error (DaRUS-4454)
+
+* Source: https://darus.uni-stuttgart.de/dataset.xhtml?persistentId=doi:10.18419/DARUS-4454,
+  version 1.0.
+* Licence: CC BY 4.0.
+* Citation: C. J. E. Bauer, "Replication Data for: Modeling Load-, Velocity-, and
+  Temperature-Dependent Transmission Errors of Cycloidal Drives for Industrial Robots Using
+  Fourier Series", DaRUS, V1, 2025, doi:10.18419/DARUS-4454. Supplement to C. Bauer, V. Kamm,
+  M. Dzubba, L. Steinle, A. Lechler, A. Verl, IEEE ICIT 2025,
+  doi:10.1109/ICIT63637.2025.10965256.
+* System: a cycloidal drive for industrial robots on an experimental setup.
+* Format: one file per measurement, columns `theta` (input-side position, rad) and `theta_TE`
+  (transmission error, rad). The operating point is in the file name: load torque (N·m), input
+  speed (rad/s) and lubricant temperature (°C).
+* Size: 243 files, 1.48 GB (224 identification, 19 validation). Importing continues where an
+  interrupted import stopped. The first run also writes a parsed copy to
+  `external_data/stuttgart-cycloid/cache/`, which can be deleted at any time.
+* Integrity: MD5 per file from the DaRUS API, verified at import (original CSV format).
+* Split: the published `identification/` and `validation/` folders, whole recordings. X13 needs
+  all 243 files and reports NOT RUN otherwise.
+* Used by X13 ([protocol](x13-cycloidal-protocol.md)), which has not been run.
 
 ## NIST UR5 accuracy degradation
 

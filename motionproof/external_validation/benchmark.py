@@ -1,4 +1,4 @@
-"""External experimental benchmark suite X1..X7 (separate from synthetic benchmarks A..N).
+"""External experimental benchmark suite, X1 onwards (separate from synthetic benchmarks A..N).
 
 Statuses: PASS, FAIL, NOT RUN, INCOMPATIBLE DATA, INSUFFICIENT DATA. A benchmark passes only
 when its pre-registered acceptance criterion holds; failures are reported in full.
@@ -15,7 +15,7 @@ import motionproof
 from motionproof.external_validation.datasets.registry import ADAPTER_VERSION, DATASETS
 from motionproof.external_validation.experiments.protocols import PROTOCOLS, SUPERSEDED
 from motionproof.external_validation.experiments.runs import run
-from motionproof.external_validation.reports.record import list_runs, save
+from motionproof.external_validation.reports.record import criteria_table, list_runs, save
 
 # protocols that spread their own work over processes: run in this process, not in a worker
 _PARALLEL_INSIDE = {"so101-joints", "g1-arm-servo", "g1-arm-servo-v2", "g1-leg-servo"}
@@ -79,7 +79,9 @@ def write_results(records: list[dict[str, Any]], path: Path,
          "trials were downloaded. X11 v1, a blind test of the same servo model on the "
          "Unitree G1 arm (committed in 4c15035 before any G1 file was downloaded), failed on "
          "the shoulder pitch; X11 (v2) adds gravity sag and is not blind. X12 is a blind test "
-         "of X11 v2 on the G1 legs, committed (d79dd36) before any leg file was downloaded.",
+         "of X11 v2 on the G1 legs, committed (d79dd36) before any leg file was downloaded. "
+         "The X13 protocol was committed (88cc558) before any of its data files was opened; "
+         "they had been downloaded and checksum-checked by then.",
          "",
          "| ID | Validation | System | Status | Headline | Run |", "|---|---|---|---|---|---|"]
     for rec in records:
@@ -98,6 +100,8 @@ def write_results(records: list[dict[str, Any]], path: Path,
         if r.get("headline"):
             L.append(f"- Result: {r['headline']}")
         L += [f"- {line}" for line in r.get("details", [])]
+        if r.get("criteria"):
+            L += ["", *criteria_table(r["criteria"])]
         rows = []
         if "metrics" in r:
             rows.append(("all", r))

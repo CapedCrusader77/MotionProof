@@ -43,10 +43,10 @@ export function useAnalysis<R>(experimentId: string | null, name: string) {
   const cancel = () => { if (jobId) void api.cancelJob(jobId); };
   return { result: file.data?.result ?? null, loading: file.loading, job, busy: isActive(job), start, cancel };
 }
-export function JobLine({ job, onCancel }: { job: ReturnType<typeof useJob>; onCancel: () => void }) {
+export function JobLine({ job, onCancel, noun = "evaluations" }: { job: ReturnType<typeof useJob>; onCancel: () => void; noun?: string }) {
   if (!isActive(job)) return null;
   const p = job!.progress;
-  return <div className="row center"><Spinner label={typeof p.done === "number" ? `${p.done} of ${p.total} evaluations${p.best != null ? ` · best ${fmt(Number(p.best))}` : ""}` : "Running"} />
+  return <div className="row center"><Spinner label={typeof p.done === "number" ? `${p.done} of ${p.total} ${noun}${p.best != null ? ` · best ${fmt(Number(p.best))}` : ""}` : "Running"} />
     <button className="btn small" onClick={onCancel}>Cancel</button></div>;
 }
 

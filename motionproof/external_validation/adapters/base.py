@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,17 +32,23 @@ class Adapter:
         raise NotImplementedError
 
     def import_(self, root: Path, groups: list[str] | None = None,
-                progress: Any = None) -> dict[str, Any]:
-        """Download (explicit user action) and verify every file of the selected groups."""
+                progress: Any = None, cancelled: Callable[[], bool] | None = None
+                ) -> dict[str, Any]:
+        """Download (explicit user action) and verify every file of the selected groups.
+
+        ``cancelled`` is asked before each file. Files already imported stay, so a later
+        import continues where this one stopped."""
         files = [f for f in self.remote_files(root) if groups is None or f.group in groups]
         done = []
         for i, f in enumerate(files):
+            if cancelled is not None and cancelled():
+                break
             entry = store.fetch(root, self.key, f.rel, f.url, f.algo, f.expected)
             done.append({"file": f.rel, "group": f.group, **entry})
             if progress:
                 progress(i + 1, len(files), f.rel)
-        return {"dataset": self.key, "files": done, "manifest": str(store.manifest_path(
-            root, self.key))}
+        return {"dataset": self.key, "files": done, "total": len(files),
+                "manifest": str(store.manifest_path(root, self.key))}
 
     def raw(self, root: Path) -> Path:
         return store.dataset_dir(root, self.key) / "raw"

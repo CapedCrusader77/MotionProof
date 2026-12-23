@@ -196,7 +196,7 @@ def test_missing_data_is_not_run_and_tcp_is_insufficient(tmp_path: Path) -> None
     for pid in ("h1-friction", "so101-tracking", "kuka-inverse", "kuka-inverse-v2",
                 "nist-tracking", "nist-tracking-v2", "transmission-error-v4",
                 "transmission-error-axis1", "nist-dynamics", "so101-joints", "g1-arm-servo",
-                "g1-arm-servo-v2", "g1-leg-servo"):
+                "g1-arm-servo-v2", "g1-leg-servo", "cycloidal-te"):
         assert runs.run(pid, tmp_path)["status"] == "NOT RUN"
     assert runs.run("nist-tcp", tmp_path)["status"] == "INSUFFICIENT DATA"
 
@@ -390,3 +390,225 @@ def test_compact_check_is_not_run_without_its_print_files(tmp_path: Path) -> Non
     r = runs.run("compact-sspg-backlash", tmp_path)
     assert r["status"] == "NOT RUN" and r["benchmark"] == "X7"
     assert "motionproof external import compact-sspg" in r["reason"]
+
+
+# ---- X13 cycloidal-drive protocol on fixtures --------------------------------------------
+
+CYC = "stuttgart-cycloid"
+CYC_IDENT = [(tau, w, t) for tau in (-500.0, 0.0, 500.0) for w in (-0.15, -0.05, 0.05, 0.15)
+             for t in (30.0, 45.0)]
+CYC_VALID = [(250.0, 0.1, 36.0), (-375.0, -0.12, 41.0), (125.0, -0.08, 28.0)]
+
+
+def _cyc_write(root: Path, role: str, op: tuple[float, float, float], theta: np.ndarray,
+               te: np.ndarray) -> str:
+    rel = f"{role}/tau_load={op[0]}_theta_dot={op[1]}_T={op[2]}.csv"
+    path = store.dataset_dir(root, CYC) / "raw" / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("theta,theta_TE\n" + "\n".join(
+        f"{a:.9g},{b:.9g}" for a, b in zip(theta, te, strict=True)))
+    _register(root, CYC, rel)
+    return rel
+
+
+def _cyc_te(u: np.ndarray, op: tuple[float, float, float], periodic: float = 1.0) -> np.ndarray:
+    """A drive that is exactly of the protocol's form, with known coefficients."""
+    load, w, tc = op[0] / 1000, op[1], op[2] - 40
+    return (1e-4 + 2e-4 * load + 1e-6 * tc + 5e-5 * np.sign(w) + 3e-4 * w
+            + periodic * ((2e-4 + 1e-4 * load) * np.sin(11 * u) + 1.5e-4 * np.cos(40 * u)))
+
+
+def _cyc_fixture(root: Path, monkeypatch: pytest.MonkeyPatch, periodic: float = 1.0,
+                 validation_scale: float = 1.0) -> None:
+    monkeypatch.setattr(runs, "CYC_FILES", {"identification": len(CYC_IDENT),
+                                            "validation": len(CYC_VALID)})
+    rng = np.random.default_rng(1)
+    for role, ops in (("identification", CYC_IDENT), ("validation", CYC_VALID)):
+        for op in ops:
+            u = np.arange(0.0, 7.0, 4e-3) * np.sign(op[1])
+            te = _cyc_te(u, op, periodic) + rng.normal(0, 2e-6, len(u))
+            _cyc_write(root, role, op, u, te * (validation_scale if role == "validation" else 1))
+
+
+def test_cycloidal_fit_recovers_the_drive_and_predicts_unseen_operating_points(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _cyc_fixture(tmp_path, monkeypatch)
+    r = runs.run("cycloidal-te", tmp_path)
+    assert r["status"] == "PASS" and [c["pass"] for c in r["criteria"]] == [True] * 4
+    p = r["fit"]["parameters"]
+    assert p["c1_load"] == pytest.approx(2e-4, abs=2e-6)
+    assert p["b_half"] == pytest.approx(5e-5, abs=2e-6)
+    assert p["v_windup"] == pytest.approx(3e-4, abs=2e-5)
+    terms = {t["order"]: t for t in r["periodic_terms"]}
+    assert terms[11]["sin"] == pytest.approx(2e-4, abs=2e-6)
+    assert terms[11]["sin_load"] == pytest.approx(1e-4, abs=4e-6)
+    assert terms[40]["cos"] == pytest.approx(1.5e-4, abs=2e-6)
+    assert r["fit"]["rank"] == r["fit"]["columns"] == 5 + 4 * len(r["orders"])
+    # at least 2 periods over the shortest identification recording (7 rad): k >= 4 pi / 7
+    assert min(r["orders"]) >= 2 and len(r["orders"]) == 30
+    # every file's errors, checked against the generating noise
+    assert len(r["per_file_validation"]) == 3
+    assert all(f["rmse_model"] == pytest.approx(2e-6, rel=0.2) and f["r2_model"] > 0.99
+               for f in r["per_file_validation"])
+    assert sum(g["files"] for g in r["validation_by_load"].values()) == 3
+    # the plot stays inside one input revolution, where 120 orders are still resolved
+    assert np.ptp(r["plot"]["x"]) <= 2 * math.pi
+
+
+def test_cycloidal_fit_never_sees_validation_files(tmp_path: Path,
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    _cyc_fixture(tmp_path / "a", monkeypatch)
+    _cyc_fixture(tmp_path / "b", monkeypatch, validation_scale=3.0)
+    a, b = (runs.run("cycloidal-te", tmp_path / d) for d in "ab")
+    assert a["fit"] == b["fit"] and a["orders"] == b["orders"]
+    assert a["periodic_terms"] == b["periodic_terms"]
+    assert b["status"] == "FAIL" and b["headline"].endswith("criteria 1, 4 not met")
+
+
+def test_cycloidal_fails_when_the_periodic_term_is_not_needed(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Load, temperature and dead band explain everything: the protocol calls that a FAIL."""
+    _cyc_fixture(tmp_path, monkeypatch, periodic=0.0)
+    r = runs.run("cycloidal-te", tmp_path)
+    assert [c["pass"] for c in r["criteria"]] == [True, True, False, True]
+    assert r["status"] == "FAIL" and r["headline"].endswith("criterion 3 not met")
+
+
+def test_cycloidal_gives_no_verdict_on_a_partial_import(tmp_path: Path,
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    _cyc_fixture(tmp_path, monkeypatch)
+    raw = store.dataset_dir(tmp_path, CYC) / "raw" / "validation"
+    next(raw.iterdir()).unlink()
+    r = runs.run("cycloidal-te", tmp_path)
+    assert r["status"] == "NOT RUN" and "2 of 3 validation files" in r["reason"]
+    assert "criteria" not in r
+
+
+def test_cycloidal_orders_use_amplitude_not_recording_length(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Order 20 has the larger amplitude but sits in the shorter recording."""
+    rels = []
+    for op, span, k, amp in (((0.0, 0.05, 30.0), 40.0, 10, 1.0e-4),
+                             ((0.0, 0.10, 30.0), 8.0, 20, 1.5e-4)):
+        u = np.arange(0.0, span, 5e-3)
+        rels.append(_cyc_write(tmp_path, "identification", op, u, amp * np.sin(k * u)))
+    monkeypatch.setattr(runs, "CYC_ORDERS", 1)
+    assert runs._cyc_orders(tmp_path, rels, np.zeros(5)) == [20]
+
+
+def test_cycloidal_parse_cache_follows_the_raw_file(tmp_path: Path) -> None:
+    op, u = (0.0, 0.05, 30.0), np.linspace(0, 1, 50)
+    rel = _cyc_write(tmp_path, "identification", op, u, 1e-4 * u)
+    raw = store.dataset_dir(tmp_path, CYC) / "raw" / rel
+    before = raw.read_bytes()
+    first = runs._cyc_arrays(tmp_path, rel)[1]
+    assert np.array_equal(runs._cyc_arrays(tmp_path, rel)[1], first)  # from the cache
+    assert raw.read_bytes() == before
+    _cyc_write(tmp_path, "identification", op, u, 2e-4 * u + 1e-3)
+    assert runs._cyc_arrays(tmp_path, rel)[1][-1] == pytest.approx(1.2e-3)
+    assert not list((store.dataset_dir(tmp_path, CYC) / "cache").glob("*.part"))
+
+
+def test_cycloidal_adapter_reads_names_columns_and_original_files(tmp_path: Path) -> None:
+    from motionproof.external_validation.adapters.stuttgart_cycloid import operating_point
+
+    assert operating_point("validation/tau_load=-812.5_theta_dot=0.1636_T=26.5.csv") == (
+        -812.5, 0.1636, 26.5)
+    with pytest.raises(SchemaError, match="operating point"):
+        operating_point("identification/readme.csv")
+    a = ADAPTERS[CYC]
+    rel = _cyc_write(tmp_path, "validation", (125.0, -0.05, 31.0), np.array([0.0, 0.1]),
+                     np.array([1e-4, 2e-4]))
+    tr = a.load(tmp_path, rel)
+    assert tr.conditions == {"published_role": "validation", "tau_load_Nm": 125.0,
+                             "theta_dot_rad_s": -0.05, "T_degC": 31.0}
+    assert tr.signals["theta_TE"].unit == "rad" and tr.signals["theta"].time_s is None
+    raw = store.dataset_dir(tmp_path, CYC) / "raw"
+    (raw / rel).write_text("theta,q\n0,1\n")
+    with pytest.raises(SchemaError, match="columns"):
+        a.load(tmp_path, rel)
+    names = [("identification", "a"), ("validation", "b"), (None, "read_data.m")]
+    (raw / "_darus_metadata.json").write_text(json.dumps({"data": {"latestVersion": {"files": [
+        {"directoryLabel": d, "dataFile": {"id": i, "filename": f"{n}.tab", "md5": f"m{i}",
+                                           "originalFileName": f"{n}.csv"}}
+        for i, (d, n) in enumerate(names)]}}}))
+    files = a.remote_files(tmp_path)
+    assert [(f.rel, f.algo, f.expected) for f in files] == [
+        ("identification/a.csv", "md5", "m0"), ("validation/b.csv", "md5", "m1")]
+    assert all(f.url.endswith("?format=original") for f in files)
+
+
+def test_criteria_and_headline_reach_the_report_and_the_results_table(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from motionproof.external_validation.benchmark import write_results
+
+    _cyc_fixture(tmp_path, monkeypatch, validation_scale=3.0)
+    rec = record.save(tmp_path, runs.run("cycloidal-te", tmp_path))
+    report = (tmp_path / "runs" / rec["id"] / "report.md").read_text(encoding="utf-8")
+    table = write_results([rec], tmp_path / "out.md").read_text(encoding="utf-8")
+    for text in (report, table):
+        assert rec["result"]["headline"] in text
+        assert "| 1. mean of RMSE(M)/RMSE(B0) over the validation files |" in text
+        assert "| ≤ 0.5 | **no** |" in text
+    assert all(f["file"] in report for f in rec["result"]["per_file_validation"])
+    assert rec["plots"] == ["plot.png"] and len(rec["files"]) == len(CYC_IDENT) + len(CYC_VALID)
+
+
+def test_import_stops_when_cancelled_and_continues_later(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from motionproof.external_validation.adapters.base import RemoteFile
+
+    src = tmp_path / "source"
+    src.mkdir()
+    for n in "abc":
+        (src / n).write_text(n)
+    a = ADAPTERS[CYC]
+    monkeypatch.setattr(type(a), "remote_files", lambda self, root: [
+        RemoteFile(f"validation/{n}", (src / n).as_uri(), None, None, "validation")
+        for n in "abc"])
+    root, seen = tmp_path / "data", []
+    r = a.import_(root, None, lambda i, n, f: seen.append(f), lambda: len(seen) >= 1)
+    assert len(r["files"]) == 1 and r["total"] == 3
+    assert a.available(root) == ["validation/a"]
+    assert len(a.import_(root)["files"]) == 3
+    assert a.available(root) == [f"validation/{n}" for n in "abc"]
+
+
+def test_an_import_started_from_the_web_app_can_be_cancelled(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from motionproof.api.app import create_app
+    from motionproof.external_validation.adapters.base import RemoteFile
+    from tests.conftest import signed_in
+
+    monkeypatch.setenv("MOTIONPROOF_EXTERNAL_DATA", str(tmp_path / "data"))
+    src = tmp_path / "f"
+    src.write_text("x")
+    monkeypatch.setattr(type(ADAPTERS[CYC]), "remote_files", lambda self, root: [
+        RemoteFile(f"validation/{i}", src.as_uri(), None, None, "validation") for i in range(9)])
+    second, go = threading.Event(), threading.Event()
+    fetch = store.fetch
+
+    def gated(root: Path, key: str, rel: str, *a: object) -> dict[str, object]:
+        if rel == "validation/1":       # hold the second file until the job has been cancelled
+            second.set()
+            assert go.wait(30)
+        return fetch(root, key, rel, *a)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(store, "fetch", gated)
+    client = signed_in(TestClient(create_app(tmp_path / "ws")))
+    job = client.post(f"/api/v1/external/datasets/{CYC}/import").json()
+    assert second.wait(30)
+    client.post(f"/api/v1/jobs/{job['id']}/cancel")
+    go.set()
+    for _ in range(300):
+        j = client.get(f"/api/v1/jobs/{job['id']}").json()
+        if j["status"] not in ("queued", "running"):
+            break
+        time.sleep(0.05)
+    assert j["status"] == "cancelled" and j["progress"]["total"] == 9
+    assert ADAPTERS[CYC].available(tmp_path / "data") == ["validation/0", "validation/1"]

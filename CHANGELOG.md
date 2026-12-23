@@ -23,6 +23,16 @@
   1000-assembly simulation result. Recorded with `frontend/tools/record-demo.mjs` and
   assembled by `frontend/tools/demo_gif.py`.
 
+* X13, prepared and **not run**: transmission error of a cycloidal drive at unseen load, speed
+  and temperature (DaRUS-4454). Protocol committed (88cc558) before any data file was opened.
+  Adds the `stuttgart-cycloid` adapter (1.48 GB, MD5-verified) and
+  `motionproof external validate cycloidal-te`, tested on synthetic fixtures only. It gives no
+  verdict on a partial import.
+* External validation: acceptance criteria that are checked one by one, the result line and
+  per-file errors now appear in the run report, the results file, the CLI and the web screen.
+  A dataset import started in the web app shows its progress and can be cancelled; files
+  already imported are kept.
+
 * X12, a blind test: the X11 v2 servo-plus-gravity model, unchanged, on six Unitree G1 leg
   joints, committed (d79dd36) before any leg file was downloaded. PASS on all six: hip pitch
   0.32×, hip roll 0.42×, hip yaw 0.50×, knee 0.23×, ankle pitch 0.21×, ankle roll 0.25×. The

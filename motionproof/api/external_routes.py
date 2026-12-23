@@ -66,7 +66,8 @@ def register(app: FastAPI, jobs: JobManager) -> None:
         def job(update: Callable[[dict[str, Any]], None], cancel: threading.Event
                 ) -> dict[str, Any]:
             return ADAPTERS[key].import_(
-                data_root(), None, lambda i, n, f: update({"done": i, "total": n, "file": f}))
+                data_root(), None, lambda i, n, f: update({"done": i, "total": n, "file": f}),
+                cancel.is_set)
         return jobs.submit("external-import", key, job)
 
     @app.post(f"{API}/validate/{{pid}}", status_code=202)

@@ -30,6 +30,9 @@ robots. Not physical validation of the reference gearbox (benchmark J remains NO
 | Results | X3 PASS; X1 and X4 PASS as non-blind revisions (v4 adds gearbox windup, v2 adds multibody gravity; earlier versions FAIL, on record); X2 FAIL; X5 FAIL (v2, not blind, adds position-loop acceleration lag: J1, J3, J4 pass); X6 INSUFFICIENT DATA; X7 (not blind, added later) FAIL; X8 (blind test of X1 v4 on axis 1) PASS; X9 (blind test of the X4 idea on UR5 currents) FAIL, J6 only; X10 (blind test of X3 on three more SO-101 joints) PASS; X11 v1 (blind test of X3 on four G1 arm joints) FAIL, shoulder pitch only; X11 v2 (adds gravity sag, not blind) PASS; X12 (blind test of X11 v2 on six G1 leg joints) PASS | `EXTERNAL_VALIDATION_RESULTS.md`, `validation/external/runs/` |
 | CLI, API, External validation screen | Done | `motionproof external list/inspect/import/validate/report/runs/benchmark`; `/api/v1/external/*`; E2E route sweep |
 
+Prepared, not run: X13 (cycloidal drive, DaRUS-4454). Protocol committed (88cc558); adapter and
+analysis tested on synthetic fixtures only; needs the 1.48 GB import.
+
 Not done: Anchor-Lab G1 and H1 multi-joint groups; a speed-dependent TE term; a multibody
 KUKA model; per-run TCP data (does not exist in the NIST release).
 
@@ -190,8 +193,8 @@ assembly, the two poses and the design README from `out.zip`.
 * Planar, pin-slot and ball joints cannot be driven; only revolute joints.
 * Only `payload_mass` and `speed_scale` can be varied as operating conditions.
 * Pushed to GitHub. Licence: MIT.
-* CI workflow (Windows and Linux, E2E with bundled Chromium) has never run: there is no remote.
-  Locally the E2E tests ran with the installed Chrome (`MP_E2E_CHANNEL=chrome`) because the
+* CI workflow (Windows and Linux, E2E with bundled Chromium): results on GitHub are not
+  recorded here. Locally the E2E tests ran with the installed Chrome (`MP_E2E_CHANNEL=chrome`) because the
   Playwright Chromium download did not complete on this machine.
 
 ## Known defects and modelling caveats

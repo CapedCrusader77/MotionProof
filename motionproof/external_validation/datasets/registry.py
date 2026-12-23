@@ -79,6 +79,35 @@ DATASETS: dict[str, DatasetInfo] = {
         notes=("Identification and validation recordings are separate files, as published.",
                "Axis 1 has identification recordings only and is not used for validation."),
     ),
+    "stuttgart-cycloid": DatasetInfo(
+        key="stuttgart-cycloid",
+        title="Replication Data for: Modeling Load-, Velocity-, and Temperature-Dependent "
+              "Transmission Errors of Cycloidal Drives for Industrial Robots Using Fourier "
+              "Series",
+        system="Cycloidal drive for industrial robots on an experimental setup",
+        publisher="University of Stuttgart (ISW), DaRUS",
+        url="https://darus.uni-stuttgart.de/dataset.xhtml?persistentId=doi%3A10.18419%2FDARUS-4454",
+        doi="10.18419/DARUS-4454",
+        version="1.0",
+        licence="CC BY 4.0",
+        licence_url="https://creativecommons.org/licenses/by/4.0/",
+        citation="C. J. E. Bauer, \"Replication Data for: Modeling Load-, Velocity-, and "
+                 "Temperature-Dependent Transmission Errors of Cycloidal Drives for Industrial "
+                 "Robots Using Fourier Series\", DaRUS, V1, 2025, doi:10.18419/DARUS-4454 "
+                 "(CC BY 4.0). Supplement to C. Bauer, V. Kamm, M. Dzubba, L. Steinle, A. "
+                 "Lechler, A. Verl, IEEE ICIT 2025, doi:10.1109/ICIT63637.2025.10965256.",
+        measured=("input-side position theta", "transmission error theta_TE"),
+        not_measured=("time stamps (data are in the position domain)", "backlash directly",
+                      "temperature other than one lubricant value per file",
+                      "the load torque and speed other than as the file-name setpoint"),
+        notes=("243 files, 1.48 GB; an interrupted import continues where it stopped.",
+               "One file per measurement; operating point (load, speed, temperature) is in the "
+               "file name.",
+               "The published identification and validation folders are used as the split; "
+               "validation points lie off the identification grid.",
+               "DaRUS serves a converted .tab by default; the original CSV is requested, "
+               "because the published MD5 is of the original."),
+    ),
     "nist-ur5": DatasetInfo(
         key="nist-ur5",
         title="Degradation Measurement of Robot Arm Position Accuracy",

@@ -429,6 +429,32 @@ PROTOCOLS: dict[str, Protocol] = {
         motionproof_components=("transmissions.gears.evaluate_stage (lost motion from mesh "
                                 "clearances, pin position, bearing clearance, runout)",),
         reproduce="motionproof external validate compact-sspg-backlash"),
+    # X13. Full text, committed as docs/x13-cycloidal-protocol.md (88cc558) before any data
+    # file of DARUS-4454 was opened. Files were downloaded and checksum-checked first; no
+    # value had been read. Not changed after that commit.
+    "cycloidal-te": Protocol(
+        id="cycloidal-te", benchmark="X13", dataset="stuttgart-cycloid",
+        title="Cycloidal-drive transmission error at unseen load, speed and temperature "
+              "(DARUS-4454; data opened only after the protocol commit)",
+        system="cycloidal drive for industrial robots on an experimental setup",
+        quantity="theta_TE (rad), as published, at every published sample",
+        identification="all files in identification/ (224 recordings)",
+        validation="all files in validation/ (19 recordings, published split, off the "
+                   "identification grid)",
+        unused="none",
+        baseline="B0: constant equal to the identification mean (pooled samples). B1: c0 + "
+                 "c1 L + c2 Tc + (b/2) sign(w) + v w, with L = load/1000 N*m, Tc = T - 40 degC",
+        model="B1 + sum over 30 orders k (integer cycles per input revolution, 1..120, from the "
+              "mean amplitude spectrum of the zero-load identification files after removing "
+              "B1, at least 2 periods over the shortest identification recording) of "
+              "(a_k + a'_k L) sin(k u) + (c_k + c'_k L) cos(k u); OLS, equal weight per file",
+        acceptance="all of: (1) mean over validation files of RMSE(M)/RMSE(B0) <= 0.5; (2) no "
+                   "file above 0.8; (3) mean of RMSE(M)/RMSE(B1) <= 0.8; (4) mean validation "
+                   "RMSE(M) <= 1.5 x mean identification RMSE(M)",
+        motionproof_components=("simulation.engine drive gap equation: TE(theta) term",
+                                "backlash dead band b/2",
+                                "friction and load windup through drive stiffness"),
+        reproduce="motionproof external validate cycloidal-te"),
 }
 
 # Protocols replaced after running, because the comparison was invalid or a newer version (not

@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
 import { Download, Play } from "lucide-react";
-import { ext, type AnyJson } from "../lib/api";
+import { api, ext, type AnyJson } from "../lib/api";
 import { useAsync, useJob, isActive } from "../hooks/useAsync";
 import { useApp } from "../stores/app";
 import { Alert, Badge, Empty, Load, Panel, Spinner, Stat, fmt } from "../components/ui";
 import { Histogram, Lines } from "../components/charts";
+import { JobLine } from "./analysis";
 
 // External experimental validation: public robot datasets, pre-registered protocols,
 // measured-versus-predicted on holdout trials. Everything shown comes from recorded runs.
@@ -57,6 +58,29 @@ function SubResult({ name, r }: { name: string; r: AnyJson }) {
   );
 }
 
+// Protocols with several acceptance criteria: each one with its value and its fixed limit.
+function Criteria({ rows }: { rows: AnyJson[] }) {
+  return (
+    <Panel title="Acceptance criteria" flush>
+      <table className="grid"><thead><tr><th>Criterion</th><th className="num">Value</th><th className="num">Limit</th><th>Met</th></tr></thead>
+        <tbody>{rows.map((c) => <tr key={c.criterion}><td className="wrap">{c.criterion}</td><td className="num">{fmt(c.value, 3)}</td>
+          <td className="num">≤ {c.limit}</td><td><Badge kind={c.pass ? "ok" : "bad"}>{c.pass ? "met" : "not met"}</Badge></td></tr>)}</tbody></table>
+    </Panel>
+  );
+}
+
+function PerFile({ rows }: { rows: AnyJson[] }) {
+  return (
+    <Panel title="Validation files" flush>
+      <table className="grid"><thead><tr><th className="num">Load (N·m)</th><th className="num">Speed (rad/s)</th><th className="num">T (°C)</th>
+        <th className="num">RMSE</th><th className="num">/ constant</th><th className="num">/ static</th><th className="num">Mean error</th><th className="num">Max abs</th><th className="num">R²</th></tr></thead>
+        <tbody>{rows.map((f) => <tr key={f.file} title={f.file}><td className="num">{f.tau_load_Nm}</td><td className="num">{f.theta_dot_rad_s}</td><td className="num">{f.T_degC}</td>
+          <td className="num">{fmt(f.rmse_model, 4)}</td><td className="num">{fmt(f.ratio_to_b0, 3)}</td><td className="num">{fmt(f.ratio_to_b1, 3)}</td>
+          <td className="num">{fmt(f.mean_error_model, 3)}</td><td className="num">{fmt(f.max_abs_model, 4)}</td><td className="num">{f.r2_model == null ? "-" : fmt(f.r2_model, 3)}</td></tr>)}</tbody></table>
+    </Panel>
+  );
+}
+
 const count = (r: AnyJson, k: string): number => {
   const own = (r[k] ?? []).length;
   if (own) return own;
@@ -71,9 +95,15 @@ function RunView({ id }: { id: string }) {
         <Panel><Stat label="Status" value={<Badge kind={tone(r.status)}>{r.status}</Badge>} sub={`benchmark ${r.benchmark}`} /></Panel>
         <Panel><Stat label="Identification trials" value={count(r, "identification_trials") || "-"} /></Panel>
         <Panel><Stat label="Validation trials" value={count(r, "validation_trials") || "-"} /></Panel>
-        <Panel><Stat label="RMSE model / baseline" value={r.rmse_ratio_model_to_baseline != null ? fmt(r.rmse_ratio_model_to_baseline, 3) : "per axis"} sub="validation, lower is better" /></Panel>
+        <Panel>{r.criteria
+          ? <Stat label="Criteria met" value={`${r.criteria.filter((c: AnyJson) => c.pass).length} of ${r.criteria.length}`} sub="all are needed to pass" />
+          : <Stat label="RMSE model / baseline" value={r.rmse_ratio_model_to_baseline != null ? fmt(r.rmse_ratio_model_to_baseline, 3) : r.axes || r.joints ? "per axis" : "-"} sub="validation, lower is better" />}</Panel>
       </div>
       {r.reason && <Alert kind="warn">{r.reason}</Alert>}
+      {(r.headline || r.details) && <Panel title="Result">
+        {r.headline && <p>{r.headline}</p>}
+        {(r.details ?? []).map((t: string) => <p key={t} className="small muted">• {t}</p>)}</Panel>}
+      {r.criteria && <Criteria rows={r.criteria} />}
       <Panel title="Protocol (pre-registered)">
         <table className="grid"><tbody>
           {[["System", r.system], ["Quantity", r.quantity], ["Baseline", r.baseline], ["MotionProof model", r.model], ["Acceptance", r.acceptance],
@@ -85,6 +115,7 @@ function RunView({ id }: { id: string }) {
       {Object.entries(r.axes ?? {}).map(([k, v]) => <SubResult key={k} name={k} r={v as AnyJson} />)}
       {Object.entries(r.joints ?? {}).map(([k, v]) => <SubResult key={k} name={k} r={v as AnyJson} />)}
       {r.plot && !r.metrics && <Panel title="Measured and predicted"><Plot p={r.plot} /></Panel>}
+      {r.per_file_validation && <PerFile rows={r.per_file_validation} />}
       <Panel title="Transformations and evidence">
         {(r.transformations ?? []).map((t: string) => <p key={t} className="small">• {t}</p>)}
         {(r.limitations ?? []).map((t: string) => <p key={t} className="small">• Limitation: {t}</p>)}
@@ -104,7 +135,8 @@ export function ExternalValidationScreen() {
   const [open, setOpen] = useState<string | null>(null);
   const [ds, setDs] = useState<string | null>(null);
   const job = useJob(jobId, (j) => {
-    if (j.status !== "completed") notify("error", j.error ?? `job ${j.status}`);
+    if (j.status === "cancelled") notify("info", "Stopped. Files already imported are kept; Import continues from there.");
+    else if (j.status !== "completed") notify("error", j.error ?? `job ${j.status}`);
     datasets.reload();
     runs.reload();
     const res = (j as unknown as { result?: AnyJson }).result;
@@ -121,7 +153,8 @@ export function ExternalValidationScreen() {
     <div className="page">
       <div className="page-head"><h1>External validation</h1><span className="sub">public experimental robot datasets, holdout predictions</span><span className="spacer" />
         <button className="btn primary" disabled={isActive(job)} onClick={() => launch(ext.validate("transmission-error-v4"))}><Play />Run X1</button></div>
-      {isActive(job) && <Spinner label="Running on the backend" />}
+      {isActive(job) && (job!.kind === "external-import" ? <JobLine job={job} noun="files" onCancel={() => void api.cancelJob(job!.id)} />
+        : <Spinner label="Running on the backend" />)}
       <Alert kind="info">These are measurements of other people's robots (Stäubli, Unitree H1, SO-101, KUKA, UR5). They test how well MotionProof's model components reproduce real behaviour; they are not measurements of your gearbox and do not validate it. Failed validations are shown, not hidden.</Alert>
       <Panel title="Datasets" flush>
         <Load state={datasets}>{(rows) => (

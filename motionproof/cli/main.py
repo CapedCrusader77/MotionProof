@@ -1364,6 +1364,11 @@ def external_validate(protocol: str, data: DataOpt = DEFAULT_DATA) -> None:
         if "rmse_ratio_model_to_baseline" in r:
             line += f"  RMSE ratio model/baseline {r['rmse_ratio_model_to_baseline']:.3f}"
         console.print(line + (f"  ({r['reason']})" if r.get("reason") else ""))
+        if r.get("headline"):
+            console.print(f"  {r['headline']}")
+        for c in r.get("criteria", []):
+            console.print(f"  {'met    ' if c['pass'] else 'NOT MET'} {c['criterion']}: "
+                          f"{c['value']:.3f} (limit {c['limit']:g})", markup=False)
 
 
 @external_app.command("report")
@@ -1384,7 +1389,7 @@ def external_report(run_id: str, data: DataOpt = DEFAULT_DATA) -> None:
 def external_benchmark(data: DataOpt = DEFAULT_DATA,
                        out: Path = typer.Option(Path("EXTERNAL_VALIDATION_RESULTS.md"),
                                                 help="Results file.")) -> None:
-    """Run external benchmarks X1..X7 and write the results file."""
+    """Run every current external benchmark (X1 onwards) and write the results file."""
     from motionproof.external_validation.benchmark import run_all, write_results
 
     recs = run_all(data)
