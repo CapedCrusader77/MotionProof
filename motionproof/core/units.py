@@ -12,6 +12,9 @@ LENGTH_TO_M: dict[str, float] = {
 }
 MASS_TO_KG: dict[str, float] = {"kg": 1.0, "g": 1e-3, "lb": 0.45359237, "lbmass": 0.45359237}
 ANGLE_TO_RAD: dict[str, float] = {"rad": 1.0, "deg": 0.017453292519943295}
+# length per length, for example the lead error of a screw
+RATIO: dict[str, float] = {"1": 1.0, "-": 1.0, "m/m": 1.0, "mm/m": 1e-3, "um/m": 1e-6, "ppm": 1e-6,
+                           "um/mm": 1e-3, "%": 1e-2}
 
 
 class UnitError(ValueError):
@@ -38,6 +41,11 @@ def mass_factor(unit: str) -> float:
 def angle_factor(unit: str) -> float:
     """Multiplier converting an angle in ``unit`` to radians."""
     return _lookup(ANGLE_TO_RAD, unit, "angle")
+
+
+def ratio_factor(unit: str) -> float:
+    """Multiplier converting a relative length (``mm/m``, ``ppm``) to m/m."""
+    return _lookup(RATIO, unit, "relative length")
 
 
 def inertia_factor(mass_unit: str, length_unit: str) -> float:

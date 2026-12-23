@@ -18,6 +18,11 @@ the *motor* side (PD plus load feedforward, limited by the torque-speed curve): 
 in the gearbox is therefore not corrected, as on a real stepper or a servo with a motor-side
 encoder.
 
+A joint that slides (a screw, belt or rack axis) works the same way with metres and newtons in
+place of rad and N*m: th_r is then the travel the motor has asked for, and the gear ratio is in
+motor rad per metre. Its figures carry their own metric names, so that a length and an angle are
+never added up or compared.
+
 No tooth contact is resolved. See docs/backlash-modelling.md for derivation and validation.
 """
 
@@ -25,6 +30,7 @@ from __future__ import annotations
 
 import copy
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -50,19 +56,35 @@ from motionproof.transmissions.motor import (
     torque_limit,
 )
 
-VEL_SMOOTH = 0.01  # rad/s, sign smoothing used when reporting friction torque
-ROTOR_SMOOTH = 0.05  # rad/s (output-referred), smoothing of motor friction
 MAX_TRACE = 400
-HELD_BAND = 1e-7  # rad, half-width of the range that locks an ideally held joint
-STICK_SPEED = 1e-3  # rad/s: below this an output whose net torque is within friction sticks
 # Explicit integration of the drive train is unstable once (gain x step / inertia) or
 # (frequency x step) reaches 2. Below STEP_LIMIT nothing is changed; above it the control loop is
 # solved implicitly and the step is cut until the rotor-on-gearbox mode is at STEP_TARGET.
 STEP_LIMIT = 1.5
 STEP_TARGET = 0.75
+# A sliding joint is stiffer (a screw: 10 to 100 N/um) and judged in micrometres. Friction windup
+# is only right while the step resolves the carriage on the screw's stiffness. Reversals with 24
+# combinations of friction and stiffness lost 4 to 87 % of 2 fc / k at a mode step of 1.2, and 84 to
+# 100 % at every step from 1.0 down to 0.2.
+SLIDE_STEP = 0.8
 MAX_REFINEMENT = 100
 JOINT_TRACE = ("q_cmd", "q_motor", "q_out", "w_out", "acc_out", "tau_motor", "tau_out",
                "tau_available", "tracking_error")
+
+
+@dataclass(frozen=True)
+class Scale:
+    """What counts as 'practically at rest', for a joint that turns (rad) or slides (m)."""
+
+    vel_smooth: float    # 1/s, sign smoothing used when reporting friction
+    held_band: float     # half-width of the range that locks an ideally held joint
+    stick_speed: float   # 1/s: below this an output whose net load is within friction sticks
+
+
+TURNS = Scale(vel_smooth=0.01, held_band=1e-7, stick_speed=1e-3)
+SLIDES = Scale(vel_smooth=1e-3, held_band=1e-8, stick_speed=1e-4)
+ROTOR_SMOOTH = 0.05        # rad/s (output-referred), smoothing of motor friction
+MOTOR_SMOOTH = 1.0         # rad/s at the motor shaft, the same for a joint that slides
 
 
 class SimulationError(RuntimeError):
@@ -76,11 +98,14 @@ class SimResult:
     measurements: list[dict[str, Any]]
     trace: dict[str, list[float]] = field(default_factory=dict)
     message: str = ""
+    joints: dict[str, str] = field(default_factory=dict)  # driven joints: revolute | prismatic
+    focus: str = ""  # the joint whose columns the trace shows first
 
     def to_dict(self, with_trace: bool = True) -> dict[str, Any]:
         d: dict[str, Any] = {"valid": self.valid, "metrics": self.metrics,
                              "measurements": self.measurements, "message": self.message}
         if with_trace:
+            d |= {"joints": self.joints, "focus": self.focus}
             d["trace"] = self.trace
         return d
 
@@ -101,6 +126,19 @@ def apply_joint_geometry(model: mujoco.MjModel, joint_id: int, tilt_x: float, ti
     rot = axis_angle_matrix(e2, tilt_y) @ axis_angle_matrix(e1, tilt_x)
     model.body_pos[body] = anchor + rot @ (model.body_pos[body] - anchor) + np.asarray(offset)
     model.body_quat[body] = quat_multiply(matrix_to_quat(rot), model.body_quat[body])
+
+
+def apply_carriage_tilt(model: mujoco.MjModel, joint_id: int, angle: float) -> None:
+    """Lean a sliding part in its guide without turning its travel.
+
+    About e1, as ``tilt_x``: for a horizontal axis this is the vertical plane, the way a carriage
+    tips in its play under its own weight."""
+    if angle == 0.0:
+        return
+    body = int(model.jnt_bodyid[joint_id])
+    travel = quat_to_matrix(model.body_quat[body]) @ model.jnt_axis[joint_id]
+    apply_joint_geometry(model, joint_id, angle, 0.0, (0.0, 0.0, 0.0))
+    model.jnt_axis[joint_id] = quat_to_matrix(model.body_quat[body]).T @ travel
 
 
 def apply_axis_shift(model: mujoco.MjModel, joint_id: int, shift: AxisShift) -> None:
@@ -180,6 +218,10 @@ class _Drive:
         self.dadr = int(model.jnt_dofadr[self.jid])
         n = jv.ratio
         self.n = n
+        self.slides = jv.slides
+        self.scale = SLIDES if jv.slides else TURNS
+        self.rotor_smooth = MOTOR_SMOOTH / n if jv.slides else ROTOR_SMOOTH
+        self.distorts = bool(jv.te) or jv.lead_error != 0.0
         self.j_rotor = self.motor.rotor_inertia * n * n
         self.k = jv.stiffness
         self.c = 2.0 * jv.damping_ratio * math.sqrt(self.k * self.j_rotor)
@@ -199,8 +241,10 @@ class _Drive:
         self.stepper = ctl.kind == "stepper"
         self.output_feedback = ctl.feedback == "output" and not self.stepper
         counts = ctl.encoder_counts
+        # (a linear scale on a sliding output has counts per metre)
+        turn = 1.0 if self.slides and self.output_feedback else 2.0 * math.pi
         self.quantum = 0.0 if counts is None else (
-            2.0 * math.pi / counts if self.output_feedback else 2.0 * math.pi / (counts * n))
+            turn / counts if self.output_feedback else turn / (counts * n))
         # stepper: electrical angle per output-referred rotor angle, magnetic stiffness, damping
         self.elec = float(ctl.pole_pairs) * n
         self.pole_pairs = ctl.pole_pairs
@@ -225,8 +269,14 @@ class _Drive:
         self.speed_peak = 0.0  # output-referred rotor speed, rad/s
         self.motor_friction = self.motor.friction_torque * n
         self.available = torque_limit(self.motor, jv.torque_scale, jv.voltage_scale)
+        self.brake = max(self.motor.peak_torque * jv.torque_scale, self.available(0.0)) * n
         self.saturated = 0  # steps at the torque limit
         self.max_acc = 0.0
+        self.max_vel = 0.0
+        self.max_gap = 0.0  # largest deflection of the transmission, backlash included
+        self.max_err = 0.0  # tracking error while the command moves
+        self.sum_err2 = 0.0
+        self.moving = 0
         self.trace: dict[str, list[float]] = {}
         # load-dependent bearing friction from the joint's radial reaction force
         self.bearing_arm = jv.bearing_friction_arm  # per variant: a tolerance can drive it
@@ -252,8 +302,16 @@ class _Drive:
         light = 1.0 / self.j_rotor + 1.0 / max(link_inertia, 1e-12)
         self.mode_step = max(math.sqrt(self.k * light), self.c * light) * dt
 
+    def refinement(self) -> int:
+        """How many times shorter the time step must be for this drive."""
+        if self.slides:
+            return max(1, math.ceil(self.mode_step / SLIDE_STEP))
+        return math.ceil(self.mode_step / STEP_TARGET) if self.mode_step > STEP_LIMIT else 1
+
     def te(self, th_r: float) -> float:
-        return sum(a * math.sin(c * th_r + ph) for a, c, ph in self.jv.te)
+        """What the transmission adds to the ideal motion: transmission and lead error."""
+        wave = sum(a * math.sin(c * th_r + ph) for a, c, ph in self.jv.te)
+        return wave + self.jv.lead_error * th_r if self.slides else wave
 
     def sense(self, angle: float) -> float:
         """Position as the encoder reports it (quantised when a resolution is given)."""
@@ -285,8 +343,17 @@ class Engine:
             jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
             if jid < 0:
                 raise SimulationError(f"joint {name!r} does not exist in the dynamics model")
-            if int(model.jnt_type[jid]) != int(mujoco.mjtJoint.mjJNT_HINGE):
-                raise SimulationError(f"joint {name!r}: only revolute joints can be driven")
+            kind = int(model.jnt_type[jid])
+            if kind not in (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE)):
+                raise SimulationError(f"joint {name!r}: only revolute and prismatic joints can be "
+                                      "driven or held")
+            drive = spec.drives.get(name)
+            if drive is not None and drive.slides != (kind == int(mujoco.mjtJoint.mjJNT_SLIDE)):
+                raise SimulationError(
+                    f"joint {name!r} turns, but its gearbox has a travel_per_rev, which is for "
+                    "sliding joints" if drive.slides else
+                    f"joint {name!r} slides: its gearbox needs travel_per_rev, the metres of "
+                    "travel per turn (the lead of a screw, the belt a pulley moves per turn)")
         for ja in spec.joint_axes:
             if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, ja.joint) < 0:
                 raise SimulationError(f"joint axis {ja.joint!r} does not exist in the dynamics "
@@ -325,6 +392,7 @@ class Engine:
         for name, jv in variant.joints.items():
             jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
             apply_joint_geometry(model, jid, jv.tilt_x, jv.tilt_y, jv.offset)
+            apply_carriage_tilt(model, jid, jv.carriage_tilt)
             dof = model.jnt_dofadr[jid]
             model.dof_frictionloss[dof] = jv.friction  # updated every step by the drive
             model.dof_damping[dof] = jv.damping
@@ -348,7 +416,9 @@ class Engine:
         for name, value in self.spec.held_joints.items():
             jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
             model.jnt_limited[jid] = 1
-            model.jnt_range[jid] = (value - HELD_BAND, value + HELD_BAND)
+            band = (SLIDES if model.jnt_type[jid] == mujoco.mjtJoint.mjJNT_SLIDE
+                    else TURNS).held_band
+            model.jnt_range[jid] = (value - band, value + band)
             model.jnt_solref[jid] = (2.0 * model.opt.timestep, 1.0)
             model.jnt_solimp[jid, :3] = (0.999, 0.9999, 1e-6)
         apply_payload(model, self.ee_body, payload_mass, self.ee_offset)
@@ -439,9 +509,9 @@ class Engine:
              trace_points: int = MAX_TRACE) -> SimResult:
         model, data, drives = self._start(variant, plan, payload, 1)
         note = ""
-        fastest = max(drives, key=lambda d: d.mode_step)
-        if fastest.mode_step > STEP_LIMIT:
-            refine = math.ceil(fastest.mode_step / STEP_TARGET)
+        fastest = max(drives, key=lambda d: d.refinement())
+        refine = fastest.refinement()
+        if refine > 1:
             step = self.spec.simulation.timestep / refine
             why = (f"the rotor and the link of {fastest.name!r} swing on the gearbox stiffness "
                    "faster than the time step can follow")
@@ -450,7 +520,8 @@ class Engine:
                     f"{why}: it would take a step of {step:.2g} s. Check the rotor inertia, gear "
                     "ratio, stiffness and damping ratio"))
             model, data, drives = self._start(variant, plan, payload, refine)
-            note = f"time step cut to {step:.3g} s: {why}"
+            if fastest.mode_step > STEP_LIMIT:
+                note = f"time step cut to {step:.3g} s: {why}"
         dt = float(model.opt.timestep)
         q0, _ = plan.command(0.0)
         # start in static equilibrium: the load rests on one flank of the dead band
@@ -476,9 +547,6 @@ class Engine:
             for d in drives:
                 d.trace = {k: [] for k in JOINT_TRACE}
 
-        sum_err2 = max_err = max_te = 0.0
-        moving = 0
-        max_vel = 0.0
         # one view of each array for the whole run: asking MuJoCo for it at every step costs more
         # than the arithmetic done with it
         qpos, qvel, qacc = data.qpos, data.qvel, data.qacc
@@ -508,7 +576,7 @@ class Engine:
                 th_o = float(qpos[d.qadr])
                 w_o = float(qvel[d.dadr])
                 jv = d.jv
-                gap = (d.th_r + d.te(d.th_r) if jv.te else d.th_r) + jv.zero_offset - th_o
+                gap = (d.th_r + d.te(d.th_r) if d.distorts else d.th_r) + jv.zero_offset - th_o
                 half = d.half
                 s = gap - half if gap > half else gap + half if gap < -half else 0.0
                 tau_c = 0.0
@@ -542,11 +610,12 @@ class Engine:
                     model.jnt_range[d.jid] = rng
                     model.jnt_solref[d.jid] = sref
                     model.jnt_solimp[d.jid] = simp
-                elif (not d.stuck and loss > 0.0 and abs(w_o) < STICK_SPEED
+                elif (not d.stuck and loss > 0.0 and abs(w_o) < d.scale.stick_speed
                       and abs(net) <= loss):
                     d.stuck = True
                     model.jnt_limited[d.jid] = 1
-                    model.jnt_range[d.jid] = (th_o - HELD_BAND, th_o + HELD_BAND)
+                    band = d.scale.held_band
+                    model.jnt_range[d.jid] = (th_o - band, th_o + band)
                     model.jnt_solref[d.jid] = (2.0 * dt, 1.0)
                     model.jnt_solimp[d.jid, :3] = (0.999, 0.9999, 1e-6)
                 frictionloss[d.dadr] = 0.0 if d.stuck else loss_k
@@ -558,7 +627,8 @@ class Engine:
                         d.stop_speed = max(d.stop_speed, abs(w_o))
                     d.stop_contact = on_stop
 
-                fric_m = d.motor_friction * tanh(d.w_r / ROTOR_SMOOTH) if d.motor_friction else 0.0
+                fric_m = d.motor_friction * tanh(d.w_r / d.rotor_smooth) \
+                    if d.motor_friction else 0.0
                 avail = d.available(d.w_r * d.n) * d.n
                 if d.stepper:
                     # Open-loop stepper: the stator field sits at the commanded angle and pulls
@@ -609,7 +679,14 @@ class Engine:
                         want = (w_new - d.w_r) / g + tau_c + fric_m
                     else:
                         want = d.kp * err + d.kd * (qd_cmd[i] - d.w_r) + tau_c + fric_m
-                    tau_m = min(max(want, -avail), avail)
+                    # The torque-speed curve limits driving. Braking is limited by the current
+                    # alone: a motor above its top speed still slows its load down.
+                    upper = lower = avail
+                    if d.w_r > 0.0:
+                        lower = d.brake
+                    elif d.w_r < 0.0:
+                        upper = d.brake
+                    tau_m = min(max(want, -lower), upper)
                     if tau_m != want:
                         d.saturated += 1
                         # anti-windup: the output loop does not integrate further into a
@@ -629,17 +706,17 @@ class Engine:
                     d.speed_peak = speed
                 e_out = q_cmd[i] - th_o
                 size = abs(gap)
-                if size > max_te:
-                    max_te = size
+                if size > d.max_gap:
+                    d.max_gap = size
                 if qd_cmd[i] != 0.0:
-                    moving += 1
-                    sum_err2 += e_out * e_out
+                    d.moving += 1
+                    d.sum_err2 += e_out * e_out
                     size = abs(e_out)
-                    if size > max_err:
-                        max_err = size
+                    if size > d.max_err:
+                        d.max_err = size
                 size = abs(w_o)
-                if size > max_vel:
-                    max_vel = size
+                if size > d.max_vel:
+                    d.max_vel = size
                 if keep_trace and step % stride == 0:
                     col = d.trace
                     col["q_cmd"].append(q_cmd[i])
@@ -648,7 +725,7 @@ class Engine:
                     col["w_out"].append(w_o)
                     col["acc_out"].append(float(qacc[d.dadr]))
                     col["tau_motor"].append(tau_m / d.n)
-                    col["tau_out"].append(tau_c - loss_k * tanh(w_o / VEL_SMOOTH))
+                    col["tau_out"].append(tau_c - loss_k * tanh(w_o / d.scale.vel_smooth))
                     col["tau_available"].append(avail / d.n)
                     col["tracking_error"].append(e_out)
                     if d.stepper:
@@ -670,7 +747,11 @@ class Engine:
                     "motor": {d.name: d.th_r for d in drives},
                     "angle_error": {d.name: float(pose[d.name] - data.qpos[d.qadr])
                                     for d in drives},
-                    "residual_speed": max(abs(float(data.qvel[d.dadr])) for d in drives),
+                    "residual_speed": max((abs(float(data.qvel[d.dadr])) for d in drives
+                                           if not d.slides), default=0.0),
+                    **({} if not any(d.slides for d in drives) else {
+                        "residual_travel_speed": max(abs(float(data.qvel[d.dadr]))
+                                                     for d in drives if d.slides)}),
                     "ee": ee.tolist(), "ee_reference": ref.tolist(),
                     "ee_error": float(np.linalg.norm(ee - ref)),
                 })
@@ -689,7 +770,7 @@ class Engine:
             return SimResult(False, {}, measurements, trace, "MuJoCo reported unstable qacc")
 
         steps = n_steps + 1
-        metrics = self._metrics(variant, measurements, focus)
+        metrics = self._metrics(variant, measurements, focus, drives)
         # with several motors these are the values of the one that is worst off
         metrics.update({
             "torque_utilisation_peak": max(
@@ -699,13 +780,18 @@ class Engine:
                                     for d in drives),
             "motor_speed_ratio_peak": max(d.speed_peak * d.n / d.motor.max_speed for d in drives),
             "saturated_fraction": max(d.saturated for d in drives) / steps,
-            "tracking_error_max": max_err,
-            "tracking_error_rms": math.sqrt(sum_err2 / moving) if moving else 0.0,
-            "transmission_deflection_max": max_te,
-            "output_velocity_max": max_vel,
-            "output_acceleration_max": max(d.max_acc for d in drives),
-            "task_duration": plan.duration,
         })
+        for group, name in _by_motion(drives):
+            moving = sum(d.moving for d in group)
+            metrics.update({
+                name("tracking_error_max"): max(d.max_err for d in group),
+                name("tracking_error_rms"): math.sqrt(sum(d.sum_err2 for d in group) / moving)
+                if moving else 0.0,
+                name("transmission_deflection_max"): max(d.max_gap for d in group),
+                name("output_velocity_max"): max(d.max_vel for d in group),
+                name("output_acceleration_max"): max(d.max_acc for d in group),
+            })
+        metrics["task_duration"] = plan.duration
         steppers = [d for d in drives if d.stepper]
         if steppers:
             q_end, _ = plan.command(plan.duration)
@@ -738,26 +824,33 @@ class Engine:
         stops = [d for d in drives if d.limits is not None]
         if stops:
             metrics["end_stop_hits"] = float(sum(d.stop_hits for d in stops))
-            metrics["end_stop_impact_speed"] = max(d.stop_speed for d in stops)
-        return SimResult(True, metrics, measurements, trace, note)
+            for group, name in _by_motion(stops):
+                metrics[name("end_stop_impact_speed")] = max(d.stop_speed for d in group)
+        return SimResult(True, metrics, measurements, trace, note,
+                         {d.name: "prismatic" if d.slides else "revolute" for d in drives},
+                         focus.name)
 
     def _metrics(self, variant: Variant, meas: list[dict[str, Any]],
-                 focus: _Drive) -> dict[str, float]:
+                 focus: _Drive, drives: list[_Drive]) -> dict[str, float]:
         ee_err = np.array([m["ee_error"] for m in meas]) if meas else np.zeros(1)
-        ang = np.array([max(abs(v) for v in m["angle_error"].values()) for m in meas]
-                       ) if meas else np.zeros(1)
         out: dict[str, float] = {
             "ee_error_final": float(ee_err[-1]),
             "ee_error_max": float(ee_err.max()),
             "ee_error_mean": float(ee_err.mean()),
             "ee_error_rms": float(np.sqrt(np.mean(ee_err**2))),
-            "angle_error_final": float(ang[-1]),
-            "angle_error_max": float(ang.max()),
-            "settling_speed_final": float(meas[-1]["residual_speed"]) if meas else 0.0,
-            "backlash": float(sum(j.backlash for j in variant.joints.values())),
             "radial_play": float(max((j.radial_play for j in variant.joints.values()),
                                      default=0.0)),
         }
+        for group, name in _by_motion(drives):
+            err = np.array([max(abs(m["angle_error"][d.name]) for d in group) for m in meas]
+                           ) if meas else np.zeros(1)
+            speed = "residual_travel_speed" if group[0].slides else "residual_speed"
+            out.update({
+                name("angle_error_final"): float(err[-1]),
+                name("angle_error_max"): float(err.max()),
+                name("settling_speed_final"): float(meas[-1][speed]) if meas else 0.0,
+                name("backlash"): float(sum(d.jv.backlash for d in group)),
+            })
         if variant.axes:  # joints carried by real features of the parts (Level B)
             sizes = [a.size() for a in variant.axes.values()]
             out["axis_offset"] = max(s[0] for s in sizes)
@@ -770,14 +863,14 @@ class Engine:
         if "approach_up" in by_label and "approach_down" in by_label:
             up = by_label["approach_up"][-1]["output"][focus.name]
             down = by_label["approach_down"][-1]["output"][focus.name]
-            out["lost_motion"] = abs(down - up)
+            out["travel_lost_motion" if focus.slides else "lost_motion"] = abs(down - up)
             out["direction_error_ee"] = float(np.linalg.norm(
                 np.array(by_label["approach_down"][-1]["ee"])
                 - np.array(by_label["approach_up"][-1]["ee"])))
         spreads = []
-        for group in by_label.values():
-            if len(group) > 1:
-                pts = np.array([g["ee"] for g in group])
+        for visits in by_label.values():
+            if len(visits) > 1:
+                pts = np.array([m["ee"] for m in visits])
                 spreads.append(float(np.linalg.norm(pts.max(axis=0) - pts.min(axis=0))))
         if spreads:
             out["repeatability"] = max(spreads)
@@ -787,6 +880,29 @@ class Engine:
             out["min_fit_clearance"] = min(f.clearance for f in variant.fits)
             out["max_fit_interference"] = max(-f.clearance for f in variant.fits)
         return out
+
+
+# metrics of joints that turn -> the same of joints that slide (m, m/s, m/s^2 instead of rad)
+TRAVEL_NAMES = {
+    "angle_error_final": "travel_error_final", "angle_error_max": "travel_error_max",
+    "tracking_error_max": "travel_tracking_error_max",
+    "tracking_error_rms": "travel_tracking_error_rms",
+    "transmission_deflection_max": "travel_deflection_max",
+    "output_velocity_max": "travel_speed_max", "output_acceleration_max": "travel_acceleration_max",
+    "settling_speed_final": "travel_settling_speed_final", "backlash": "travel_backlash",
+    "end_stop_impact_speed": "travel_impact_speed",
+}
+
+
+def _by_motion(drives: list[_Drive]) -> list[tuple[list[_Drive], Callable[[str], str]]]:
+    """The drives that turn and those that slide, each with the names of its metrics."""
+    turning, sliding = ([d for d in drives if d.slides is s] for s in (False, True))
+    out: list[tuple[list[_Drive], Callable[[str], str]]] = []
+    if turning:
+        out.append((turning, lambda name: name))
+    if sliding:
+        out.append((sliding, TRAVEL_NAMES.__getitem__))
+    return out
 
 
 def _ratio(value: float, limit: float) -> float:

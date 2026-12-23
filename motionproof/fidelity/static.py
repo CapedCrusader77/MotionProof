@@ -29,7 +29,7 @@ from motionproof.transmissions.motor import available_torque
 
 L1 = "L1_quasi_static"
 L2 = "L2_reduced_order_dynamics"
-FLANK_TOLERANCE = 0.02  # N*m: below this load the resting flank is not determined
+FLANK_TOLERANCE = 0.02  # N*m or N: below this load the resting flank is not determined
 
 
 def static_pose(model: MechanicalModel, variant: Variant, pose: dict[str, float],
@@ -58,14 +58,16 @@ def static_pose(model: MechanicalModel, variant: Variant, pose: dict[str, float]
             load = loads[name]
             s = -load / jv.stiffness
             gap = s + math.copysign(jv.backlash / 2, s) if abs(load) > FLANK_TOLERANCE else s
-            te = sum(a * math.sin(c * cmd + ph) for a, c, ph in jv.te)
+            te = sum(a * math.sin(c * cmd + ph) for a, c, ph in jv.te) + jv.lead_error * cmd
             data.qpos[qadr] = cmd + te + jv.zero_offset - gap
-    util = angle_err = 0.0
+    util = 0.0
+    errors: dict[bool, float] = {}  # largest joint error of those that turn, those that slide
     lower: dict[int, float] = {}  # joints that may rest on either flank
     for name, jv, qadr, _, cmd in joints:
         if abs(loads[name]) <= FLANK_TOLERANCE and jv.backlash > 0:
             lower[qadr] = jv.backlash / 2
-        angle_err = max(angle_err, abs(cmd - float(data.qpos[qadr])) + lower.get(qadr, 0.0))
+        err = abs(cmd - float(data.qpos[qadr])) + lower.get(qadr, 0.0)
+        errors[jv.slides] = max(errors.get(jv.slides, 0.0), err)
         motor = model.spec.drives[name].motor
         avail = available_torque(motor, 0.0, jv.torque_scale)
         util = max(util, abs(loads[name]) / jv.ratio / avail if avail > 0 else math.inf)
@@ -85,9 +87,12 @@ def static_pose(model: MechanicalModel, variant: Variant, pose: dict[str, float]
                 data.qpos[qadr] += sign * half
             mujoco.mj_kinematics(mj, data)
             err = max(err, float(np.linalg.norm(engine._ee(data) - ref)))
-    metrics |= {"ee_error_final": err, "ee_error_max": err, "angle_error_final": angle_err,
-                "angle_error_max": angle_err, "torque_utilisation_peak": util,
-                "backlash": float(sum(j.backlash for j in variant.joints.values())),
+    for slides, value in errors.items():
+        kind = "travel" if slides else "angle"
+        metrics |= {f"{kind}_error_final": value, f"{kind}_error_max": value,
+                    "travel_backlash" if slides else "backlash": float(sum(
+                        j.backlash for j in variant.joints.values() if j.slides is slides))}
+    metrics |= {"ee_error_final": err, "ee_error_max": err, "torque_utilisation_peak": util,
                 "radial_play": float(max((j.radial_play for j in variant.joints.values()),
                                          default=0.0))}
     if variant.stages:
@@ -101,9 +106,12 @@ def static_pose(model: MechanicalModel, variant: Variant, pose: dict[str, float]
 
 def discrepancy(model: MechanicalModel, rows: list[dict[str, float]], pose: dict[str, float],
                 payload_mass: float = 0.0,
-                metrics: tuple[str, ...] = ("ee_error_final", "angle_error_final",
-                                            "torque_utilisation_peak")) -> dict[str, Any]:
+                metrics: tuple[str, ...] | None = None) -> dict[str, Any]:
     """Measure Level 1 against Level 2 (a simulated static hold) on the same variants."""
+    if metrics is None:
+        slides = {d.slides for d in model.spec.drives.values()}
+        metrics = ("ee_error_final", *(["angle_error_final"] if False in slides else []),
+                   *(["travel_error_final"] if True in slides else []), "torque_utilisation_peak")
     diffs: dict[str, list[float]] = {m: [] for m in metrics}
     rel: dict[str, list[float]] = {m: [] for m in metrics}
     task = StaticHold(pose=pose, duration=1.0, payload_mass=payload_mass)

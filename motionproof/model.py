@@ -18,6 +18,8 @@ from motionproof.manufacturing.variants import Variant, nominal_values, resolve_
 from motionproof.simulation.engine import Engine, SimResult, apply_axes
 from motionproof.simulation.tasks import _Task
 
+JOINT_TYPES = {0: "free", 1: "ball", 2: "prismatic", 3: "revolute"}  # mujoco.mjtJoint
+
 
 class ModelError(ValueError):
     pass
@@ -122,6 +124,12 @@ class MechanicalModel:
         for key in ("geometry_effects", "joint_axes", "mechanism"):
             if not data[key]:  # unused: the fingerprint of an existing model does not change
                 del data[key]
+        for drive in data["drives"].values():
+            if drive["gearbox"]["travel_per_rev"] is None:
+                del drive["gearbox"]["travel_per_rev"]
+        for body in data.get("mechanism", {}).get("bodies", []):
+            if body["motion"] == "revolute":
+                del body["motion"]
         h.update(json.dumps(data, sort_keys=True).encode())
         if self.xml_path is not None:
             h.update(self.xml_path.read_bytes())
@@ -194,6 +202,7 @@ class MechanicalModel:
         for j in range(model.njnt):
             joints.append({
                 "name": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j),
+                "type": JOINT_TYPES[int(model.jnt_type[j])],
                 "anchor": data.xanchor[j].tolist(), "axis": data.xaxis[j].tolist(),
                 "range": model.jnt_range[j].tolist() if model.jnt_limited[j] else None,
                 "driven": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j)
