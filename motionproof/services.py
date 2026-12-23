@@ -210,11 +210,44 @@ def readiness(model: MechanicalModel) -> dict[str, Any]:
             for part, conf in (("motor", d.motor.confidence), ("gearbox", d.gearbox.confidence)):
                 if conf == Confidence.ASSUMED:
                     add("mechanics", "warning", f"{name} {part} data are assumed values")
+            for status_, message in drive_findings(name, d):
+                add("mechanics", status_, message)
     status = ("blocked" if any(c["status"] == "error" for c in checks)
               else "ready_with_warnings" if any(c["status"] == "warning" for c in checks)
               else "ready")
     return {"status": status, "checks": checks, "tolerance_findings": findings,
             "fidelity": spec.fidelity.value}
+
+
+def drive_findings(name: str, d: Any) -> list[tuple[str, str]]:
+    """Drive settings that are ignored, clamped or idealised: said, not silently applied."""
+    out: list[tuple[str, str]] = []
+    m, c = d.motor, d.controller
+    stepper = c.kind == "stepper"
+    if d.static_friction is not None and d.static_friction < d.friction:
+        out.append(("warning", f"{name}: breakaway friction {d.static_friction:g} N*m is below "
+                               f"Coulomb friction {d.friction:g} N*m and is raised to it"))
+    if m.supply_voltage is not None and (m.torque_constant is None
+                                         or m.winding_resistance is None):
+        out.append(("warning", f"{name}: supply voltage needs the torque constant and the "
+                               "winding resistance; without both it is ignored"))
+    if m.thermal_resistance is not None and not m.electrical:
+        out.append(("warning", f"{name}: thermal resistance needs the torque constant and the "
+                               "winding resistance (copper loss); it is ignored"))
+    if m.winding_inductance is not None and not stepper:
+        out.append(("info", f"{name}: winding inductance is used for steppers only; a servo's "
+                            "current loop is taken as ideal"))
+    if m.winding_inductance is not None and stepper and m.winding_resistance is None:
+        out.append(("warning", f"{name}: winding inductance needs the winding resistance; "
+                               "it is ignored"))
+    if stepper and (c.feedback == "output" or c.encoder_counts is not None):
+        out.append(("info", f"{name}: an open-loop stepper uses no encoder; the feedback and "
+                            "encoder settings are ignored"))
+    if not stepper and c.detent_torque > 0:
+        out.append(("info", f"{name}: detent torque applies to steppers only; it is ignored"))
+    if c.feedback == "output" and not stepper and c.encoder_counts is None:
+        out.append(("info", f"{name}: output encoder with ideal resolution (no encoder_counts)"))
+    return out
 
 
 def tolerance_review(model: MechanicalModel) -> dict[str, Any]:

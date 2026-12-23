@@ -74,6 +74,7 @@ def build(experiment: Experiment, sensitivity_metric: str | None = None) -> dict
                                                "source", "confidence", "verification")}
                        for t in spec["tolerances"]],
         "correlations": spec.get("correlations", []),
+        "drives": [drive_summary(j, d) for j, d in spec.get("drives", {}).items()],
         "operating": m["config"]["operating"],
         "constraints": m["config"]["constraints"],
         "summary": summary,
@@ -84,6 +85,44 @@ def build(experiment: Experiment, sensitivity_metric: str | None = None) -> dict
         "versions": m["versions"],
         "limitations": LIMITATIONS,
         "reproduce": f"motionproof experiment replay {m['id']} <scenario id>",
+    }
+
+
+def drive_summary(joint: str, d: dict[str, Any]) -> dict[str, Any]:
+    """The drive train an experiment ran with, in words, so a report states its physics."""
+    motor, gb, ctl = d["motor"], d["gearbox"], d.get("controller", {})
+    if ctl.get("kind") == "stepper":
+        control = f"open-loop stepper, {ctl.get('pole_pairs', 50)} pole pairs"
+        if ctl.get("microsteps"):
+            control += f", {ctl['microsteps']} microsteps"
+        if ctl.get("detent_torque"):
+            control += f", detent {ctl['detent_torque']:g} N*m"
+    else:
+        control = ("servo, motor and output encoders (dual loop)"
+                   if ctl.get("feedback") == "output" else "servo, motor encoder")
+        control += f", bandwidth {ctl.get('bandwidth', 40.0):g} rad/s"
+        if ctl.get("encoder_counts"):
+            control += f", {ctl['encoder_counts']} counts/rev"
+    friction = f"Coulomb {d.get('friction', 0.0):g} N*m"
+    if d.get("static_friction") is not None:
+        friction += (f", breakaway {d['static_friction']:g} N*m "
+                     f"(Stribeck {d.get('stribeck_velocity', 0.01):g} rad/s)")
+    if d.get("bearing_friction_arm"):
+        friction += f", bearing friction arm {d['bearing_friction_arm'] * 1e3:g} mm"
+    electrical = [f"{label} {motor[k]:g} {unit}" for k, label, unit in (
+        ("torque_constant", "kt", "N*m/A"), ("winding_resistance", "R", "ohm"),
+        ("winding_inductance", "L", "H"), ("supply_voltage", "V", "V"),
+        ("thermal_resistance", "Rth", "K/W")) if motor.get(k) is not None]
+    limits = d.get("limits")
+    return {
+        "joint": joint, "motor": motor.get("model") or "motor",
+        "motor_confidence": motor.get("confidence"),
+        "gearbox": f"{gb['ratio']:g}:1, efficiency {gb['efficiency']:g}, "
+                   f"stiffness {gb['stiffness']:g} N*m/rad",
+        "gearbox_confidence": gb.get("confidence"),
+        "control": control, "friction": friction,
+        "end_stops": (f"{limits[0]:g} to {limits[1]:g} rad" if limits else "none"),
+        "electrical": ", ".join(electrical) or "not modelled",
     }
 
 
@@ -184,6 +223,14 @@ def to_markdown(rep: dict[str, Any]) -> str:
     for t in rep["tolerances"]:
         lines.append(f"| {t['id']} | {t['nominal']:g} | {t['lower']:+g} / {t['upper']:+g} | "
                      f"{t['unit']} | {t['distribution']['type']} | {t['confidence']} |")
+    if rep.get("drives"):
+        lines += ["", "## Drive trains", "",
+                  "| Joint | Motor | Gearbox | Control | Friction | End stops | Electrical |",
+                  "|---|---|---|---|---|---|---|"]
+        for d in rep["drives"]:
+            lines.append(f"| {d['joint']} | {d['motor']} ({d['motor_confidence']}) | "
+                         f"{d['gearbox']} ({d['gearbox_confidence']}) | {d['control']} | "
+                         f"{d['friction']} | {d['end_stops']} | {d['electrical']} |")
     lines += ["", "## Assumptions", ""] + [f"- {x}" for x in rep["assumptions"]]
     lines += ["", "## Limitations", ""] + [f"- {x}" for x in rep["limitations"]]
     lines += ["", "## Reproducibility", "",

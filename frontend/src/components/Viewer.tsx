@@ -160,7 +160,7 @@ export function Viewer(props: ViewerProps) {
         <button className="btn small" aria-pressed={xray} onClick={() => setXray(!xray)} title="Translucent housing"><Eye />X-ray</button>
         <button className="btn small" aria-pressed={section} onClick={() => setSection(!section)} title="Section through the assembly centre"><Scissors />Section</button>
         <label className="btn small" title="Exploded view"><Layers />
-          <input type="range" min={0} max={2} step={0.05} value={explode} aria-label="Explode"
+          <input type="range" min={0} max={2} step={0.05} value={explode} aria-label="Explode" title="Exploded view: separate the parts"
             onChange={(e) => setExplode(Number(e.target.value))} style={{ width: 70 }} /></label>
       </div>
       {props.legend && <div className="legend">{props.legend}</div>}

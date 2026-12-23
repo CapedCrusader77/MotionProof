@@ -25,3 +25,31 @@ print(results.sensitivity("lost_motion")[:5])
 See [`docs/experiment-design.md`](experiment-design.md) for sampling designs and
 [`docs/statistical-analysis.md`](statistical-analysis.md) for what `failure_estimate` and
 `sensitivity` report.
+
+## Drive options and what-if runs
+
+`with_drives` gives a copy of the model with other drive trains (nothing is saved), so drive
+concepts can be compared on the same assembly, one task at a time or as whole experiments. The
+options themselves are described in
+[dynamic simulation](dynamic-simulation.md#optional-drive-physics). This example is a test as
+well.
+
+```python
+from motionproof.simulation.tasks import FrequencyResponse, Reversal
+
+drives = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)["drives"]
+drives["shoulder"]["controller"]["feedback"] = "output"   # add an output encoder
+dual = model.with_drives(drives)
+
+task = Reversal(target={"shoulder": 1.5708}, joint="shoulder", payload_mass=0.2)
+for name, m in (("motor encoder", model), ("output encoder", dual)):
+    print(name, m.simulate(task, keep_trace=False).metrics["lost_motion"])
+
+frf = dual.simulate(FrequencyResponse(pose={"shoulder": 0.0}, joint="shoulder",
+                                      amplitude=0.002))
+print(frf.metrics["frf_bandwidth"], frf.trace["frf_gain"])
+
+robust = ManufacturingExperiment(model=dual, task=task.model_dump(), samples=100, seed=42)
+robust.add_constraint("lost_motion", "<=", 0.0065)
+print(robust.run().failure_estimate)
+```

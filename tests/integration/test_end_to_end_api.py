@@ -225,6 +225,9 @@ def test_09_reports_in_all_formats(client: TestClient, state: dict, tmp_path: Pa
     assert rep["analyses"]["worst_case"]["is_failure"] is True
     md = client.get(f"{API}/reports/{eid}", params={"format": "markdown"}).text
     assert "SYNTHETIC REFERENCE DESIGN" in md and "Wilson" in md
+    # the report states the drive physics the experiment ran with
+    assert rep["drives"][0]["control"].startswith("servo, motor encoder")
+    assert "## Drive trains" in md and "33:1" in md
     csv_text = client.get(f"{API}/reports/{eid}", params={"format": "csv"}).text
     assert len(csv_text.splitlines()) == 61
     pdf = client.get(f"{API}/reports/{eid}", params={"format": "pdf"})

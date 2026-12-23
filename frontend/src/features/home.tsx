@@ -262,7 +262,7 @@ const STEPS = [
   ["Import", "STEP, STL, OBJ, URDF or MJCF. Cylinders on STEP solids are detected and fits are measured exactly from the B-rep."],
   ["Specify", "Limits, distributions, datums, fits and correlations, with a validation panel that flags what is missing."],
   ["Sample", "Monte Carlo, Latin hypercube or Sobol designs with Gaussian-copula correlation, turned into virtual as-manufactured assemblies."],
-  ["Simulate", "MuJoCo multibody plus a drive-train with backlash, stiffness, friction and a motor torque-speed limit. Every scenario replays bit for bit."],
+  ["Simulate", "MuJoCo multibody plus a drive-train with backlash, stiffness, friction and a motor torque-speed limit; servo or stepper, motor or output encoder. Every scenario replays bit for bit."],
   ["Optimise", "Search for the cheapest tolerance set that still meets the requirement, then check the answer on fresh scenarios."],
 ] as const;
 
@@ -306,7 +306,8 @@ const PRODUCTS: Product[] = [
     specs: [["Distributions", "Six"], ["Correlation", "Gaussian copula"], ["Sampling designs", "Five"], ["Statistics", "Cp, Cpk, stack-ups"]] },
   { key: "mechanics", cat: "Simulation", name: "Mechanical model", lead: "A reduced-order drive-train on MuJoCo, with the physics you can name.",
     general: "Each driven joint couples a rotor to the output through a dead band and a torsional spring. Backlash is computed per variant from the gear stages.",
-    features: ["Backlash from sun-planet and planet-ring clearance", "Stiffness, efficiency and friction", "Motor torque-speed limit"],
+    features: ["Backlash from sun-planet and planet-ring clearance", "Stiffness, efficiency, breakaway and bearing friction", "Motor torque-speed limit, back EMF and winding heating",
+      "Servo with motor or output encoder, or an open-loop stepper that can lose steps", "Frequency response and what-if runs"],
     specs: [["Engine", "MuJoCo 3.14 multibody"], ["Backlash", "Worst planet wins"], ["Fidelity", "Reduced order"], ["Not modelled", "Tooth contact, FEA"]] },
   { key: "hardware", cat: "Simulation", name: "Hardware testing", lead: "Run the same experiment on a physical rig and compare.",
     general: "A JSON-lines protocol connects a rig to MotionProof, with a safety monitor in front of every command.",

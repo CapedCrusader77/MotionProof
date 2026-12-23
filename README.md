@@ -11,7 +11,7 @@
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2f6f4f"></a>
   <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3b5b92">
   <img alt="MuJoCo 3.14" src="https://img.shields.io/badge/physics-MuJoCo%203.14-555">
-  <img alt="tests" src="https://img.shields.io/badge/tests-334%20%2B%2014%20e2e-2f6f4f">
+  <img alt="tests" src="https://img.shields.io/badge/tests-371%20%2B%2015%20e2e-2f6f4f">
   <img alt="benchmarks" src="https://img.shields.io/badge/benchmarks-13%2F14%20pass-2f6f4f">
 </p>
 
@@ -115,7 +115,9 @@ machine in about a minute. Open **Robustness** to see which virtual assemblies f
   3D-printed planetary gearbox also fails: the model predicts 1.4 to 5.5 mrad of backlash where
   10.3 mrad was measured (X7).
 * **Reduced-order physics.** Rigid bodies and a drive train with backlash, stiffness and
-  friction; no gear-tooth or bearing contact, deformation, heat or wear.
+  friction, optionally a stepper that can lose steps, an output encoder, end stops and a
+  winding temperature estimate ([optional drive physics](docs/dynamic-simulation.md#optional-drive-physics));
+  no gear-tooth or bearing contact, deformation, transient heating or wear.
 * **Narrower than a CAD tool.** Only revolute joints can be driven; geometric tolerances are
   scalar deviations, not full GD&T zones.
 
@@ -128,6 +130,7 @@ All of them: [engineering limitations](docs/engineering-limitations.md),
 |:--|:--|
 | [Features](docs/features.md) | Everything the tool does, by area |
 | [Parts choice](docs/parts-choice.md) | Cheapest bearings and gearbox that still meet the motion target |
+| [Drive options](docs/dynamic-simulation.md#optional-drive-physics) | Steppers that lose steps, output encoders, friction, end stops, motor heating, frequency response ([worked example](examples/drive_options/results.md)) |
 | [Python SDK](docs/python-sdk.md) | The same experiment from Python |
 | [Verification](docs/verification.md) | Benchmarks, tests, external validation, what is not proven |
 | [Project report](docs/project-report.md) | The whole system in one document |

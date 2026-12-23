@@ -62,7 +62,8 @@ class ManufacturingExperiment:
         self._fixed: dict[str, float] = {}
 
     def add_operating_variation(self, parameter: str, distribution: Distribution) -> None:
-        """Vary an operating condition (``payload_mass`` or ``speed_scale``)."""
+        """Vary an operating condition (``payload_mass``, ``speed_scale`` or
+        ``supply_voltage_scale``, which acts on motors with an electrical model)."""
         self._operating[parameter] = distribution
 
     def fix(self, tolerance: str, value: float) -> None:

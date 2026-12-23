@@ -11,7 +11,11 @@
 4. Assembly workbench: inspect components, move joints, read the readiness report.
 5. Features and datums, then Tolerances: register what your drawings specify.
 6. Virtual assemblies: generate variants and see fits, backlash and deviations per variant.
-7. Mechanical model: enter motor and gearbox data; run a task on the nominal assembly.
+7. Mechanical model: enter motor and gearbox data; run a task on the nominal assembly. Edits
+   run as what-ifs before you save them, and the previous run stays on the charts: try
+   **Position sensor → Motor + output encoder** on the demo's reversal and watch the lost
+   motion fall, or **Drive type → Stepper** to see its load angle. The **Frequency response**
+   task draws a Bode plot of the drive.
 8. Experiment builder: sampling, task, constraints; launch and watch the live monitor.
 9. Robustness, Sensitivity, Worst case, Tolerance optimisation, Design comparison.
 10. Reports: download PDF, Markdown, JSON or CSV; replay any scenario.

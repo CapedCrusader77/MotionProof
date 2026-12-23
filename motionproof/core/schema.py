@@ -286,8 +286,21 @@ class Motor(_Model):
     torque_speed: list[tuple[float, float]] = Field(default_factory=list)
     rotor_inertia: float = Field(gt=0, description="kg*m^2")
     friction_torque: float = Field(default=0.0, ge=0)
+    # optional electrical model (SI, so the back-EMF constant equals the torque constant)
+    torque_constant: float | None = Field(default=None, gt=0, description="N*m/A")
+    winding_resistance: float | None = Field(default=None, gt=0, description="ohm, phase")
+    supply_voltage: float | None = Field(default=None, gt=0, description="V at the winding")
+    thermal_resistance: float | None = Field(
+        default=None, gt=0, description="K/W, winding to ambient (steady state)")
+    winding_inductance: float | None = Field(
+        default=None, gt=0, description="H, phase; with the resistance, the electrical time "
+                                        "constant that rolls stepper torque off at speed")
     source: str
     confidence: Confidence
+
+    @property
+    def electrical(self) -> bool:
+        return self.torque_constant is not None and self.winding_resistance is not None
 
     @model_validator(mode="after")
     def _curve(self) -> Motor:
@@ -309,12 +322,41 @@ class Gearbox(_Model):
 
 
 class Controller(_Model):
-    """Motor-side PD with load feedforward; output-referred gains, derived from ``bandwidth``
-    when ``None``."""
+    """How the motor is driven.
 
+    ``kind = "servo"`` (default): PD with load feedforward; output-referred gains, derived from
+    ``bandwidth`` when ``None``. ``feedback`` says where the position sensor sits: on the motor
+    (lost motion in the gearbox is not seen) or also on the output (dual loop: an integrating
+    outer loop of ``outer_bandwidth`` trims the motor set point until the output reads the
+    command, closing around backlash and windup). ``encoder_counts`` quantises the measured
+    position (counts per revolution of the sensed shaft; ``None`` = ideal sensor).
+
+    ``kind = "stepper"``: an open-loop two-phase hybrid stepper with ideal microstepping. The
+    rotor is pulled towards the commanded angle by ``T(w) * sin(pole_pairs * error)``, where
+    ``T(w)`` is the motor's available torque at speed; beyond a quarter electrical period the
+    restoring torque falls and the rotor can slip whole electrical cycles (4 full steps).
+    """
+
+    kind: Literal["servo", "stepper"] = "servo"
     bandwidth: float = Field(default=40.0, gt=0, description="rad/s")
     kp: float | None = None
     kd: float | None = None
+    feedback: Literal["motor", "output"] = "motor"
+    outer_bandwidth: float | None = Field(
+        default=None, gt=0,
+        description="rad/s of the output loop that trims the motor set point when feedback is "
+                    "on the output (None = bandwidth / 5)")
+    encoder_counts: int | None = Field(default=None, gt=0)
+    pole_pairs: int = Field(default=50, gt=0, description="stepper rotor teeth (50 = 1.8 deg)")
+    stepper_damping_ratio: float = Field(
+        default=0.15, ge=0, description="electrical and mechanical damping of the stepper mode")
+    microsteps: int | None = Field(
+        default=None, gt=0, description="stepper driver microsteps per full step (None = "
+                                        "ideal, continuous field angle)")
+    detent_torque: float = Field(
+        default=0.0, ge=0,
+        description="stepper cogging torque amplitude at the motor shaft, N*m (period: one "
+                    "full step)")
 
 
 class JointDrive(_Model):
@@ -323,10 +365,28 @@ class JointDrive(_Model):
     controller: Controller = Controller()
     friction: float = Field(default=0.0, ge=0, description="output Coulomb friction, N*m")
     damping: float = Field(default=0.0, ge=0, description="output viscous damping, N*m*s/rad")
+    static_friction: float | None = Field(
+        default=None, ge=0,
+        description="output breakaway friction, N*m (None = same as Coulomb friction)")
+    stribeck_velocity: float = Field(
+        default=0.01, gt=0, description="rad/s over which friction falls from static to Coulomb")
+    limits: tuple[float, float] | None = Field(
+        default=None, description="mechanical end stops of the output, rad (lower, upper)")
+    bearing_friction_arm: float = Field(
+        default=0.0, ge=0,
+        description="m: bearing friction torque per newton of radial load on the joint "
+                    "(friction coefficient x bore radius); adds load-dependent friction")
+
+    @model_validator(mode="after")
+    def _limits(self) -> JointDrive:
+        if self.limits is not None and not self.limits[0] < self.limits[1]:
+            raise ValueError("limits must be (lower, upper) with lower < upper")
+        return self
 
 
 EffectTarget = Literal[
-    "backlash", "efficiency", "stiffness", "friction", "damping", "radial_play",
+    "backlash", "efficiency", "stiffness", "friction", "static_friction",
+    "bearing_friction_arm", "damping", "radial_play",
     "tilt_x", "tilt_y", "offset_x", "offset_y", "offset_z", "zero_offset", "torque_scale",
 ]
 

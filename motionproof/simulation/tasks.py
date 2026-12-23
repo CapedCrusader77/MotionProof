@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import bisect
+import math
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
 
@@ -58,10 +59,46 @@ class WorkspaceSweep(_Task):
     settle: float = Field(default=0.3, gt=0)
 
 
+class FrequencyResponse(_Task):
+    """Stepped sine on one joint about a pose: closed-loop gain and phase of the output.
+
+    Each frequency runs ``cycles`` whole periods; the first and last are faded in and out so
+    position and velocity stay continuous, and the middle cycles are fitted.
+    """
+
+    type: Literal["frequency_response"] = "frequency_response"
+    pose: Pose
+    joint: str
+    amplitude: float = Field(default=0.005, gt=0, le=0.5, description="rad")
+    frequencies: list[float] = Field(
+        default_factory=lambda: [1.0, 2.0, 4.0, 8.0, 16.0, 32.0], min_length=2,
+        description="Hz, increasing")
+    cycles: int = Field(default=12, ge=4, le=60)
+
+
 Task = Annotated[
-    PointToPoint | Reversal | StaticHold | RepeatCycles | WorkspaceSweep,
+    PointToPoint | Reversal | StaticHold | RepeatCycles | WorkspaceSweep | FrequencyResponse,
     Field(discriminator="type"),
 ]
+
+
+@dataclass
+class Sine:
+    """One stepped-sine segment of a frequency-response plan."""
+
+    t0: float
+    freq: float
+    cycles: int
+
+    @property
+    def t1(self) -> float:
+        return self.t0 + self.cycles / self.freq
+
+    def fit_window(self) -> tuple[float, float]:
+        """Whole cycles at full amplitude, after the response has settled (second half)."""
+        period = 1.0 / self.freq
+        first = max(1, self.cycles // 2)
+        return self.t0 + first * period, self.t1 - period
 
 
 @dataclass
@@ -72,6 +109,9 @@ class Plan:
     times: list[float] = field(default_factory=list)
     poses: list[list[float]] = field(default_factory=list)
     measurements: list[tuple[float, str]] = field(default_factory=list)
+    sines: list[Sine] = field(default_factory=list)
+    sine_joint: int = 0
+    sine_amplitude: float = 0.0
 
     def add(self, dt: float, pose: Pose, label: str | None = None) -> None:
         t = (self.times[-1] if self.times else 0.0) + (dt if self.times else 0.0)
@@ -91,6 +131,8 @@ class Plan:
 
     def command(self, t: float) -> tuple[list[float], list[float]]:
         """Commanded positions and velocities at time ``t``."""
+        if self.sines and self.sines[0].t0 <= t < self.sines[-1].t1:
+            return self._sine(t)
         times = self.times
         if t <= times[0]:
             return self.poses[0], [0.0] * len(self.joints)
@@ -104,6 +146,27 @@ class Plan:
         q0, q1 = self.poses[i], self.poses[i + 1]
         q = [a + (b - a) * blend for a, b in zip(q0, q1, strict=True)]
         qd = [(b - a) * rate for a, b in zip(q0, q1, strict=True)]
+        return q, qd
+
+
+    def _sine(self, t: float) -> tuple[list[float], list[float]]:
+        seg = self.sines[bisect.bisect_right([s.t0 for s in self.sines], t) - 1]
+        w = 2.0 * math.pi * seg.freq
+        tau, period = t - seg.t0, 1.0 / seg.freq
+        # fade in over the first cycle and out over the last (raised cosine)
+        if tau < period:
+            env, denv = 0.5 * (1 - math.cos(math.pi * tau / period)), \
+                0.5 * math.pi / period * math.sin(math.pi * tau / period)
+        elif tau > seg.t1 - seg.t0 - period:
+            r = seg.t1 - t
+            env, denv = 0.5 * (1 - math.cos(math.pi * r / period)), \
+                -0.5 * math.pi / period * math.sin(math.pi * r / period)
+        else:
+            env, denv = 1.0, 0.0
+        a = self.sine_amplitude
+        q, qd = list(self.poses[0]), [0.0] * len(self.joints)
+        q[self.sine_joint] += a * env * math.sin(w * tau)
+        qd[self.sine_joint] = a * (denv * math.sin(w * tau) + env * w * math.cos(w * tau))
         return q, qd
 
 
@@ -145,6 +208,22 @@ def build_plan(task: _Task, joints: list[str]) -> Plan:
         for i, pose in enumerate(task.poses[1:], start=1):
             plan.add(task.move_time, pose)
             plan.add(task.settle, pose, f"pose_{i}")
+    elif isinstance(task, FrequencyResponse):
+        if task.joint not in joints:
+            raise KeyError(f"frequency-response joint {task.joint!r} is not a driven joint")
+        freqs = task.frequencies
+        if any(f <= 0 for f in freqs) or freqs != sorted(set(freqs)):
+            raise ValueError("frequencies must be positive and strictly increasing")
+        plan.add(0, task.pose)
+        plan.add(task.pre_settle, task.pose)
+        t = task.pre_settle
+        for f in freqs:
+            plan.sines.append(Sine(t, f, task.cycles))
+            t = plan.sines[-1].t1
+        plan.add(t - task.pre_settle, task.pose)
+        plan.add(0.2, task.pose, "end")
+        plan.sine_joint = joints.index(task.joint)
+        plan.sine_amplitude = task.amplitude
     else:
         raise TypeError(f"unsupported task {type(task).__name__}")
     return plan

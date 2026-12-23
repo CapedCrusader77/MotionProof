@@ -164,13 +164,19 @@ export function WorkbenchScreen() {
                   </div>))}</div>))}
               <div className="tree-group">Joints</div>
               {joints.length === 0 && <div className="list-item dim"><span className="name">No joints (geometry-only model)</span></div>}
-              {joints.map((j) => (
+              {joints.map((j) => {
+                // a drive's end stops narrow the travel shown on the slider
+                const stops = m.spec.drives[j.name]?.limits ?? null;
+                const lo = stops ? stops[0] : j.range ? j.range[0] : -3.14;
+                const hi = stops ? stops[1] : j.range ? j.range[1] : 3.14;
+                return (
                 <div key={j.name} style={{ padding: "4px 10px" }}>
                   <div className="row center" style={{ gap: 6 }}><span className="grow">{j.name}</span>{j.driven && <Badge kind="info">driven</Badge>}
+                    {stops && <Badge kind="plain" title={`End stops ${fmt((stops[0] * 180) / Math.PI, 3)}° to ${fmt((stops[1] * 180) / Math.PI, 3)}°`}>end stops</Badge>}
                     <span className="mono faint">{fmt(((q[j.name] ?? m.spec.held_joints[j.name] ?? 0) * 180) / Math.PI, 3)}°</span></div>
-                  <input type="range" style={{ width: "100%" }} aria-label={`${j.name} angle`} min={j.range ? j.range[0] : -3.14} max={j.range ? j.range[1] : 3.14} step={0.01}
+                  <input type="range" style={{ width: "100%" }} aria-label={`${j.name} angle`} min={lo} max={hi} step={0.01}
                     value={q[j.name] ?? m.spec.held_joints[j.name] ?? 0} onChange={(e) => setQ({ ...q, [j.name]: Number(e.target.value) })} />
-                </div>))}
+                </div>); })}
             </Panel>
             <Viewer modelId={m.id} stamp={m.geometry_fingerprint} components={m.components} pose={pose} selected={selected}
               onSelect={setSelected} hidden={hidden} isolate={isolate}

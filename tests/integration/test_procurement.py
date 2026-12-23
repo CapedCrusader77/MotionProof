@@ -141,3 +141,39 @@ def test_cancel_returns_no_decision(model: MechanicalModel, tmp_path: Path) -> N
     stop.set()
     out = pc.run(_cfg(), model, _experiment(), tmp_path, cancel=stop)
     assert out["status"] == "cancelled" and out["recommended"] is None
+
+
+def test_an_option_can_change_the_drive_train(model: MechanicalModel, tmp_path: Path) -> None:
+    """A sensor upgrade competes with part grades: the patch merges into the drive only."""
+    cfg = _cfg(slots={"sensor": [
+        {"name": "motor encoder", "cost": 0},
+        {"name": "output encoder", "cost": 15,
+         "drives": {"shoulder": {"controller": {"feedback": "output", "encoder_counts": 4096}}}}]})
+    plain, upgraded = (pc.combo_spec(model.spec, {"sensor": o}, tmp_path)
+                       for o in cfg.slots["sensor"])
+    assert plain.drives["shoulder"].controller.feedback == "motor"
+    ctl = upgraded.drives["shoulder"].controller
+    assert ctl.feedback == "output" and ctl.encoder_counts == 4096
+    assert ctl.bandwidth == model.spec.drives["shoulder"].controller.bandwidth  # kept
+    assert upgraded.tolerances == model.spec.tolerances
+
+    clash = _cfg(slots={"a": [{"name": "x", "cost": 1, "drives": {
+        "shoulder": {"controller": {"feedback": "output"}}}}], "b": [{"name": "y", "cost": 1,
+        "drives": {"shoulder": {"controller": {"feedback": "motor"}}}}]})
+    with pytest.raises(ValueError, match="more than one option"):
+        pc.combo_spec(model.spec, {"a": clash.slots["a"][0], "b": clash.slots["b"][0]},
+                      tmp_path)
+    with pytest.raises(ValueError, match="has no drive"):
+        pc.combo_spec(model.spec, {"a": pc.PartOption(name="z", cost=0, drives={
+            "elbow": {"friction": 0.1}})}, tmp_path)
+
+
+def test_output_encoder_option_raises_the_pass_rate(model: MechanicalModel,
+                                                     tmp_path: Path) -> None:
+    cfg = _cfg(samples=16, slots={"sensor": [
+        {"name": "motor encoder", "cost": 0},
+        {"name": "output encoder", "cost": 15,
+         "drives": {"shoulder": {"controller": {"feedback": "output"}}}}]})
+    rec = pc.run(cfg, model, _experiment(16), tmp_path)
+    rates = {r["parts"]["sensor"]: r["pass_rate"] for r in rec["options"]}
+    assert rates["output encoder"] > rates["motor encoder"]

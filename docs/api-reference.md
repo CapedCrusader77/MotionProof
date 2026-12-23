@@ -17,7 +17,7 @@ account works in its own workspace and sees only its own jobs.
 | Features | `GET`/`POST /models/{id}/features`, `DELETE /models/{id}/features/{feature}`, `GET /models/{id}/feature-suggestions` |
 | Tolerances | `GET`/`POST /tolerances?model_id=`, `PUT`/`DELETE /tolerances/{id}?model_id=` |
 | Assemblies | `POST /assemblies/generate-variants`, `POST /assemblies/validate` |
-| Mechanics | `POST /mechanics/configure`, `POST /tasks` (one synchronous run) |
+| Mechanics | `POST /mechanics/configure`, `POST /tasks` (one synchronous run; optional `drives` runs other drive trains without saving them, a what-if) |
 | Experiments | `POST /experiments`, `GET /experiments`, `GET /experiments/{id}`, `POST .../run`, `GET .../progress`, `POST .../cancel`, `GET .../results`, `GET .../analysis?metric=`, `POST .../replay`, `POST .../optimise`, `GET .../analyses/{name}` |
 | Calibration | `POST /measurements/import`, `GET /measurements?project_id=`, `POST /calibration`, `GET /calibration/{model_id}` |
 | Reports | `GET /reports/{experiment_id}?format=json|markdown|csv|pdf` |

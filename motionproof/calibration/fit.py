@@ -41,7 +41,7 @@ SIGNALS: dict[str, tuple[str, dict[str, float]]] = {
 }
 TIME_UNITS = {"s": 1.0, "ms": 1e-3}
 PARAMETERS = {"backlash", "stiffness", "friction", "efficiency", "damping", "zero_offset",
-              "damping_ratio"}
+              "damping_ratio", "static_friction", "bearing_friction_arm"}
 MAX_ROWS = 2_000_000
 
 

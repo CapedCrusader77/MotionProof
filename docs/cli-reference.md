@@ -9,6 +9,7 @@ blocked); 2 usage or input error. `--home` selects the workspace.
 | `motionproof inspect FILE [--json]` | Inspect a CAD or model file without importing |
 | `motionproof reference create DIR` | Write the synthetic reference model |
 | `motionproof model validate MODEL.yaml` | Readiness report |
+| `motionproof model simulate MODEL.yaml TASK.json [--json] [--drives PATCH.yaml]` | Run one task (any type, frequency response included) on the nominal design; metrics and, for a stepped sine, a Bode table. `--drives` merges a patch into the drives for this run only (a what-if) |
 | `motionproof tolerance inspect MODEL.yaml` | Tolerances, fit classes, capability, findings |
 | `motionproof assembly generate-variants MODEL.yaml [--samples N --seed S -o FILE]` | Variants and derived quantities |
 | `motionproof experiment run EXPERIMENT.yaml` | Create and run an experiment |

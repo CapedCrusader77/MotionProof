@@ -1,0 +1,41 @@
+# Parts choice for the reference elbow with a third slot: an output encoder.
+# ALL COSTS ARE SYNTHETIC (illustrative numbers, not quotes); what each part delivers is an
+# assumption. Same bearings and gearbox options as examples/procurement/elbow_parts.yaml.
+#
+#   uv run motionproof procure examples/drive_options/elbow_parts_with_sensor.yaml
+name: Reference elbow, bearings, gearbox supplier and output encoder
+costs_are_synthetic: true
+currency: synthetic cost units
+budget: 70            # per assembly
+target:
+  constraint: bidirectional_positioning   # direction error at the end effector <= 2 mm
+  min_pass: 0.95
+  confidence: 0.95
+samples: 200
+seed: 7
+slots:
+  bearings:
+    - name: CN, normal clearance
+      cost: 4
+    - name: C2, reduced clearance
+      cost: 8
+      distributions:
+        bearing_internal_clearance: {type: uniform, low: 0.001, high: 0.009}
+        s1_planet_bearing_clearance: {type: uniform, low: 0.003, high: 0.010}
+        s2_planet_bearing_clearance: {type: uniform, low: 0.003, high: 0.010}
+  gearbox:
+    - name: Supplier A, standard
+      cost: 22
+    - name: Supplier B, precision
+      cost: 38
+      scales: {s1_backlash_sp: 0.6, s1_backlash_pr: 0.6, s2_backlash_sp: 0.6,
+               s2_backlash_pr: 0.6}
+      distributions:
+        output_friction: {type: uniform, low: 0.02, high: 0.06}
+  sensor:
+    - name: motor encoder only
+      cost: 0
+    - name: output encoder, 4096 counts
+      cost: 15
+      drives:
+        shoulder: {controller: {feedback: output, encoder_counts: 4096}}

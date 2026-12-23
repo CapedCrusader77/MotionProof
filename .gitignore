@@ -18,6 +18,7 @@ MUJOCO_LOG.TXT
 .claude/
 examples/*
 !examples/procurement/
+!examples/drive_options/
 frontend/e2e-results/
 /demo/
 /external_data/
