@@ -32,10 +32,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # CVE-2026-137940 (Pillow 13.0.0, no fixed release yet): a crafted image can crash an integer
+      # divide or modulo in PIL.ImageMath. Neither MotionProof nor its installed dependencies use
+      # ImageMath. Remove the exception once a fixed Pillow is released.
       - name: Python dependencies with known vulnerabilities
         run: |
           uv export --frozen --no-hashes --no-emit-project > requirements.audit.txt
-          uvx pip-audit -r requirements.audit.txt --no-deps --disable-pip
+          uvx pip-audit -r requirements.audit.txt --no-deps --disable-pip --ignore-vuln CVE-2026-137940
       - name: JavaScript dependencies with known vulnerabilities
         run: npm audit --omit=dev
         working-directory: frontend

@@ -33,7 +33,8 @@ reverse proxy, or keep it on a private network.
 * **Public health check.** `GET /health` answers only `{"status": "ok"}`; versions, paths and job
   counts are at `GET /system`, behind sign-in.
 * **Dependencies.** CI fails on a known vulnerability in the locked Python or JavaScript
-  dependencies, and Dependabot proposes updates.
+  dependencies, and Dependabot proposes updates. Any exception is listed, with its reason, in
+  `.github/workflows/ci.yml`.
 * Uploads are limited to 300 MB (CAD) and 50 MB (measurements), stored under sanitised names,
   and never executed. No CAD macros or scripts are run.
 * Paths inside a model directory are resolved and refused if they leave it.
