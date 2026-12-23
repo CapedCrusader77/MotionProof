@@ -53,3 +53,10 @@ robust = ManufacturingExperiment(model=dual, task=task.model_dump(), samples=100
 robust.add_constraint("lost_motion", "<=", 0.0065)
 print(robust.run().failure_estimate)
 ```
+
+## From a STEP file
+
+[`examples/step_to_motion/hinge_study.py`](../examples/step_to_motion/hinge_study.py) goes the whole
+way in Python: import a STEP assembly, build its joint on the real bearing seats, tolerance those
+seats, compare three designs, and measure the worst assembly on its changed solids. The steps are
+explained in [from STEP to motion](step-to-motion.md).

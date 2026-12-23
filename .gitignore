@@ -19,6 +19,7 @@ MUJOCO_LOG.TXT
 examples/*
 !examples/procurement/
 !examples/drive_options/
+!examples/step_to_motion/
 frontend/e2e-results/
 /demo/
 /external_data/

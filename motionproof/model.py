@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from motionproof.core.schema import MechanicalModelSpec
 from motionproof.manufacturing.variants import Variant, nominal_values, resolve_variant
-from motionproof.simulation.engine import Engine, SimResult
+from motionproof.simulation.engine import Engine, SimResult, apply_axes
 from motionproof.simulation.tasks import _Task
 
 
@@ -118,8 +118,11 @@ class MechanicalModel:
     def fingerprint(self) -> str:
         """Hash of the specification and the dynamics model file."""
         h = hashlib.sha256()
-        h.update(json.dumps(self.spec.model_dump(mode="json", by_alias=True),
-                            sort_keys=True).encode())
+        data = self.spec.model_dump(mode="json", by_alias=True)
+        for key in ("geometry_effects", "joint_axes", "mechanism"):
+            if not data[key]:  # unused: the fingerprint of an existing model does not change
+                del data[key]
+        h.update(json.dumps(data, sort_keys=True).encode())
         if self.xml_path is not None:
             h.update(self.xml_path.read_bytes())
         return h.hexdigest()[:16]
@@ -127,6 +130,8 @@ class MechanicalModel:
     def geometry_fingerprint(self) -> str:
         h = hashlib.sha256()
         for f in sorted(self.geometry_dir.rglob("*")):
+            if "as-made" in f.relative_to(self.geometry_dir).parts:
+                continue  # regenerated variants: made from the model, not part of it
             if f.is_file() and f.suffix.lower() in {".stl", ".step", ".stp", ".obj", ".xml"}:
                 h.update(f.name.encode())
                 h.update(f.read_bytes())
@@ -167,10 +172,13 @@ class MechanicalModel:
         """
         if self.mj_model is None:
             return {"bodies": {}}
-        if values is None or not self.spec.drives:
+        if values is None or not (self.spec.drives or self.spec.joint_axes):
             model = self.mj_model
-        else:
+        elif self.spec.drives:
             model = self.engine.build_model(self.variant(values), 0.0)
+        else:  # a mechanism without a drive yet
+            model = copy.copy(self.mj_model)
+            apply_axes(model, self.variant(values))
         data = mujoco.MjData(model)
         for name, value in {**self.spec.held_joints, **(pose or {})}.items():
             jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)

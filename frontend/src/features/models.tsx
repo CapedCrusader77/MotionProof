@@ -40,6 +40,10 @@ export function ImportScreen() {
   const isMesh = ext === ".stl" || ext === ".obj";
   const supported = !primary || FORMATS.includes(ext);
   const pick = (list: FileList | null) => { if (list && list.length) { setFiles(Array.from(list)); setError(null); setResult(null); setStage("idle"); } };
+  const example = async () => {
+    try { setFiles([await api.exampleStep()]); setError(null); setResult(null); setStage("idle"); }
+    catch (e) { setError((e as Error).message); }
+  };
   const upload = async () => {
     setStage("uploading"); setError(null);
     try {
@@ -64,6 +68,7 @@ export function ImportScreen() {
               <div className="small">For URDF or MJCF, select the model file first together with its mesh files.</div>
               <input ref={input} type="file" multiple hidden accept={FORMATS.join(",")} onChange={(e) => pick(e.target.files)} />
             </div>
+            {!primary && <p className="small muted">No file at hand? <button className="btn ghost small" onClick={() => void example()}>Use the example hinge</button> A synthetic STEP assembly of three parts, to try the whole path from CAD to motion.</p>}
             {primary && (
               <div className="col" style={{ marginTop: 10 }}>
                 <dl className="kv"><dt>File</dt><dd>{primary.name}</dd><dt>Size</dt><dd>{(primary.size / 1024).toFixed(1)} kB</dd>
@@ -86,6 +91,7 @@ export function ImportScreen() {
             <Panel title="Import result" actions={<button className="btn primary small" onClick={() => go("workbench")}>Open in workbench</button>}>
               <dl className="kv"><dt>Format</dt><dd>{result.inventory.format}</dd><dt>Components</dt><dd>{result.inventory.components.length}</dd>
                 <dt>Geometry units</dt><dd>{result.inventory.units.geometry}</dd><dt>Model id</dt><dd>{result.id}</dd></dl>
+              {result.inventory.format === "step" && <Alert kind="info">A STEP file does not say what moves. <button className="btn small" onClick={() => go("mechanics")}>Build the moving model</button> from its parts: the shafts that sit in bores are found for you.</Alert>}
               <div className="col" style={{ marginTop: 10, gap: 6 }}>
                 {result.inventory.warnings.length === 0 ? <Alert kind="ok">No import warnings.</Alert>
                   : result.inventory.warnings.map((w, i) => <Alert key={i} kind="warn">{w}</Alert>)}
@@ -230,7 +236,8 @@ export function FeaturesScreen() {
     <div className="page">
       <Load state={model}>{(m) => {
         const comp = component ?? m.components[0]?.id ?? "";
-        const sug = suggestions.data?.[comp] ?? [];
+        // a cylinder interrupted along its axis (two bearing seats in one housing) is several features
+        const sug = (suggestions.data?.[comp] ?? []).flatMap((s) => (s.segments && s.segments.length > 1 ? s.segments.map((g) => ({ ...s, ...g })) : [s]));
         const nominalDia = draft?.nominal.diameter;
         return (<>
           <div className="page-head"><h1>Feature and datum mapping</h1><span className="sub">{m.name}</span><span className="spacer" />

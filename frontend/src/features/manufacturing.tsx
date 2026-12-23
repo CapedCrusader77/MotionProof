@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Download, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../lib/api";
 import { useAsync } from "../hooks/useAsync";
 import { useModel, usePose } from "../hooks/useModel";
 import { useApp } from "../stores/app";
-import type { Distribution, Tolerance, ToleranceReviewRow, Variant } from "../lib/types";
-import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, fmt, pct, signed } from "../components/ui";
+import type { AsMade, Distribution, Feature, GeometryEffect, GeometryParameter, ModelDetail, Tolerance, ToleranceReviewRow, Variant } from "../lib/types";
+import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, cap, fmt, pct, signed } from "../components/ui";
 import { Viewer, type Marker } from "../components/Viewer";
 
 const CHARACTERISTICS = ["length", "diameter", "thickness", "centre_distance", "gear_dimension", "position_x", "position_y",
@@ -61,6 +61,55 @@ function DensityChart({ row, t }: { row: ToleranceReviewRow; t: Tolerance }) {
   );
 }
 
+// ---------------------------------------------------------------- real features (Level B)
+
+const GEOMETRY_LABEL: Record<GeometryParameter, string> = { diameter: "its diameter", offset_x: "axis position, x", offset_y: "axis position, y",
+  tilt_x: "axis tilt about x", tilt_y: "axis tilt about y" };
+/** What a characteristic usually means for a cylinder; the engineer can choose otherwise. */
+const USUAL: Record<string, GeometryParameter> = { diameter: "diameter", position_x: "offset_x", position_y: "offset_y", offset: "offset_x",
+  parallelism: "tilt_x", perpendicularity: "tilt_x", angularity: "tilt_x", angular_misalignment: "tilt_x" };
+
+/** x and y of a cylinder's axis, as the backend defines them: axis × up and axis × x. */
+function axisFrame(axis: number[]): [number[], number[]] {
+  const n = Math.hypot(...axis);
+  const a = axis.map((v) => v / n);
+  const up = Math.abs(a[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+  const cross = (p: number[], q: number[]) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const c = cross(a, up), m = Math.hypot(...c);
+  const x = c.map((v) => v / m);
+  return [x, cross(a, x)];
+}
+/** A direction as an engineer says it: "+X", or its components when it is oblique. */
+function say(d: number[]): string {
+  const i = d.findIndex((v) => Math.abs(v) > 0.99999);
+  return i >= 0 ? `${d[i] > 0 ? "+" : "−"}${"XYZ"[i]}` : `(${d.map((v) => fmt(Math.abs(v) < 1e-9 ? 0 : v, 3)).join(", ")})`;
+}
+const onSolid = (m: ModelDetail | null | undefined, f: Feature | undefined) => m?.format === "step" && f?.geometry.kind === "cylinder" && !!f.geometry.radius;
+
+function GeometryField({ model, feature, tolerance, value, onChange }: { model: ModelDetail; feature: Feature; tolerance: Tolerance;
+  value: GeometryParameter | ""; onChange: (v: GeometryParameter | "") => void }) {
+  const [x, y] = axisFrame(feature.geometry.direction ?? [0, 0, 1]);
+  const carried = model.spec.joint_axes.find((a) => a.seats.includes(feature.id) || a.journals.includes(feature.id));
+  const drawn = 2 * (feature.geometry.radius ?? 0);
+  const implied = tolerance.characteristic === "diameter";
+  return (<>
+    <Field label="Changes on the solid" wide hint={implied ? `The part is given the actual diameter. Drawn: ${fmt(drawn, 7)} mm.`
+      : `x is ${say(x)}, y is ${say(y)}. ${value.startsWith("tilt") ? "An angle, or a length taken over the length of the feature." : "The deviation from the nominal value moves the axis."}`}>
+      <select value={implied ? "diameter" : value} disabled={implied} onChange={(e) => onChange(e.target.value as GeometryParameter | "")}>
+        <option value="">Nothing (a number only)</option>{Object.entries(GEOMETRY_LABEL).map(([k, v]) => <option key={k} value={k}>{cap(v) as string}</option>)}</select></Field>
+    {carried && (implied || value) && <p className="small muted wide">{implied ? `${feature.id} carries joint ${carried.joint}: with a fit, its diameter decides whether the shaft still turns.` : `${feature.id} carries joint ${carried.joint}: this moves the joint axis in every simulation.`}</p>}
+    {!carried && value && !implied && <p className="small muted wide">{feature.id} carries no joint, so this changes the solid and its fits but not the motion.</p>}
+  </>);
+}
+
+/** Mating features whose diameters are both toleranced but not yet compared by a fit. */
+function missingFits(m: ModelDetail, tolerances: Tolerance[]) {
+  const sized = new Map(tolerances.filter((t) => t.characteristic === "diameter" && t.feature).map((t) => [t.feature as string, t.id]));
+  return m.spec.features.filter((f) => f.mates_with && ["bore", "bearing_seat", "mounting_hole"].includes(f.type) && sized.has(f.id) && sized.has(f.mates_with))
+    .map((f) => ({ bore: sized.get(f.id)!, shaft: sized.get(f.mates_with!)! }))
+    .filter((p) => !m.spec.fits.some((q) => q.bore === p.bore && q.shaft === p.shaft));
+}
+
 // ---------------------------------------------------------------- tolerances
 
 export function TolerancesScreen() {
@@ -73,11 +122,13 @@ export function TolerancesScreen() {
   const [isNew, setIsNew] = useState(false);
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
+  const [geo, setGeo] = useState<GeometryParameter | "">("");
   useEffect(() => {
     if (isNew) return;
     const t = list.data?.tolerances.find((x) => x.id === selected);
     setDraft(t ? structuredClone(t) : null);
-  }, [selected, list.data, isNew]);
+    setGeo(model.data?.spec.geometry_effects.find((e) => e.tolerance === selected)?.parameter ?? "");
+  }, [selected, list.data, model.data, isNew]);
   const markers = useMemo<Marker[]>(() => {
     const f = model.data?.spec.features.find((x) => x.id === draft?.feature);
     return f && f.geometry.kind !== "none" ? [{ component: f.component, geometry: f.geometry }] : [];
@@ -89,6 +140,13 @@ export function TolerancesScreen() {
     setBusy(true);
     try {
       if (isNew) await api.createTolerance(modelId, draft); else await api.updateTolerance(modelId, draft);
+      const feature = model.data?.spec.features.find((f) => f.id === draft.feature);
+      const before: GeometryEffect[] = model.data?.spec.geometry_effects ?? [];
+      // a diameter needs no entry: its meaning is clear from the tolerance itself
+      const wanted = onSolid(model.data, feature) && draft.characteristic !== "diameter" && geo && feature
+        ? [{ tolerance: draft.id, feature: feature.id, parameter: geo }] : [];
+      const after = [...before.filter((e) => e.tolerance !== draft.id), ...wanted];
+      if (JSON.stringify(after) !== JSON.stringify(before)) await api.configureMechanics({ model_id: modelId, geometry_effects: after });
       notify("ok", `Tolerance ${draft.id} saved. Existing experiments keep their own snapshot.`);
       setIsNew(false); setSelected(draft.id); list.reload(); model.reload();
     } catch (e) { notify("error", (e as Error).message); } finally { setBusy(false); }
@@ -100,13 +158,18 @@ export function TolerancesScreen() {
   };
   const create = () => {
     const comp = model.data?.components[0]?.id ?? "";
-    setIsNew(true); setSelected(null);
+    setIsNew(true); setSelected(null); setGeo("");
     // a blank entry: every value must be supplied by the engineer, nothing is pre-filled as if specified
     setDraft({ id: "", component: comp, feature: null, parameter: "", characteristic: "diameter", category: "dimensional", nominal: NaN, upper: NaN, lower: NaN,
       unit: "mm", datum: null, zone_group: null, distribution: { type: "uniform", low: NaN, high: NaN }, correlation_group: null, source: "", confidence: "estimated",
       verification: "unverified", process: null, note: null });
   };
   const patch = (p: Partial<Tolerance>) => draft && setDraft({ ...draft, ...p });
+  const setFits = async (fits: ModelDetail["spec"]["fits"], done: string) => {
+    try { await api.configureMechanics({ model_id: modelId, fits }); notify("ok", done); list.reload(); model.reload(); }
+    catch (e) { notify("error", (e as Error).message); }
+  };
+  const feature = model.data?.spec.features.find((f) => f.id === draft?.feature);
   const draftValid = draft !== null && draft.id.trim() !== "" && draft.parameter.trim() !== "" && draft.source.trim() !== ""
     && [draft.nominal, draft.upper, draft.lower].every(Number.isFinite) && draft.upper >= draft.lower;
 
@@ -145,7 +208,9 @@ export function TolerancesScreen() {
                 </Panel>
                 <Panel title="Fits and correlations" flush style={{ maxHeight: 260 }}>
                   <table className="grid"><thead><tr><th>Fit</th><th>Class</th><th className="num">Min clearance</th><th className="num">Max clearance</th></tr></thead><tbody>
-                    {data.fits.length === 0 && <tr><td colSpan={4} className="muted">No fits defined.</td></tr>}
+                    {data.fits.length === 0 && <tr><td colSpan={4} className="muted">No fits defined. Two mating features with diameter tolerances can be compared as a fit.</td></tr>}
+                    {model.data && missingFits(model.data, data.tolerances).map((p) => <tr key={`${p.bore}|${p.shaft}`}><td colSpan={4}>
+                      <button className="btn small" onClick={() => void setFits([...model.data!.spec.fits, { id: `${p.shaft}_in_${p.bore}`, shaft: p.shaft, bore: p.bore, role: "generic" }], "Fit added")}><Plus />Add fit: {p.shaft} in {p.bore}</button></td></tr>)}
                     {data.fits.map((f) => <tr key={f.fit}><td>{f.fit}</td><td><Badge kind={f.class === "clearance" ? "ok" : f.class === "transition" ? "warn" : "info"}>{f.class}</Badge></td>
                       <td className="num">{signed(f.min_clearance * 1000)} µm</td><td className="num">{signed(f.max_clearance * 1000)} µm</td></tr>)}
                   </tbody></table>
@@ -167,12 +232,18 @@ export function TolerancesScreen() {
                       <Field label="Parameter"><input className="input" value={draft.parameter} onChange={(e) => patch({ parameter: e.target.value })} /></Field>
                       <Field label="Component"><select value={draft.component} onChange={(e) => patch({ component: e.target.value })}>
                         {[...new Set([draft.component, ...(model.data?.components.map((c) => c.id) ?? [])])].filter(Boolean).map((c) => <option key={c}>{c}</option>)}</select></Field>
-                      <Field label="Feature"><select value={draft.feature ?? ""} onChange={(e) => patch({ feature: e.target.value || null })}><option value="">None</option>
+                      <Field label="Feature"><select value={draft.feature ?? ""} onChange={(e) => {
+                        // the feature says which part it is on and, for a cylinder, how large it is drawn
+                        const f = model.data?.spec.features.find((q) => q.id === e.target.value);
+                        patch({ feature: e.target.value || null, ...(f ? { component: f.component } : {}) });
+                        if (isNew) setGeo(USUAL[draft.characteristic] ?? "");
+                      }}><option value="">None</option>
                         {model.data?.spec.features.map((f) => <option key={f.id}>{f.id}</option>)}</select></Field>
                       <Field label="Category"><select value={draft.category} onChange={(e) => patch({ category: e.target.value as Tolerance["category"] })}>
                         {["dimensional", "geometric", "assembly", "mechanical"].map((c) => <option key={c}>{c}</option>)}</select></Field>
-                      <Field label="Characteristic"><select value={draft.characteristic} onChange={(e) => patch({ characteristic: e.target.value })}>
+                      <Field label="Characteristic"><select value={draft.characteristic} onChange={(e) => { patch({ characteristic: e.target.value }); if (isNew) setGeo(USUAL[e.target.value] ?? ""); }}>
                         {CHARACTERISTICS.map((c) => <option key={c} value={c}>{c.replace(/_/g, " ")}</option>)}</select></Field>
+                      {model.data && feature && onSolid(model.data, feature) && <GeometryField model={model.data} feature={feature} tolerance={draft} value={geo} onChange={setGeo} />}
                     </div>
                     <div className="form three">
                       <Field label="Nominal"><Num value={draft.nominal} onChange={(v) => patch({ nominal: v })} /></Field>
@@ -228,15 +299,40 @@ export function VirtualAssemblyScreen() {
   const set = useAsync(modelId && request > 0 ? () => api.generateVariants(modelId, method, samples, seed) : null, [modelId, request]);
   const [picked, setPicked] = useState<Variant | null>(null);
   const detail = useAsync(modelId && picked ? () => api.variantDetail(modelId, picked.values) : null, [modelId, picked?.id]);
-  const [mode, setMode] = useState<"overlay" | "nominal" | "variant">("overlay");
+  const [mode, setMode] = useState<"overlay" | "nominal" | "variant" | "solids">("overlay");
   const [magnify, setMagnify] = useState(200);
+  const levelB = detail.data?.geometry?.level === "B" ? (detail.data.geometry as AsMade) : null;
+  const [exaggerate, setExaggerate] = useState(50);
+  // the changed solids are drawn from their own meshes; a few micrometres only show when enlarged
+  const solids = useAsync(modelId && picked && mode === "solids" ? () => api.asMade(modelId, picked.values, exaggerate) : null, [modelId, picked?.id, mode, exaggerate]);
+  const [exporting, setExporting] = useState(false);
+  const download = async () => {
+    if (!modelId || !picked) return;
+    setExporting(true);
+    try {
+      const made = await api.asMade(modelId, picked.values, 1, true);
+      for (const part of made.parts) {
+        const a = Object.assign(document.createElement("a"), { href: api.asMadeUrl(modelId, made.key, part, "step"), download: `${picked.id}_${part}.step` });
+        document.body.appendChild(a); a.click(); a.remove();
+      }
+    } catch (e) { notify("error", (e as Error).message); } finally { setExporting(false); }
+  };
   const nominalPose = usePose(modelId, {});
   const variantPose = usePose(picked ? modelId : null, {}, picked?.values);
   useEffect(() => { if (set.error) notify("error", set.error); }, [set.error, notify]);
   if (!modelId) return <NeedSelection what="model" action={<button className="btn primary" onClick={() => go("projects")}>Open projects</button>} />;
   const hasTol = (model.data?.spec.tolerances.length ?? 0) > 0;
   const joint = (v: Variant) => Object.values(v.joints)[0];
-  const worst = set.data ? [...set.data.variants].sort((a, b) => (joint(b)?.backlash ?? 0) - (joint(a)?.backlash ?? 0))[0] : null;
+
+  const hasAxes = (model.data?.spec.joint_axes.length ?? 0) > 0;
+  const hasGaps = !!set.data?.variants[0]?.running_gaps?.length;
+  const gapOf = (v: Variant) => Math.min(...(v.running_gaps ?? []).map((g) => g.gap_mm));
+  const isStep = model.data?.format === "step";
+  const tiltOf = (v: Variant) => Math.max(0, ...Object.values(v.axes ?? {}).map((a) => a.tilt));
+  // the variant furthest from the design, by what this model is about
+  const [badness, worstTitle] = hasGaps ? [(v: Variant) => -gapOf(v), "Smallest gap in this set"]
+    : hasAxes ? [tiltOf, "Largest axis tilt in this set"] : [(v: Variant) => joint(v)?.backlash ?? 0, "Largest backlash in this set"];
+  const worst = set.data ? [...set.data.variants].sort((a, b) => badness(b) - badness(a))[0] : null;
 
   const changed = new Set<string>([...(detail.data?.geometry?.changed_components.map((c) => c.component) ?? []),
     ...(detail.data?.deviations.slice(0, 8).map((d) => d.component) ?? [])]);
@@ -253,29 +349,38 @@ export function VirtualAssemblyScreen() {
         <button className="btn primary" disabled={!hasTol || set.loading || !(samples >= 1 && samples <= 500)} onClick={() => { setPicked(null); setRequest((r) => r + 1); }}><RefreshCw />Generate</button>
       </div>
       {!hasTol && <Alert kind="warn">This model has no tolerances. Define them in Manufacturing before generating variants.</Alert>}
-      <div className="split" style={{ gridTemplateColumns: "330px minmax(0, 1fr) 340px" }}>
+      <div className="split" style={{ gridTemplateColumns: `${hasAxes ? 372 : 330}px minmax(0, 1fr) 340px` }}>
         <Panel title="Variants" flush foot={set.data ? `${set.data.method}, seed ${set.data.seed}${set.data.note ? " · " + set.data.note : ""}` : undefined}>
           {request === 0 ? <Empty title="No variants generated">Choose a sampling method and generate virtual manufactured assemblies from the tolerance distributions.</Empty> : (
             <Load state={set} label="Generating variants">{(d) => (
-              <table className="grid"><thead><tr><th>Variant</th><th className="num">Backlash mrad</th><th className="num">Play µm</th><th>Status</th></tr></thead><tbody>
+              <table className="grid"><thead><tr><th>Variant</th>{hasAxes ? <><th className="num" title="Tilt of the joint axis from the real position of its seats">Axis tilt mrad</th>{hasGaps && <th className="num" title="Smallest radial gap of a journal over a full turn; negative: it binds">Gap µm</th>}</>
+                : <><th className="num">Backlash mrad</th><th className="num">Play µm</th></>}<th>Status</th></tr></thead><tbody>
                 {d.variants.map((v) => { const j = joint(v); return (
                   <tr key={v.id} className={`click ${picked?.id === v.id ? "selected" : ""}`} onClick={() => setPicked(v)}>
-                    <td>{v.id}{worst?.id === v.id && <> <Badge kind="info" title="Largest backlash in this set">worst</Badge></>}</td>
-                    <td className="num">{j ? fmt(j.backlash * 1e3) : "–"}</td><td className="num">{j ? fmt(j.radial_play * 1e6) : "–"}</td>
+                    <td>{v.id}{worst?.id === v.id && <> <Badge kind="info" title={worstTitle}>worst</Badge></>}</td>
+                    {hasAxes ? <><td className="num">{fmt(tiltOf(v) * 1e3)}</td>{hasGaps && <td className={`num ${gapOf(v) < 0 ? "neg" : ""}`}>{signed(gapOf(v) * 1e3, 3)}</td>}</>
+                      : <><td className="num">{j ? fmt(j.backlash * 1e3) : "–"}</td><td className="num">{j ? fmt(j.radial_play * 1e6) : "–"}</td></>}
                     <td>{v.violations.length > 0 ? <Badge kind="bad">{v.violations[0].category.replace(/_/g, " ")}</Badge> : v.out_of_spec.length > 0 ? <Badge kind="warn">out of spec</Badge> : <Badge kind="ok">assembles</Badge>}</td></tr>); })}
               </tbody></table>)}</Load>)}
         </Panel>
         <div className="col">
           <div className="row center">
-            <div className="steps" style={{ width: 300 }}>{(["overlay", "nominal", "variant"] as const).map((k) => (
-              <button key={k} className={`step ${mode === k ? "active" : ""}`} onClick={() => setMode(k)}>{k === "overlay" ? "Overlay" : k === "nominal" ? "Nominal" : "Variant"}</button>))}</div>
-            <label className="row center muted small" style={{ gap: 6 }}>Deviation magnification ×{magnify}
-              <input type="range" min={1} max={1000} step={1} value={magnify} onChange={(e) => setMagnify(Number(e.target.value))} aria-label="Deviation magnification" /></label>
+            <div className="steps" style={{ width: isStep ? 400 : 300 }}>{((isStep ? ["overlay", "nominal", "variant", "solids"] : ["overlay", "nominal", "variant"]) as (typeof mode)[]).map((k) => (
+              <button key={k} className={`step ${mode === k ? "active" : ""}`} onClick={() => setMode(k)}>{{ overlay: "Overlay", nominal: "Nominal", variant: "Variant", solids: "Real solids" }[k]}</button>))}</div>
+            {mode === "solids" ? <label className="row center muted small" style={{ gap: 6 }}>Deviations drawn
+              <select value={exaggerate} onChange={(e) => setExaggerate(Number(e.target.value))} style={{ width: 130 }} aria-label="Deviations drawn">
+                {[1, 5, 20, 50, 100].map((k) => <option key={k} value={k}>{k === 1 ? "true size" : `${k} times larger`}</option>)}</select>
+              {solids.loading && "Changing the solids…"}</label>
+              : <label className="row center muted small" style={{ gap: 6 }}>Deviation magnification ×{magnify}
+              <input type="range" min={1} max={1000} step={1} value={magnify} onChange={(e) => setMagnify(Number(e.target.value))} aria-label="Deviation magnification" /></label>}
           </div>
+          {mode === "solids" && solids.error && <Alert kind="bad">{solids.error}</Alert>}
+          {mode === "solids" && solids.data && solids.data.not_applied.length > 0 && <Alert kind="warn">Drawn nominal, because the change was not possible{exaggerate > 1 ? " at this enlargement" : ""}: {solids.data.not_applied.join(", ")}.</Alert>}
           {model.data && <Viewer modelId={model.data.id} stamp={model.data.geometry_fingerprint} components={model.data.components}
             pose={mode === "variant" && variantPose ? variantPose : nominalPose} tint={tint}
+            meshes={mode === "solids" && modelId && solids.data ? Object.fromEntries(solids.data.parts.map((c) => [c, api.asMadeUrl(modelId, solids.data!.key, c, "stl")])) : undefined}
             overlay={mode === "overlay" && picked && variantPose ? { pose: variantPose, magnify, changed } : null}
-            legend={picked ? `Orange: components with deviating features · overlay wireframe shows the variant pose magnified ×${magnify} (Level C misalignment)` : "Select a variant to compare it with the nominal assembly"} />}
+            legend={picked && mode === "solids" ? `Orange: the real parts of this variant${exaggerate > 1 ? `, deviations drawn ${exaggerate} times larger` : ", at true size"}` : picked ? `Orange: components with deviating features · overlay wireframe shows the variant pose magnified ×${magnify} (Level C misalignment)` : "Select a variant to compare it with the nominal assembly"} />}
         </div>
         <Panel title={picked ? `Variant ${picked.id}` : "Feature deviations"} flush>
           {!picked ? <Empty title="No variant selected">Select a variant to see exactly what changed.</Empty> : (
@@ -284,15 +389,26 @@ export function VirtualAssemblyScreen() {
                 {d.variant.violations.map((v, i) => <div key={i} style={{ padding: 8 }}><Alert kind="bad"><b>{v.subject}</b>: {v.message}</Alert></div>)}
                 <div className="tree-group">Fits</div>
                 <table className="grid"><tbody>{d.variant.fits.map((f) => <tr key={f.fit}><td>{f.fit}</td><td><Badge kind={f.state === "clearance" ? "ok" : "warn"}>{f.state}</Badge></td><td className="num">{signed(f.clearance * 1000)} µm</td></tr>)}</tbody></table>
-                {d.geometry && <><div className="tree-group">Regenerated geometry (Level A, measured)</div>
+                {d.variant.axes && Object.entries(d.variant.axes).map(([j, a]) => <div key={j}><div className="tree-group">Axis of {j}, from its real seats</div>
+                  <table className="grid"><tbody><tr><td>Moved sideways</td><td className="num">{fmt(a.offset * 1e6)} µm</td></tr><tr><td>Tilted</td><td className="num">{fmt(a.tilt * 1e3)} mrad</td></tr>
+                    {(d.variant.running_gaps ?? []).filter((g) => g.joint === j).map((g) => <tr key={g.fit}><td>Smallest gap, {g.fit}</td><td className={`num ${g.gap_mm < 0 ? "neg" : ""}`}>{signed(g.gap_mm * 1e3)} µm</td></tr>)}</tbody></table></div>)}
+                {levelB && <><div className="tree-group">Real solids of this variant (Level B, measured)</div>
+                  <table className="grid"><thead><tr><th>Feature</th><th className="num">⌀ mm</th><th className="num">Axis moved µm</th></tr></thead><tbody>
+                    {levelB.features.map((f) => <tr key={f.feature} title={f.component}><td className="wrap">{f.feature}</td>
+                      {f.measured ? <><td className="num">{f.measured.diameter_mm.toFixed(4)}</td><td className="num">{f.measured.offset_mm.map((v) => signed(Math.abs(v) < 5e-7 ? 0 : v * 1e3, 3)).join(", ")}</td></>
+                        : <td colSpan={2} className="wrap neg">{f.reason}</td>}</tr>)}
+                    {levelB.changed_components.map((c) => <tr key={c.component}><td className="wrap">{c.name}: material</td><td className="num" colSpan={2}>{signed(c.volume_change_mm3, 3)} mm³{c.mass_change_kg != null ? `, ${signed(c.mass_change_kg * 1e6, 3)} mg` : ""}</td></tr>)}
+                  </tbody></table>
+                  <div style={{ padding: 8 }}><button className="btn small" disabled={exporting || levelB.changed_components.length === 0} onClick={() => void download()}><Download />{exporting ? "Writing STEP…" : `Changed parts as STEP (${levelB.changed_components.length})`}</button></div></>}
+                {d.geometry?.level === "A" && <><div className="tree-group">Regenerated geometry (Level A, measured)</div>
                   <table className="grid"><tbody>
                     {Object.entries(d.geometry.measured_dimensions_mm).map(([k, v]) => <tr key={k}><td>{k.replace(/_/g, " ")}</td><td className="num">{fmt(v, 8)} mm</td></tr>)}
                     {Object.entries(d.geometry.interfaces).map(([k, v]) => <tr key={k}><td>{k.replace(/_/g, " ")} radial clearance</td><td className="num">{signed(v.radial_clearance_mm * 1000)} µm</td></tr>)}
                     {Object.entries(d.geometry.interfaces).filter(([, v]) => v.interference_mm3 > 1e-9).map(([k, v]) => <tr key={`${k}i`}><td>{k.replace(/_/g, " ")} interference volume</td><td className="num neg">{fmt(v.interference_mm3)} mm³</td></tr>)}
                   </tbody></table></>}
-                <div className="tree-group">Gear stages (Level C, reduced order)</div>
+                {d.variant.stages.length > 0 && <><div className="tree-group">Gear stages (Level C, reduced order)</div>
                 <table className="grid"><tbody>{d.variant.stages.map((s) => <tr key={s.stage}><td>{s.stage}</td><td className="num">{fmt(s.backlash_angle * 1e3)} mrad</td>
-                  <td className="num">{fmt(s.min_mesh_backlash_mm * 1e3)} µm mesh</td><td>{s.binding ? <Badge kind="bad">binds</Badge> : <Badge kind="ok">free</Badge>}</td></tr>)}</tbody></table>
+                  <td className="num">{fmt(s.min_mesh_backlash_mm * 1e3)} µm mesh</td><td>{s.binding ? <Badge kind="bad">binds</Badge> : <Badge kind="ok">free</Badge>}</td></tr>)}</tbody></table></>}
                 <div className="tree-group">Dimension deviations</div>
                 <table className="grid"><thead><tr><th>Tolerance</th><th className="num">Nominal</th><th className="num">Actual</th><th className="num">Δ</th><th /></tr></thead><tbody>
                   {d.deviations.map((x) => <tr key={x.tolerance}><td title={x.component}>{x.tolerance}</td><td className="num">{fmt(x.nominal, 6)}</td><td className="num">{fmt(x.actual, 6)}</td>

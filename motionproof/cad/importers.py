@@ -62,6 +62,7 @@ def _duplicates(components: list[dict[str, Any]]) -> list[str]:
 def _import_step(src: Path, out: Path) -> dict[str, Any]:
     import cadquery as cq
 
+    from motionproof.cad.as_made import write_brep
     from motionproof.cad.features import cylindrical_features
 
     try:
@@ -91,6 +92,7 @@ def _import_step(src: Path, out: Path) -> dict[str, Any]:
         com = cq.Shape.centerOfMass(solid)
         mesh_file = f"meshes/{cid}.stl"
         solid.exportStl(str(out / mesh_file), 0.02, 0.2)
+        write_brep(solid, out, cid)
         if not valid:
             warnings.append(f"{label}: OpenCascade reports an invalid solid")
         if vol <= 0:

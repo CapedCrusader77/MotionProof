@@ -204,6 +204,12 @@ def to_markdown(rep: dict[str, Any]) -> str:
         for r in sens["rank_correlation"]["rows"][:10]:
             lines.append(f"| {r['parameter']} | {r['rho']:+.2f} | {r['interval'][0]:+.2f} to "
                          f"{r['interval'][1]:+.2f} | {r['direction']} |")
+        both = sens.get("symmetric", {}).get("rows", [])
+        if both:
+            lines += ["", "Understated in this table, because they matter by the size of their "
+                          "deviation, whichever its sign (correlation with the distance from the "
+                          "median): " + ", ".join(f"{r['parameter']} ({r['rho_size']:+.2f})"
+                                                  for r in both[:8]) + "."]
         r2 = sens["regression"].get("r_squared")
         if r2 is not None:
             lines += ["", f"Linear regression explains R² = {r2:.2f} of the variance; "

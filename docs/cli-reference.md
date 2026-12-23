@@ -8,10 +8,15 @@ blocked); 2 usage or input error. `--home` selects the workspace.
 | `motionproof doctor` | Check dependencies and run a reference simulation |
 | `motionproof inspect FILE [--json]` | Inspect a CAD or model file without importing |
 | `motionproof reference create DIR` | Write the synthetic reference model |
+| `motionproof reference hinge FILE.step` | Write a small synthetic STEP assembly to try the import with |
+| `motionproof model import FILE DIR [--name --mesh-units]` | Import a CAD or model file into a new model directory |
+| `motionproof model pairs MODEL [--json]` | Shafts that sit in bores of other parts of a STEP import: candidate joints |
+| `motionproof model mechanism MODEL MECHANISM.yaml` | Build the dynamics of a STEP import from its moving parts, joints and materials ([from STEP to motion](step-to-motion.md)) |
 | `motionproof model validate MODEL.yaml` | Readiness report |
 | `motionproof model simulate MODEL.yaml TASK.json [--json] [--drives PATCH.yaml]` | Run one task (any type, frequency response included) on the nominal design; metrics and, for a stepped sine, a Bode table. `--drives` merges a patch into the drives for this run only (a what-if) |
 | `motionproof tolerance inspect MODEL.yaml` | Tolerances, fit classes, capability, findings |
 | `motionproof assembly generate-variants MODEL.yaml [--samples N --seed S -o FILE]` | Variants and derived quantities |
+| `motionproof assembly regenerate MODEL -o DIR [--set ID=VALUE ...] [--sample N --seed S] [--magnify K]` | Change the solids of a STEP import to one variant's dimensions, measure them, write STEP and STL |
 | `motionproof experiment run EXPERIMENT.yaml` | Create and run an experiment |
 | `motionproof experiment inspect EXP` | Configuration and summary |
 | `motionproof experiment replay EXP [SCENARIO]` | Replay one or all scenarios |

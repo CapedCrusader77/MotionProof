@@ -6,9 +6,10 @@ import { useAsync } from "../hooks/useAsync";
 import { useApp } from "../stores/app";
 import type { Drive, SimResult, Task } from "../lib/types";
 import type { Controller } from "../lib/types";
-import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Stat, fmt, metricFmt, metricLabel, pct } from "../components/ui";
+import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Stat, cap, fmt, metricFmt, metricLabel, pct } from "../components/ui";
 import { Lines, traceRows } from "../components/charts";
 import { TaskEditor, defaultTask } from "../components/TaskEditor";
+import { MechanismBuilder, MechanismSummary, NoDynamics } from "./mechanism";
 
 const FIDELITY: Record<string, string> = {
   F1_geometry_kinematics: "Fidelity 1 — geometry and kinematics: transforms, dimensional variation, clearance, interference.",
@@ -131,6 +132,8 @@ export function MechanicsScreen() {
   const lastType = useRef<string>("");
   const [previous, setPrevious] = useState<{ result: SimResult; label: string; type: string } | null>(null);
   const [running, setRunning] = useState(false);
+  const [rebuilding, setRebuilding] = useState(false);
+  useEffect(() => { setRebuilding(false); }, [modelId]);
   const spec = model.data?.spec;
   const driven = Object.keys(spec?.drives ?? {});
   const active = joint ?? driven[0] ?? null;
@@ -193,7 +196,9 @@ export function MechanicsScreen() {
             {dirty && <Badge kind="warn" title="Task runs try these edits without saving them; save to keep them and use them in experiments">unsaved changes</Badge>}
             <button className="btn primary" disabled={!drive} onClick={save}><Save />Save parameters</button></div>
           <Alert kind="info">{FIDELITY[md.spec.fidelity] ?? md.spec.fidelity}</Alert>
-          {!md.has_dynamics ? <Panel><Empty title="Geometry-only model">This model has no dynamics description. Import a URDF or MJCF model (or use the reference design) to configure motors and gearboxes.</Empty></Panel>
+          {rebuilding ? <MechanismBuilder key={md.fingerprint} model={md} onBuilt={() => { setRebuilding(false); setResult(null); model.reload(); }} onCancel={() => setRebuilding(false)} />
+            : <MechanismSummary model={md} onEdit={() => setRebuilding(true)} />}
+          {!md.has_dynamics ? <NoDynamics key={md.id} model={md} onBuilt={model.reload} />
             : !drive ? <Panel title="No drive configured"><Empty title="No driven joint" action={<div className="row">{undriven.map((j) => <button key={j} className="btn" onClick={() => addDrive(j)}>Add drive to {j}</button>)}</div>}>
               Add a motor and gearbox to a joint. New drives start with placeholder values marked as assumed.</Empty></Panel> : (
               <div className="grid3">
@@ -245,9 +250,10 @@ export function MechanicsScreen() {
                       {stages.map((s) => <tr key={s.id}><td>{s.id}</td><td className="num">{s.sun_teeth}/{s.planet_teeth}/{s.ring_teeth}</td><td className="num">{fmt(1 + s.ring_teeth / s.sun_teeth)}</td><td className="num">{s.module} mm</td></tr>)}
                       <tr><td><b>Total</b></td><td /><td className="num"><b>{fmt(stages.reduce((a, s) => a * (1 + s.ring_teeth / s.sun_teeth), 1))}</b></td><td /></tr>
                     </tbody></table>)}
-                  <div className="tree-group">Tolerance bindings (reduced order)</div>
+                  <div className="tree-group">What the tolerances act on</div>
                   <table className="grid"><tbody>
                     {md.spec.effects.filter((e) => e.joint === active).map((e, i) => <tr key={i}><td>{e.tolerance}</td><td className="muted">→ {e.target.replace(/_/g, " ")}</td><td>{e.mode}</td></tr>)}
+                    {md.spec.joint_axes.filter((a) => a.joint === active).map((a) => <tr key={a.joint}><td>{[...a.seats, ...a.journals].join(", ")}</td><td className="muted">→ joint axis</td><td>real features</td></tr>)}
                     {md.spec.radial_supports.filter((r) => r.joint === active).map((r, i) => <tr key={`r${i}`}><td>bearing fits and clearance</td><td className="muted">→ radial play, tilt</td><td>span {fmt(r.bearing_span * 1000)} mm</td></tr>)}
                   </tbody></table>
                   <div className="tree-group">Held joints (ideal servo)</div>
@@ -314,6 +320,7 @@ export function MechanicsScreen() {
                 <div className="task-run-result">
                   {!result ? <Empty title="Not simulated yet">Run the task to see joint motion, torque demand and positioning error of the nominal design.</Empty>
                     : !result.valid ? <Alert kind="bad">The simulation is invalid: {result.message}</Alert> : (<>
+                      {result.message && <Alert kind="info">{cap(result.message) as string}.</Alert>}
                       <div className="grid4" style={{ marginBottom: 8 }}>
                         {["backlash", "ee_error_max", "lost_motion", "frf_bandwidth", "frf_peak_frequency", "frf_gain_peak", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits", "current_peak", "copper_loss_mean", "winding_temperature_rise", "bearing_radial_load_max"].filter((k) => k in result.metrics).map((k) => (
                           <Stat key={k} label={metricLabel(k)} value={metricFmt(k, result.metrics[k])}

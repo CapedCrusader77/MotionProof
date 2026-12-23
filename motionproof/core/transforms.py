@@ -28,6 +28,18 @@ def axis_angle_matrix(axis: ArrayLike, angle: float) -> Mat:
                       dtype=float)
 
 
+def axis_frame(axis: ArrayLike) -> tuple[Mat, Mat]:
+    """The directions called x and y of an axis: ``e1 = axis x up`` and ``e2 = axis x e1``.
+
+    ``up`` is Z, or X for a nearly vertical axis. Joint tilts and the offsets and tilts of
+    cylindrical features all use these directions.
+    """
+    a = normalize(axis)
+    up = np.array([0.0, 0.0, 1.0]) if abs(a[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    e1 = normalize(np.cross(a, up))
+    return e1, np.asarray(np.cross(a, e1), dtype=float)
+
+
 def quat_to_matrix(q: ArrayLike) -> Mat:
     w, x, y, z = normalize(q)
     return np.array(

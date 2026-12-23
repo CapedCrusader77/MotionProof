@@ -163,6 +163,8 @@ export function SensitivityScreen() {
           <div className="grid2">
             <Panel title="Parameter importance" foot={`${sens.rank_correlation.method}. ${sens.rank_correlation.caveat}. n = ${sens.scenarios}.`}>
               <HBars rows={top.map((r) => ({ name: r.parameter, value: r.rho, lo: r.interval[0], hi: r.interval[1] }))} domain={[-1, 1]} label="Spearman ρ with 95% interval" />
+              {(sens.symmetric?.rows.length ?? 0) > 0 && <Alert kind="warn"><b>Understated above:</b> {sens.symmetric!.rows.slice(0, 6).map((r, i) => <span key={r.parameter}>{i > 0 && ", "}
+                <button className="btn ghost small" onClick={() => setParam(r.parameter)}>{r.parameter}</button> (ρ {signed(r.rho_size, 2)} with its distance from the middle)</span>)}. These matter by the size of their deviation, whichever its sign, so their plain rank correlation is near zero.</Alert>}
             </Panel>
             <div className="col">
               <Panel title={shown ? `Response: ${metricLabel(metric)} vs ${shown}` : "Response"}>

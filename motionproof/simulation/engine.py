@@ -34,11 +34,13 @@ import numpy as np
 from motionproof.core.schema import MechanicalModelSpec
 from motionproof.core.transforms import (
     axis_angle_matrix,
+    axis_frame,
     matrix_to_quat,
     normalize,
     quat_multiply,
     quat_to_matrix,
 )
+from motionproof.manufacturing.features import AxisShift, rotation_matrix
 from motionproof.manufacturing.variants import JointVariant, Variant
 from motionproof.simulation.tasks import Plan, _Task, build_plan
 from motionproof.transmissions.motor import (
@@ -52,6 +54,12 @@ ROTOR_SMOOTH = 0.05  # rad/s (output-referred), smoothing of motor friction
 MAX_TRACE = 400
 HELD_BAND = 1e-7  # rad, half-width of the range that locks an ideally held joint
 STICK_SPEED = 1e-3  # rad/s: below this an output whose net torque is within friction sticks
+# Explicit integration of the drive train is unstable once (gain x step / inertia) or
+# (frequency x step) reaches 2. Below STEP_LIMIT nothing is changed; above it the control loop is
+# solved implicitly and the step is cut until the rotor-on-gearbox mode is at STEP_TARGET.
+STEP_LIMIT = 1.5
+STEP_TARGET = 0.75
+MAX_REFINEMENT = 100
 
 
 class SimulationError(RuntimeError):
@@ -86,12 +94,47 @@ def apply_joint_geometry(model: mujoco.MjModel, joint_id: int, tilt_x: float, ti
     r_body = quat_to_matrix(model.body_quat[body])
     anchor = model.body_pos[body] + r_body @ model.jnt_pos[joint_id]
     axis = normalize(r_body @ model.jnt_axis[joint_id])
-    up = np.array([0.0, 0.0, 1.0]) if abs(axis[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
-    e1 = normalize(np.cross(axis, up))
-    e2 = np.cross(axis, e1)
+    e1, e2 = axis_frame(axis)
     rot = axis_angle_matrix(e2, tilt_y) @ axis_angle_matrix(e1, tilt_x)
     model.body_pos[body] = anchor + rot @ (model.body_pos[body] - anchor) + np.asarray(offset)
     model.body_quat[body] = quat_multiply(matrix_to_quat(rot), model.body_quat[body])
+
+
+def apply_axis_shift(model: mujoco.MjModel, joint_id: int, shift: AxisShift) -> None:
+    """Move a joint axis to where the features that carry it really are (Level B).
+
+    The parent's seats move the axis in the parent, and the moving part goes with it. A journal
+    that is off centre is off centre in the moving part: the part then turns about the journal's
+    real axis, so its error turns with the joint instead of staying put.
+    """
+    body = int(model.jnt_bodyid[joint_id])
+    pos = np.array(model.body_pos[body], dtype=float)
+    rot = quat_to_matrix(model.body_quat[body])
+    quat = np.array(model.body_quat[body], dtype=float)
+    if shift.seat is not None:
+        point, offset, rotation = shift.seat
+        r = rotation_matrix(rotation)
+        pos = point + r @ (pos - point) + offset
+        rot, quat = r @ rot, quat_multiply(matrix_to_quat(r), quat)
+    if shift.journal is not None:
+        point, offset, rotation = shift.journal
+        r = rotation_matrix(rotation)
+        model.jnt_pos[joint_id] = point + r @ (model.jnt_pos[joint_id] - point) + offset
+        model.jnt_axis[joint_id] = r @ model.jnt_axis[joint_id]
+        # put the journal's real axis back onto the seat's
+        pos = pos + rot @ (point - r.T @ (point + offset))
+        quat = quat_multiply(quat, matrix_to_quat(r.T))
+    model.body_pos[body] = pos
+    model.body_quat[body] = quat
+
+
+def apply_axes(model: mujoco.MjModel, variant: Variant) -> None:
+    """Move every joint axis that is carried by features of the parts (see AxisShift)."""
+    for name, shift in variant.axes.items():
+        jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+        if jid < 0:
+            raise SimulationError(f"joint axis {name!r} does not exist in the dynamics model")
+        apply_axis_shift(model, jid, shift)
 
 
 def apply_payload(model: mujoco.MjModel, body: int, mass: float, position: np.ndarray) -> None:
@@ -192,6 +235,14 @@ class _Drive:
         self.free_limit = (int(model.jnt_limited[self.jid]), model.jnt_range[self.jid].copy(),
                            model.jnt_solref[self.jid].copy(), model.jnt_solimp[self.jid].copy())
 
+        # a light rotor under a loop sized for the whole joint: see STEP_LIMIT
+        dt = float(model.opt.timestep)
+        self.implicit = not self.stepper and max(
+            self.kd * dt / self.j_rotor,
+            math.sqrt(max(self.kp, 0.0) / self.j_rotor) * dt) > STEP_LIMIT
+        light = 1.0 / self.j_rotor + 1.0 / max(link_inertia, 1e-12)
+        self.mode_step = max(math.sqrt(self.k * light), self.c * light) * dt
+
     def te(self, th_r: float) -> float:
         return sum(a * math.sin(c * th_r + ph) for a, c, ph in self.jv.te)
 
@@ -227,6 +278,10 @@ class Engine:
                 raise SimulationError(f"joint {name!r} does not exist in the dynamics model")
             if int(model.jnt_type[jid]) != int(mujoco.mjtJoint.mjJNT_HINGE):
                 raise SimulationError(f"joint {name!r}: only revolute joints can be driven")
+        for ja in spec.joint_axes:
+            if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, ja.joint) < 0:
+                raise SimulationError(f"joint axis {ja.joint!r} does not exist in the dynamics "
+                                      "model")
         ee = spec.end_effector
         if ee is None:
             raise SimulationError("the model has no end effector defined")
@@ -253,9 +308,10 @@ class Engine:
         mujoco.mj_kinematics(self.nominal, d)
         return self._ee(d).copy()
 
-    def build_model(self, variant: Variant, payload_mass: float) -> mujoco.MjModel:
+    def build_model(self, variant: Variant, payload_mass: float,
+                    refine: int = 1) -> mujoco.MjModel:
         model = copy.copy(self.nominal)
-        model.opt.timestep = self.spec.simulation.timestep
+        model.opt.timestep = self.spec.simulation.timestep / refine
         model.opt.gravity[:] = self.spec.simulation.gravity
         for name, jv in variant.joints.items():
             jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
@@ -268,6 +324,7 @@ class Engine:
             # releases spring windup that friction would trap.
             model.dof_solref[dof] = (2.0 * model.opt.timestep, 1.0)
             model.dof_solimp[dof, :3] = (0.999, 0.9999, 1e-6)
+        apply_axes(model, variant)
         # Mechanical end stops: a stiff, critically damped one-sided joint limit.
         for name, drive in self.spec.drives.items():
             if drive.limits is None:
@@ -302,12 +359,12 @@ class Engine:
         except (FloatingPointError, mujoco.FatalError) as exc:
             return SimResult(False, {}, [], message=f"simulation aborted: {exc}")
 
-    def _run(self, variant: Variant, plan: Plan, payload: float, keep_trace: bool,
-             trace_points: int = MAX_TRACE) -> SimResult:
+    def _start(self, variant: Variant, plan: Plan, payload: float, refine: int
+               ) -> tuple[mujoco.MjModel, mujoco.MjData, list[_Drive]]:
+        """The model at the first pose of the task, and its drives."""
         spec = self.spec
-        model = self.build_model(variant, payload)
+        model = self.build_model(variant, payload, refine)
         data = mujoco.MjData(model)
-        dt = float(model.opt.timestep)
         q0, _ = plan.command(0.0)
 
         for name, value in spec.held_joints.items():
@@ -329,6 +386,26 @@ class Engine:
                 mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, n)])))
             for n in self.driven
         ]
+        return model, data, drives
+
+    def _run(self, variant: Variant, plan: Plan, payload: float, keep_trace: bool,
+             trace_points: int = MAX_TRACE) -> SimResult:
+        model, data, drives = self._start(variant, plan, payload, 1)
+        note = ""
+        fastest = max(drives, key=lambda d: d.mode_step)
+        if fastest.mode_step > STEP_LIMIT:
+            refine = math.ceil(fastest.mode_step / STEP_TARGET)
+            step = self.spec.simulation.timestep / refine
+            why = (f"the rotor and the link of {fastest.name!r} swing on the gearbox stiffness "
+                   "faster than the time step can follow")
+            if refine > MAX_REFINEMENT:
+                return SimResult(False, {}, [], message=(
+                    f"{why}: it would take a step of {step:.2g} s. Check the rotor inertia, gear "
+                    "ratio, stiffness and damping ratio"))
+            model, data, drives = self._start(variant, plan, payload, refine)
+            note = f"time step cut to {step:.3g} s: {why}"
+        dt = float(model.opt.timestep)
+        q0, _ = plan.command(0.0)
         # start in static equilibrium: the load rests on one flank of the dead band
         for d, q in zip(drives, q0, strict=True):
             d.th_r = q
@@ -472,7 +549,14 @@ class Engine:
                         err = q_cmd[i] + d.trim - d.th_r
                     else:
                         err = q_cmd[i] - d.sense(d.th_r)
-                    want = d.kp * err + d.kd * (qd_cmd[i] - d.w_r) + tau_c + fric_m
+                    if d.implicit:
+                        # the same loop, evaluated at the end of the step: stable at any gain
+                        g = dt / d.j_rotor
+                        w_new = (d.w_r + g * (d.kp * err + d.kd * qd_cmd[i])) / (
+                            1.0 + g * (d.kd + dt * d.kp))
+                        want = (w_new - d.w_r) / g + tau_c + fric_m
+                    else:
+                        want = d.kp * err + d.kd * (qd_cmd[i] - d.w_r) + tau_c + fric_m
                     tau_m = min(max(want, -avail), avail)
                     if tau_m != want:
                         saturated += 1
@@ -591,7 +675,7 @@ class Engine:
         if stops:
             metrics["end_stop_hits"] = float(sum(d.stop_hits for d in stops))
             metrics["end_stop_impact_speed"] = max(d.stop_speed for d in stops)
-        return SimResult(True, metrics, measurements, trace)
+        return SimResult(True, metrics, measurements, trace, note)
 
     def _metrics(self, variant: Variant, meas: list[dict[str, Any]],
                  primary: _Drive) -> dict[str, float]:
@@ -610,6 +694,12 @@ class Engine:
             "radial_play": float(max((j.radial_play for j in variant.joints.values()),
                                      default=0.0)),
         }
+        if variant.axes:  # joints carried by real features of the parts (Level B)
+            sizes = [a.size() for a in variant.axes.values()]
+            out["axis_offset"] = max(s[0] for s in sizes)
+            out["axis_tilt"] = max(s[1] for s in sizes)
+        if variant.gaps:
+            out["min_running_gap"] = min(g.gap for g in variant.gaps) * 1e-3
         by_label: dict[str, list[dict[str, Any]]] = {}
         for m in meas:
             by_label.setdefault(m["label"], []).append(m)

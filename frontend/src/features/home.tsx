@@ -259,7 +259,7 @@ function Evidence() {
 
 /* ------------------------------------------------------------------ pipeline */
 const STEPS = [
-  ["Import", "STEP, STL, OBJ, URDF or MJCF. Cylinders on STEP solids are detected and fits are measured exactly from the B-rep."],
+  ["Import", "STEP, STL, OBJ, URDF or MJCF. Say which parts of a STEP assembly move: the shafts that sit in bores are found, and joints, masses and inertias follow from the solids."],
   ["Specify", "Limits, distributions, datums, fits and correlations, with a validation panel that flags what is missing."],
   ["Sample", "Monte Carlo, Latin hypercube or Sobol designs with Gaussian-copula correlation, turned into virtual as-manufactured assemblies."],
   ["Simulate", "MuJoCo multibody plus a drive-train with backlash, stiffness, friction and a motor torque-speed limit; servo or stepper, motor or output encoder. Every scenario replays bit for bit."],

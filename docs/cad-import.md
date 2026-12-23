@@ -7,11 +7,14 @@
 | URDF, MJCF | Bodies, joints, masses via MuJoCo; geometry meshed for display | SI |
 
 The original file is copied to `original/` and never changed. Mass is undefined for STEP and
-mesh imports because they carry no reliable density. Import failures say what is wrong and what
+mesh imports until a density is stated, because they carry no reliable one. Import failures say what is wrong and what
 to do (for example "contains no solid bodies: export solids from the CAD system").
 
 Fusion 360: export MJCF with an existing add-in (ACDC4Robot or Fusion2Mujoco) and import that
 file together with its meshes. This path has not been tested with a real Fusion assembly.
 
-A STEP or mesh import is geometry only: features, tolerances and fit analysis work, simulation
-needs a URDF or MJCF model.
+A STEP import is geometry only until you state what moves. **Mechanical model** then builds the
+dynamics from the solids: joint axes from shafts that sit in bores, masses and inertias from the
+stated densities ([from STEP to motion](step-to-motion.md)). The exact solid of every part is kept in
+`geometry/brep/`, so tolerances can change it. A mesh import (STL, OBJ) stays geometry only;
+simulation needs a STEP, URDF or MJCF model.

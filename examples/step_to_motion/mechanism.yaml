@@ -1,0 +1,21 @@
+# The moving part of the example hinge, for:
+#   motionproof reference hinge hinge.step
+#   motionproof model import hinge.step hinge/
+#   motionproof model pairs hinge/                      (lists the pair ids used below)
+#   motionproof model mechanism hinge/ mechanism.yaml
+bodies:
+  - id: arm
+    joint: elbow
+    components: [arm]          # every other part stays fixed
+    pairs:                     # the two trunnions of the arm in the bores of the two cheeks
+      - solid_001/15-solid_003/9
+      - solid_002/6-solid_003/7
+    range: [-1.5, 1.5]         # rad
+materials:
+  arm:
+    density: 2700              # kg/m^3
+    source: aluminium, handbook density
+    confidence: estimated
+tip:                           # the point whose position error is reported
+  body: arm
+  point_mm: [200, 0, 40]

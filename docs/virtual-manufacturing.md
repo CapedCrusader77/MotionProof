@@ -6,8 +6,14 @@ everything derived from it. Each derived quantity is labelled with the level tha
 | Level | Meaning | Available for |
 |---|---|---|
 | A | Solids are regenerated with the actual dimensions and measured with OpenCascade (diameters, hole-pattern shift, radial clearance, exact minimum distance, interference volume) | The parametric reference design |
-| B | Features of imported CAD are modified | **Not implemented** |
+| B | Cylindrical features of imported solids are resized and moved on the B-rep and measured again; the joint axis follows the features that carry it | STEP imports ([from STEP to motion](step-to-motion.md)) |
 | C | A documented reduced-order relation; geometry is not regenerated | Every model |
+
+Level B in short: a diameter, position or tilt tolerance on a detected cylinder changes the real
+solid. When the feature is a bearing seat or a journal of a joint, the joint axis moves with it in
+every simulation, and a journal that no longer clears its seat over a full turn is an assembly
+violation (`alignment`). See [from STEP to motion](step-to-motion.md) for the relations, the checks
+on each solid and the limits.
 
 Level C relations:
 
@@ -21,4 +27,5 @@ Level C relations:
 
 The viewer overlays the variant on the nominal assembly. Misalignments of a few micrometres are
 invisible, so the overlay magnifies the pose deviation by a factor you choose; the factor is
-shown in the legend. Regenerated diameters are reported as numbers, not drawn.
+shown in the legend. For the reference design, regenerated diameters are reported as numbers, not
+drawn. For a STEP import, *Real solids* draws the changed parts themselves.

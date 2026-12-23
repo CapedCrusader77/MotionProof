@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from motionproof.core.schema import UNPROPAGATED, Confidence, MechanicalModelSpec, Tolerance
+from motionproof.manufacturing.features import geometry_effects
 from motionproof.tolerances import distributions as D
 
 
@@ -62,6 +63,12 @@ def review_tolerances(spec: MechanicalModelSpec) -> list[dict[str, Any]]:
         bound |= {v for k, v in inputs.items() if k != "carrier_pin_radial" and v}
         bound |= set(g.inputs.carrier_pin_radial)
 
+    # tolerances that change a solid move a joint only when one of its axis features moves
+    carriers = {f for ja in spec.joint_axes for f in (*ja.seats, *ja.journals)}
+    on_solid = {e.tolerance: e for e in geometry_effects(spec)}
+    bound |= {i for i, e in on_solid.items()
+              if e.parameter != "diameter" and e.feature in carriers}
+
     for t in spec.tolerances:
         for problem in D.validate(t.distribution):
             add(t.id, "error", f"distribution: {problem}")
@@ -77,8 +84,11 @@ def review_tolerances(spec: MechanicalModelSpec) -> list[dict[str, Any]]:
         if t.characteristic in UNPROPAGATED:
             add(t.id, "warning", f"{t.characteristic} is recorded but has no propagation model")
         elif t.id not in bound:
-            add(t.id, "warning", "not bound to any fit, gear stage or effect: it cannot "
-                                 "influence simulation results")
+            add(t.id, "warning", "changes the solid, but no fit, gear stage, effect or joint axis "
+                                 "uses it: it cannot influence simulation results"
+                if t.id in on_solid else
+                "not bound to any fit, gear stage or effect: it cannot influence simulation "
+                "results")
         if t.category == "geometric" and t.datum is None and t.characteristic not in UNPROPAGATED:
             add(t.id, "warning", "geometric tolerance without a datum reference")
     for c in spec.correlations:

@@ -6,6 +6,8 @@ misalignment and drive-train parameters. Each derived quantity records the model
 that produced it:
 
 * ``A`` - regenerated parametric geometry (see ``motionproof.reference``),
+* ``B`` - real features of imported CAD, moved and resized (``manufacturing.features`` for the
+  joint axes they carry, ``cad.modify`` for the solids),
 * ``C`` - reduced-order relation (documented formula, geometry not regenerated).
 """
 
@@ -18,6 +20,13 @@ import numpy as np
 
 from motionproof.core.schema import Fit, MechanicalModelSpec
 from motionproof.core.units import angle_factor, length_factor
+from motionproof.manufacturing.features import (
+    AxisShift,
+    RunningGap,
+    feature_states,
+    joint_shifts,
+    running_gaps,
+)
 from motionproof.tolerances.sampling import design_value
 from motionproof.transmissions.gears import StageResult, evaluate_stage
 
@@ -76,9 +85,12 @@ class Variant:
     out_of_spec: list[str]
     violations: list[dict[str, str]]
     levels: dict[str, str]
+    # joints whose axis is carried by registered features of the parts
+    axes: dict[str, AxisShift] = field(default_factory=dict)
+    gaps: list[RunningGap] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        d: dict[str, Any] = {
             "values": self.values,
             "joints": {k: _joint_dict(v) for k, v in self.joints.items()},
             "fits": [f.to_dict() for f in self.fits],
@@ -87,6 +99,10 @@ class Variant:
             "violations": self.violations,
             "levels": self.levels,
         }
+        if self.axes:  # records of models without them stay exactly as before
+            d["axes"] = {k: a.to_dict() for k, a in self.axes.items()}
+            d["running_gaps"] = [g.to_dict() for g in self.gaps]
+        return d
 
 
 def _joint_dict(jv: JointVariant) -> dict[str, Any]:
@@ -253,8 +269,26 @@ def resolve_variant(spec: MechanicalModelSpec, values: dict[str, float]) -> Vari
             jv.static_friction = max(jv.static_friction, jv.friction)
         jv.stiffness = max(jv.stiffness, 1e-6)
 
+    # --- joints carried by real features of the parts ----------------------------------
+    axes: dict[str, AxisShift] = {}
+    gaps: list[RunningGap] = []
+    if spec.joint_axes:
+        states = feature_states(spec, values)
+        axes = joint_shifts(spec, states)
+        gaps = running_gaps(spec, states, {f.fit: f.clearance * length_factor(f.unit) * 1e3
+                                           for f in fits})
+        for name in axes:
+            levels[f"{name}.axis"] = "B"
+        for room in gaps:
+            if room.clearance >= 0 and room.gap < 0:
+                violations.append({
+                    "category": "alignment", "subject": room.fit,
+                    "message": f"the journal binds: its seat is {room.misalignment * 1e3:.1f} um "
+                               f"off the joint axis, more than the {room.clearance / 2 * 1e3:.1f} "
+                               "um of radial clearance"})
+
     return Variant({k: float(v) for k, v in values.items()}, joints, fits, stages,
-                   out_of_spec, violations, levels)
+                   out_of_spec, violations, levels, axes, gaps)
 
 
 def _apply(current: float, mode: str, gain: float, actual: float, dev: float) -> float:

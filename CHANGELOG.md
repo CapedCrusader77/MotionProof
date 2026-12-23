@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+* From a STEP file to a moving joint ([docs](docs/step-to-motion.md)). A STEP import used to be
+  geometry only. Now the Mechanical model screen (or `motionproof model mechanism`) asks which
+  parts move, finds the shafts that sit in bores, and builds the dynamics from the solids: joint
+  axes from the bearing seats, masses and inertias from volumes and stated densities.
+  `motionproof reference hinge` and *Use the example hinge* give an example file.
+* Level B: tolerances change the real solids of a STEP import. A diameter, position or tilt
+  tolerance on a cylindrical feature resizes or moves it on the B-rep, next to chamfers, keyways
+  and cross holes too, and the result is measured again; a solid that does not measure as asked
+  is refused with a reason. A joint moves to where its actual seats and journals are, in every
+  scenario. New metrics `axis_offset`, `axis_tilt` and `min_running_gap`; a journal that binds
+  in a misaligned seat although both diameters fit is a failure of category `alignment`. Virtual
+  assemblies draws the changed parts and exports them as STEP (`motionproof assembly
+  regenerate`). Models that do not use this keep their results and fingerprints bit for bit.
+* **Fixed: wrong results for drives with a light rotor.** The position loop is sized for the whole
+  joint but acts on the rotor. When the rotor was light for it (a gear ratio of 12 on a 1 kg arm,
+  or a heavy payload), the explicit loop became unstable: the simulated motor chattered
+  at its torque limit, and the results were wrong by a factor without any warning. An example:
+  5.5 mm of positioning error and a saturated motor, where the converged answer is 0.74 mm at 9 %
+  torque. The loop is now stable at any gain, and the time step is cut, with a note, when the
+  rotor swings on the gearbox faster than the step. **Rerun experiments that reported a motor at
+  its torque limit with a low gear ratio or a heavy payload.** Drives that were stable give
+  bit-identical results. One published benchmark value changes (overload case, 0.355 to 0.608 rad).
+* Sensitivity lists parameters that matter by the size of their deviation, whichever its sign,
+  such as the position of a bearing seat. Their rank correlation is near zero, so the ranking
+  alone hid them. On the Sensitivity screen, in reports and in `experiment analyse`.
+* Fits can be added on the Tolerances screen for two mating features with diameter tolerances.
+* Fixed: a detected cylinder at an angle to the coordinate axes had the wrong length, and two
+  bearing seats on one axis were one feature.
+
 * Optional drive physics, each off by default (existing models give bit-identical results):
   breakaway friction with a Stribeck fall to Coulomb friction (`static_friction`,
   `stribeck_velocity`, and the effect target `static_friction`); an open-loop stepper that

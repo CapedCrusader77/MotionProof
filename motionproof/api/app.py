@@ -13,7 +13,7 @@ from typing import Any, Literal
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -25,6 +25,7 @@ from motionproof.api.jobs import JobManager
 from motionproof.api.security import SecurityConfig
 from motionproof.api.security import install as install_security
 from motionproof.cad.importers import MAX_UPLOAD_BYTES, ImportFailure, safe_name
+from motionproof.cad.mechanism import MechanismRequest, find_pairs
 from motionproof.calibration.fit import (
     CalibrationConfig,
     CalibrationError,
@@ -82,6 +83,12 @@ class VariantValues(_Body):
     values: dict[str, float] = Field(default_factory=dict)
 
 
+class AsMadeRequest(VariantValues):
+    magnify: float = Field(default=1.0, gt=0, le=1000,
+                           description="deviations drawn this many times larger, for display")
+    step: bool = Field(default=False, description="also write the changed parts as STEP")
+
+
 class PoseRequest(_Body):
     pose: dict[str, float] = Field(default_factory=dict)
     values: dict[str, float] | None = None
@@ -98,6 +105,8 @@ class MechanicsIn(_Body):
     gear_stages: list[dict[str, Any]] | None = None
     correlations: list[dict[str, Any]] | None = None
     datums: list[dict[str, Any]] | None = None
+    geometry_effects: list[dict[str, Any]] | None = None
+    joint_axes: list[dict[str, Any]] | None = None
 
 
 class TaskRun(_Body):
@@ -266,6 +275,16 @@ def create_app(home: str | Path | None = None) -> FastAPI:
                 saved.append(target)
             return services.import_model(store, project_id, saved, name, mesh_units or None)
 
+    @app.get(f"{API}/reference/hinge.step")
+    def reference_hinge() -> Response:
+        """A small synthetic STEP assembly to try the import with (three parts, one hinge)."""
+        from motionproof.reference.hinge import write_hinge_step
+
+        with tempfile.TemporaryDirectory(prefix="mp_hinge_") as tmp:
+            data = write_hinge_step(Path(tmp) / "hinge.step").read_bytes()
+        return Response(data, media_type="application/step", headers={
+            "Content-Disposition": 'attachment; filename="hinge.step"'})
+
     @app.post(f"{API}/models/reference", status_code=201)
     def model_reference(body: ModelRef) -> dict[str, Any]:
         return services.create_reference_model(store, body.project_id)
@@ -314,6 +333,28 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         sugg: dict[str, Any] = services.load_model(store, model_id).inventory.get(
             "feature_suggestions", {})
         return sugg
+
+    @app.get(f"{API}/models/{{model_id}}/shaft-bore-pairs")
+    def model_pairs(model_id: str) -> list[dict[str, Any]]:
+        """Shafts that sit in a bore of another part of a STEP import: candidate joints."""
+        return find_pairs(services.load_model(store, model_id).inventory)
+
+    @app.post(f"{API}/models/{{model_id}}/mechanism")
+    def model_mechanism(model_id: str, body: MechanismRequest) -> dict[str, Any]:
+        """Build the dynamics model of a STEP import from its moving parts, joints, materials."""
+        services.build_mechanism(store, model_id, body)
+        return services.model_detail(store, model_id)
+
+    @app.get(f"{API}/models/{{model_id}}/as-made/{{key}}/{{name}}")
+    def model_as_made_file(model_id: str, key: str, name: str) -> FileResponse:
+        """One regenerated part of ``POST /assemblies/as-made``, as STL or STEP."""
+        model = services.load_model(store, model_id)
+        folder = services.as_made_directory(model, safe_name(key)).resolve()
+        path = (folder / safe_name(name)).resolve()
+        if path.parent != folder or path.suffix not in (".stl", ".step") or not path.is_file():
+            raise NotFound(f"no regenerated part {name!r}; regenerate the variant first")
+        return FileResponse(path, media_type="model/stl" if path.suffix == ".stl"
+                            else "application/step", filename=path.name)
 
     @app.get(f"{API}/models/{{model_id}}/features")
     def feature_list(model_id: str) -> list[dict[str, Any]]:
@@ -375,6 +416,9 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     def tolerance_delete(tolerance_id: str, model_id: str) -> dict[str, Any]:
         def mutate(raw: dict[str, Any]) -> None:
             raw["tolerances"] = [t for t in raw.get("tolerances", []) if t["id"] != tolerance_id]
+            # what the tolerance does to a solid belongs to it and goes with it
+            raw["geometry_effects"] = [e for e in raw.get("geometry_effects", [])
+                                       if e["tolerance"] != tolerance_id]
         services.edit_spec(store, model_id, mutate)
         return tolerance_list(model_id)
 
@@ -388,6 +432,12 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     @app.post(f"{API}/assemblies/validate")
     def assemblies_validate(body: VariantValues) -> dict[str, Any]:
         return services.variant_detail(services.load_model(store, body.model_id), body.values)
+
+    @app.post(f"{API}/assemblies/as-made")
+    def assemblies_as_made(body: AsMadeRequest) -> dict[str, Any]:
+        """Level B: change the imported solids to one variant's dimensions and measure them."""
+        return services.as_made(services.load_model(store, body.model_id), body.values,
+                                body.magnify, body.step)
 
     @app.post(f"{API}/mechanics/configure")
     def mechanics_configure(body: MechanicsIn) -> dict[str, Any]:
@@ -496,6 +546,8 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         if metric:
             out["sensitivity"] = sens.analyse(exp.names, x, metrics, metric)
             order = [r["parameter"] for r in out["sensitivity"]["rank_correlation"]["rows"][:6]]
+            order += [r["parameter"] for r in out["sensitivity"]["symmetric"]["rows"][:6]
+                      if r["parameter"] not in order]
             out["scatter"] = {
                 p: {"x": x[:, exp.names.index(p)].tolist(), "y": metrics[metric].tolist(),
                     "passed": [bool(r["passed"]) for r in valid]} for p in order}

@@ -548,7 +548,7 @@
    {
     "quantity": "overload saturates the motor and loses position",
     "expected": null,
-    "actual": "saturated 1.00, angle error 0.355 rad",
+    "actual": "saturated 0.99, angle error 0.608 rad",
     "error": null,
     "criterion": "condition holds",
     "passed": true,

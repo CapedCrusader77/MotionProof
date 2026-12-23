@@ -94,7 +94,21 @@ export const api = {
   pose: (id: string, pose: T.Dict, values?: T.Dict | null) =>
     request<T.Pose>(`/models/${id}/pose`, json("POST", { pose, values: values ?? null })),
   suggestions: (id: string) => request<T.Dict<{ diameter: number; radius: number; length: number; external: boolean;
-    axis_start: number[]; axis_direction: number[]; suggested_type: string; faces: number[] }[]>>(`/models/${id}/feature-suggestions`),
+    axis_start: number[]; axis_direction: number[]; suggested_type: string; faces: number[];
+    segments?: { axis_start: number[]; length: number; faces: number[] }[] }[]>>(`/models/${id}/feature-suggestions`),
+  /** The synthetic example assembly, as a file ready to import. */
+  exampleStep: async () => {
+    const res = await fetch(`${BASE}/reference/hinge.step`);
+    if (!res.ok) throw new ApiError(res.status, `The example file is not available (${res.status}).`);
+    return new File([await res.blob()], "hinge.step");
+  },
+  pairs: (id: string) => request<T.ShaftBorePair[]>(`/models/${id}/shaft-bore-pairs`),
+  buildMechanism: (id: string, body: T.MechanismRequest) => request<T.ModelDetail>(`/models/${id}/mechanism`, json("POST", body)),
+  /** Level B: change the imported solids to one variant's dimensions and measure them. */
+  asMade: (modelId: string, values: T.Dict, magnify = 1, step = false) =>
+    request<T.AsMade>("/assemblies/as-made", json("POST", { model_id: modelId, values, magnify, step })),
+  asMadeUrl: (modelId: string, key: string, component: string, kind: "stl" | "step") =>
+    `${BASE}/models/${modelId}/as-made/${key}/${encodeURIComponent(component)}.${kind}`,
   saveFeature: (id: string, f: T.Feature) => request<T.Feature[]>(`/models/${id}/features`, json("POST", f)),
   deleteFeature: (id: string, fid: string) => request<unknown>(`/models/${id}/features/${encodeURIComponent(fid)}`, { method: "DELETE" }),
   configureMechanics: (body: { model_id: string } & Record<string, unknown>) =>

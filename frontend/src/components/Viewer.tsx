@@ -29,6 +29,8 @@ export interface ViewerProps {
   markers?: Marker[];
   overlay?: Overlay | null;
   tint?: Record<string, string>;
+  /** Mesh to draw for a component instead of the imported one (a changed solid). */
+  meshes?: Record<string, string>;
   height?: number | string;
   legend?: string;
 }
@@ -179,7 +181,7 @@ export function Viewer(props: ViewerProps) {
                 const base = props.tint?.[c.id] ?? GROUP_COLOR[c.group] ?? "#97a29a";
                 const translucent = xray && c.group === "housing" && props.selected !== c.id;
                 return (
-                  <Part key={c.id} url={api.meshUrl(props.modelId, c.id, props.stamp)} matrix={bodyMatrix(props.pose, c.body)}
+                  <Part key={c.id} url={props.meshes?.[c.id] ?? api.meshUrl(props.modelId, c.id, props.stamp)} matrix={bodyMatrix(props.pose, c.body)}
                     offset={offset} color={base} opacity={translucent ? 0.22 : props.overlay ? 0.55 : 1}
                     selected={props.selected === c.id} clip={clip}
                     onClick={props.onSelect ? () => props.onSelect?.(c.id) : undefined} />

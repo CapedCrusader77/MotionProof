@@ -2,6 +2,17 @@
 
 Updated 2026-11-15. Version 0.3.0 (advanced upgrade).
 
+## From STEP to motion (unreleased)
+
+| Item | State | Evidence | Limits |
+|---|---|---|---|
+| Dynamics of a STEP import from its solids: moving parts, joints on detected shaft-in-bore pairs, masses from densities | Done | tests/integration/test_step_to_motion.py: mass and inertia of a turned pin to 1e-6, gravity torque, eight refused mistakes, earlier experiments still replay; the designer's 37-part elbow from one file: its three 6805 bearings are the only snug pairs between moving and fixed parts, on the axis found from two poses, and the mass equals the hand-built model's to ten digits | revolute joints, no closed loops |
+| Level B: cylinders of imported solids resized, moved and tilted | Done | tests/unit/test_level_b.py: volumes by closed formula, a gauge 1 um smaller passes, keyways and cross holes stay open, faulty kernel results refused; 615 of 635 changes on 13 real parts made and 20 refused during development, counted before the checks were tightened | cylinders only; an axis does not move next to a slanted wall |
+| Joint axis and binding from the real features, in every scenario | Done | tests/physics/test_joint_axis.py: tip errors by hand for seats and journals; the axis measured on the changed solids is the one simulated; a journal said to bind cuts into its seat; the example study matches hand formulas on the same 1000 assemblies | rigid parts; a rolling bearing's tolerance to misalignment is not judged |
+| Drives with a rotor that is light for the loop | Fixed | tests/physics/test_light_rotor.py: load and windup by closed formula, agreement with a step 20 times finer; the old engine fails them. 56 of 62 recorded runs of existing models are bit-identical; the other 6 were in the unstable range | |
+| Sensitivity of errors that hurt in both directions | Done | tests/unit/test_tolerances_and_statistics.py; finds the cause in the example study that the ranking put last | |
+| Web app: builder, tolerance effects, fits, real solids | Done | E2E: STEP file to a measured variant; walked through with the example and with the 37-part elbow | |
+
 ## Drive physics and what-if round (unreleased)
 
 | Item | State | Evidence | Limits |
@@ -195,8 +206,8 @@ assembly, the two poses and the design README from `out.zip`.
   untested.
 * **No physical measurements.** Nothing has been compared with real hardware. The reference
   gearbox is synthetic and all of its tolerances, motor and gearbox values are assumptions.
-* **Level B** (feature-level variation of imported STEP geometry) is not implemented. Imported
-  models use Level C relations only.
+* **Level B** covers cylindrical features. Planes (lengths, flatness), gear teeth and free-form
+  surfaces of imported parts keep their drawn shape.
 * **Frontend screens not exercised by hand:** CAD import upload, feature registration,
   mechanics editor, experiment builder launch, live monitor during a run, worst-case,
   optimisation, comparison, calibration and reports. They compile and call tested endpoints,
@@ -237,4 +248,4 @@ assembly, the two poses and the design README from `out.zip`.
 2. Record a reversal test on physical hardware and run calibration with a separate holdout.
 3. Drive each screen's launch actions in the E2E suite.
 4. Check the first CI run on GitHub.
-5. Level B feature variation for cylindrical features of imported STEP solids.
+5. Level B for planar faces: lengths and face runout, and stack-ups over several parts.

@@ -157,6 +157,7 @@ export const pct = (v: number | null | undefined, digits = 1) =>
 export const signed = (v: number, digits = 4) => (v > 0 ? "+" : "") + fmt(v, digits);
 
 const UNITS: Record<string, [number, string]> = {
+  axis_offset: [1e6, "µm"], axis_tilt: [1e3, "mrad"], min_running_gap: [1e6, "µm"],
   ee_error: [1e3, "mm"], direction_error_ee: [1e3, "mm"], repeatability: [1e3, "mm"], radial_play: [1e6, "µm"],
   angle_error: [1e3, "mrad"], lost_motion: [1e3, "mrad"], backlash: [1e3, "mrad"], tracking_error: [1e3, "mrad"],
   transmission_deflection: [1e3, "mrad"], torque_utilisation: [100, "%"], torque_rms: [100, "%"],

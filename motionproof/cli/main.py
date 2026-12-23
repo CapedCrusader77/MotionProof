@@ -301,6 +301,15 @@ def reference_create(directory: Path) -> None:
     console.print("[yellow]synthetic design: every value is an illustrative assumption[/yellow]")
 
 
+@reference_app.command("hinge")
+@guard
+def reference_hinge(output: Path) -> None:
+    """Write a small synthetic STEP assembly (three parts, one hinge) to try the import with."""
+    from motionproof.reference.hinge import write_hinge_step
+
+    console.print(f"synthetic STEP assembly written to {write_hinge_step(output)}")
+
+
 @model_app.command("validate")
 @guard
 def model_validate(model_file: Path,
@@ -377,6 +386,79 @@ def model_simulate(
     raise typer.Exit(0 if res.valid else 1)
 
 
+@model_app.command("import")
+@guard
+def model_import(file: Path, directory: Path,
+                 name: Annotated[str | None, typer.Option(help="Model name.")] = None,
+                 mesh_units: Annotated[str | None, typer.Option(
+                     help="Length unit of an STL or OBJ file (mm, cm, m, in).")] = None) -> None:
+    """Import a CAD or model file into a new model directory."""
+    if (directory / "model.yaml").exists():
+        fail(f"{directory} already holds a model")
+    model, inv = services.import_to_directory(file, directory, name, mesh_units)
+    console.print(f"{len(inv['components'])} components imported to {directory / 'model.yaml'}")
+    for w in inv["warnings"]:
+        console.print(f"[yellow]warning:[/yellow] {w}", markup=True)
+    if inv["format"] == "step" and model.mj_model is None:
+        console.print(f"next: motionproof model pairs {directory} lists the shafts that sit in "
+                      "bores; motionproof model mechanism builds the moving model")
+
+
+@model_app.command("pairs")
+@guard
+def model_pairs(model_file: Path,
+                as_json: Annotated[bool, typer.Option("--json")] = False) -> None:
+    """List the shafts that sit in a bore of another part of a STEP import: candidate joints."""
+    from motionproof.cad.mechanism import find_pairs
+
+    pairs = find_pairs(_model(model_file).inventory)
+    if as_json:
+        console.print_json(json.dumps(pairs))
+        return
+    table = Table("pair", "bore", "ø mm", "shaft", "ø mm", "clearance µm", "engaged mm",
+                  "axis through", "direction")
+    for p in pairs:
+        table.add_row(p["id"], p["bore"]["name"], f"{p['bore']['diameter']:.4f}",
+                      p["shaft"]["name"], f"{p['shaft']['diameter']:.4f}",
+                      f"{p['clearance_mm'] * 1e3:.1f}", f"{p['engaged_mm']:.2f}",
+                      ", ".join(f"{v:.2f}" for v in p["centre"]),
+                      ", ".join(f"{v:.3g}" for v in p["direction"]))
+    console.print(table)
+    if not pairs:
+        console.print("no shaft sits in a bore of another part")
+
+
+@model_app.command("mechanism")
+@guard
+def model_mechanism(model_file: Path, mechanism_file: Annotated[Path, typer.Argument(
+        help="YAML or JSON: bodies (moving parts and the cylinders that carry each joint), "
+             "materials (densities) and the point to report.")]) -> None:
+    """Build the dynamics model of a STEP import (docs/step-to-motion.md)."""
+    from motionproof.cad.mechanism import MechanismRequest
+    from motionproof.model import MechanicalModel
+
+    model = _model(model_file)
+    request = MechanismRequest.model_validate(yaml.safe_load(
+        mechanism_file.read_text(encoding="utf-8")))
+
+    def save(raw: dict[str, Any]) -> MechanicalModel:
+        new = MechanicalModel.from_dict(raw, model.directory)
+        new.save()
+        return new
+
+    built = services.apply_mechanism(model, request, save)
+    table = Table("joint", "moves", "axis through mm", "direction", "mass kg")
+    for j in built.inventory["dynamics"]["joints"]:
+        mass = sum(c["mass_kg"] or 0.0 for c in built.inventory["components"]
+                   if c["body"] == j["body"])
+        table.add_row(j["name"], j["body"], ", ".join(f"{1e3 * v:.3f}" for v in j["pos"]),
+                      ", ".join(f"{v:.3g}" for v in j["axis"]), f"{mass:.4f}")
+    console.print(table)
+    for a in built.spec.assumptions:
+        console.print(f"[yellow]note:[/yellow] {a}")
+    console.print(f"saved to {built.directory / 'model.yaml'}; add a drive to simulate it")
+
+
 @tolerance_app.command("inspect")
 @guard
 def tolerance_inspect(model_file: Path) -> None:
@@ -423,6 +505,79 @@ def assembly_generate(model_file: Path, samples: int = 10, seed: int = 0,
                       "-" if j is None else f"{j['radial_play'] * 1e6:.1f}", fits,
                       str(len(v["violations"])), str(len(v["out_of_spec"])))
     console.print(table)
+
+
+def _assignments(pairs: list[str]) -> dict[str, float]:
+    out = {}
+    for p in pairs:
+        key, sep, value = p.partition("=")
+        try:
+            if not sep:
+                raise ValueError
+            out[key.strip()] = float(value)
+        except ValueError:
+            fail(f"--set takes TOLERANCE=VALUE, not {p!r}")
+    return out
+
+
+@assembly_app.command("regenerate")
+@guard
+def assembly_regenerate(
+        model_file: Path,
+        output: Annotated[Path, typer.Option("--output", "-o", help="Directory for the changed "
+                                             "parts (STEP and STL) and report.json.")],
+        values: Annotated[list[str] | None, typer.Option(
+            "--set", help="Actual value of a tolerance, ID=VALUE; repeat for more.")] = None,
+        sample: Annotated[int | None, typer.Option(
+            min=1, help="Take this variant of generate-variants instead of single values.")] = None,
+        seed: int = 0,
+        magnify: Annotated[float, typer.Option(
+            min=1e-6, help="Draw deviations this many times larger (display only).")] = 1.0
+) -> None:
+    """Change the solids of a STEP import to one variant's dimensions and measure the result.
+
+    Exit code 1 when a feature could not be changed.
+    """
+    from motionproof.cad import as_made as level_b
+
+    model = _model(model_file)
+    actual: dict[str, float] = {}
+    if sample is not None:
+        actual = services.generate_variants(model, "monte_carlo", sample, seed)["variants"][
+            sample - 1]["values"]
+    actual |= _assignments(values or [])
+    unknown = sorted(set(actual) - {t.id for t in model.spec.tolerances})
+    if unknown:
+        fail(f"the model has no tolerance {unknown[0]!r}")
+    made = level_b.regenerate(model, actual, magnify)
+    files = level_b.export_parts(made, output)
+    (output / "report.json").write_text(json.dumps(made.report, indent=1), encoding="utf-8")
+
+    def cell(row: dict[str, Any], key: str, scale: float, digits: int) -> str:
+        m = row["measured"]
+        if m is None:
+            return "[red]not changed[/red]"
+        v = m[key]
+        return ", ".join(f"{scale * x:.{digits}f}" for x in v) if isinstance(v, list) \
+            else f"{scale * v:.{digits}f}"
+
+    table = Table("feature", "part", "drawn ø mm", "made ø mm", "axis moved µm (x, y)",
+                  "axis tilted mrad (x, y)")
+    for r in made.report["features"]:
+        table.add_row(r["feature"], r["component"], f"{r['nominal_diameter_mm']:.4f}",
+                      cell(r, "diameter_mm", 1.0, 4), cell(r, "offset_mm", 1e3, 1),
+                      cell(r, "tilt_rad", 1e3, 3))
+    console.print(table)
+    for f in made.report["fits"]:
+        gap = f.get("gap_mm")
+        console.print(f"fit {f['fit']}: clearance {f['clearance_mm'] * 1e3:+.1f} µm"
+                      + ("" if gap is None else f", smallest gap {gap * 1e3:+.1f} µm"
+                         + (" [red](touches)[/red]" if gap < 0 else "")))
+    for r in made.report["features"]:
+        if r["reason"]:
+            console.print(f"[yellow]{r['feature']} is still nominal:[/yellow] {r['reason']}")
+    console.print(f"{len(made.solids)} changed parts, {len(files)} files in {output}")
+    raise typer.Exit(1 if made.report["not_applied"] else 0)
 
 
 @experiment_app.command("run")
@@ -536,6 +691,11 @@ def experiment_analyse(experiment: str, metric: str, home: HomeOpt = None) -> No
         table.add_row(r["parameter"], f"{r['rho']:+.2f}",
                       f"{r['interval'][0]:+.2f} .. {r['interval'][1]:+.2f}", r["direction"])
     console.print(table)
+    if a["symmetric"]["rows"]:
+        console.print("[yellow]understated above[/yellow], because they matter by the size of "
+                      "their deviation, whichever its sign: " + ", ".join(
+                          f"{r['parameter']} (rho {r['rho_size']:+.2f} with the distance from "
+                          "its median)" for r in a["symmetric"]["rows"][:8]))
     r2 = a["regression"].get("r_squared")
     if r2 is not None:
         console.print(f"linear regression R² = {r2:.2f}")

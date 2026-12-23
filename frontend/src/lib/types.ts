@@ -86,8 +86,31 @@ export interface Spec {
   end_effector?: { body: string; offset: number[] } | null;
   simulation: { timestep: number; gravity: number[] }; assumptions: string[];
   radial_supports: { joint: string; bearing_span: number }[];
+  geometry_effects: GeometryEffect[];
+  joint_axes: { joint: string; seats: string[]; journals: string[] }[];
+  mechanism?: Mechanism | null;
 }
+/** A tolerance that changes a cylindrical feature of an imported solid (Level B). */
+export type GeometryParameter = "diameter" | "offset_x" | "offset_y" | "tilt_x" | "tilt_y";
+export interface GeometryEffect { tolerance: string; feature: string; parameter: GeometryParameter }
+export interface PartMaterial { density: number; fill?: number; source: string; confidence: string }
+export interface MovingBody {
+  id: string; parent?: string | null; components: string[]; joint: string;
+  seats: string[]; journals: string[]; range?: [number, number] | null; reverse?: boolean;
+}
+export interface Mechanism { bodies: MovingBody[]; materials: Dict<PartMaterial> }
+export interface MechanismRequest {
+  bodies: (MovingBody & { pairs: string[] })[]; materials: Dict<PartMaterial>;
+  tip: { body: string; point_mm: number[] } | null;
+}
+/** A shaft that sits in a bore of another part: a candidate revolute joint. */
+export interface ShaftBorePair {
+  id: string; clearance_mm: number; engaged_mm: number; centre: number[]; direction: number[];
+  shaft: PairSide; bore: PairSide;
+}
+export interface PairSide { component: string; name: string; diameter: number; length: number; geometry: GeometryRef }
 export interface ModelDetail extends ModelRow {
+  format?: string | null;
   fingerprint: string; geometry_fingerprint: string; spec: Spec; components: Component[];
   units: Dict<string>; import_warnings: string[]; joints: string[]; has_dynamics: boolean;
   source_file?: string | null;
@@ -128,6 +151,17 @@ export interface Variant {
   id?: string; values: Dict; joints: Dict<JointVariant>; fits: FitResult[];
   stages: StageResult[]; out_of_spec: string[];
   violations: { category: string; subject: string; message: string }[]; levels: Dict<string>;
+  axes?: Dict<{ offset: number; tilt: number }>;
+  running_gaps?: { fit: string; joint: string; clearance_mm: number; misalignment_mm: number; engaged_mm: number; gap_mm: number }[];
+}
+export interface FeatureNumbers { diameter_mm: number; offset_mm: number[]; tilt_rad: number[] }
+/** The changed solids of one variant of a STEP import, measured (Level B). */
+export interface AsMade {
+  level: "B"; magnify: number; key: string; parts: string[]; step: boolean; note: string; not_applied: string[];
+  features: { feature: string; component: string; applied: boolean; changed: boolean; reason: string | null;
+    nominal_diameter_mm: number; requested: FeatureNumbers; measured: FeatureNumbers | null }[];
+  changed_components: { component: string; name: string; volume_change_mm3: number; mass_change_kg: number | null; com_shift_mm: number }[];
+  fits: { fit: string; shaft_mm: number; bore_mm: number; clearance_mm: number; engaged_mm: number; gap_mm?: number }[];
 }
 export interface VariantSet { method: string; seed: number; note: string; nominal: Variant; variants: Variant[] }
 export interface Deviation {
@@ -136,8 +170,8 @@ export interface Deviation {
 }
 export interface VariantDetail {
   variant: Variant; nominal: Variant; deviations: Deviation[]; levels_note: string;
-  geometry: {
-    level: string; measured_dimensions_mm: Dict; mount_pattern_shift_mm: Dict;
+  geometry: AsMade | {
+    level: "A"; measured_dimensions_mm: Dict; mount_pattern_shift_mm: Dict;
     interfaces: Dict<Dict>; changed_components: { component: string; volume_change_mm3: number; com_shift_mm: number }[];
   } | null;
 }
@@ -205,6 +239,7 @@ export interface RankRow { parameter: string; rho: number; interval: [number, nu
 export interface Sensitivity {
   metric: string; scenarios: number;
   rank_correlation: { method: string; caveat: string; rows: RankRow[] };
+  symmetric?: { method: string; note: string; rows: { parameter: string; rho_size: number; interval: [number, number]; rho: number }[] };
   regression: { method: string; r_squared: number | null; note: string; coefficients: { parameter: string; src: number; src_squared: number }[] };
   interactions: { pairs: { parameters: string[]; coefficient: number }[]; r_squared_linear?: number; r_squared_with_pairs?: number; method?: string; note?: string };
 }

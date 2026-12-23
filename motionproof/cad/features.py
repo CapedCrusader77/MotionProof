@@ -28,8 +28,25 @@ def solids_of(shape: cq.Workplane) -> list[cq.Shape]:
     return [s for v in shape.vals() if isinstance(v, cq.Shape) for s in v.Solids()]
 
 
+def _segments(runs: list[tuple[float, float, int]], point: np.ndarray, axis: np.ndarray
+              ) -> list[dict[str, Any]]:
+    """Separate stretches of one cylinder along its axis (two bearing seats in one housing)."""
+    out: list[dict[str, Any]] = []
+    for lo, hi, idx in sorted(runs):
+        if out and lo <= out[-1]["hi"] + 1e-3:
+            out[-1]["hi"] = max(out[-1]["hi"], hi)
+            out[-1]["faces"].append(idx)
+        else:
+            out.append({"lo": lo, "hi": hi, "faces": [idx]})
+    return [{"axis_start": (point + axis * s["lo"]).tolist(), "length": s["hi"] - s["lo"],
+             "faces": s["faces"]} for s in out]
+
+
 def cylindrical_features(solid: cq.Shape, min_radius: float = 0.0) -> list[dict[str, Any]]:
-    """Group cylindrical faces by axis and radius; classify as external (shaft) or internal."""
+    """Group cylindrical faces by axis and radius; classify as external (shaft) or internal.
+
+    ``segments`` lists the separate stretches of a cylinder that is interrupted along its axis.
+    """
     groups: dict[tuple[float, ...], dict[str, Any]] = {}
     for idx, face in enumerate(solid.Faces()):
         surf = BRepAdaptor_Surface(face.wrapped)
@@ -41,7 +58,7 @@ def cylindrical_features(solid: cq.Shape, min_radius: float = 0.0) -> list[dict[
             continue
         loc, d = cyl.Axis().Location(), cyl.Axis().Direction()
         p0 = np.array([loc.X(), loc.Y(), loc.Z()])
-        axis = np.array([d.X(), d.Y(), d.Z()])
+        axis = direction = np.array([d.X(), d.Y(), d.Z()])
         if axis[np.argmax(np.abs(axis))] < 0:
             axis = -axis
         foot = p0 - axis * float(p0 @ axis)  # axis point closest to the origin
@@ -54,13 +71,13 @@ def cylindrical_features(solid: cq.Shape, min_radius: float = 0.0) -> list[dict[
         n = face.normalAt(cq.Vector(*c))
         external = bool(np.array([n.x, n.y, n.z]) @ radial > 0)
         key = (*np.round(foot, 5), *np.round(axis, 6), round(r, 6), float(external))
-        bb = face.BoundingBox()
-        corners = np.array([[bb.xmin, bb.ymin, bb.zmin], [bb.xmax, bb.ymax, bb.zmax]]) @ axis
-        lo, hi = float(corners.min()), float(corners.max())
+        lo, hi = sorted(float((p0 + t * direction) @ axis)
+                        for t in (surf.FirstVParameter(), surf.LastVParameter()))
         g = groups.setdefault(key, {"axis_point": foot.tolist(), "axis_direction": axis.tolist(),
                                     "radius": r, "diameter": 2 * r, "external": external,
-                                    "faces": [], "lo": lo, "hi": hi})
+                                    "faces": [], "runs": [], "lo": lo, "hi": hi})
         g["faces"].append(idx)
+        g["runs"].append((lo, hi, idx))
         g["lo"], g["hi"] = min(g["lo"], lo), max(g["hi"], hi)
     out = []
     for g in groups.values():
@@ -68,6 +85,8 @@ def cylindrical_features(solid: cq.Shape, min_radius: float = 0.0) -> list[dict[
         g["axis_start"] = (np.array(g["axis_point"]) + np.array(g["axis_direction"]) * g.pop("lo")
                            ).tolist()
         g.pop("hi")
+        g["segments"] = _segments(g.pop("runs"), np.array(g["axis_point"]),
+                                  np.array(g["axis_direction"]))
         g["suggested_type"] = "shaft" if g["external"] else "bore"
         g["status"] = "suggested"
         out.append(g)

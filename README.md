@@ -11,7 +11,7 @@
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2f6f4f"></a>
   <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3b5b92">
   <img alt="MuJoCo 3.14" src="https://img.shields.io/badge/physics-MuJoCo%203.14-555">
-  <img alt="tests" src="https://img.shields.io/badge/tests-371%20%2B%2015%20e2e-2f6f4f">
+  <img alt="tests" src="https://img.shields.io/badge/tests-450%20%2B%2016%20e2e-2f6f4f">
   <img alt="benchmarks" src="https://img.shields.io/badge/benchmarks-13%2F14%20pass-2f6f4f">
 </p>
 
@@ -50,6 +50,17 @@ simulates every combination on the same seeded assemblies and recommends the che
 whose pass-rate interval clears the target. If none does, it says so. Swap in a supplier's
 measured batch and the answer can change. Costs in this example are synthetic.
 [Parts choice](docs/parts-choice.md), in the web app or as `motionproof procure`.
+
+## Your own CAD, as it will be made
+
+<p align="center"><img src="docs/images/step-variant.png" alt="One virtual assembly of an imported hinge: both diameters clear, but the position error of one bearing seat tilts the axis, so a journal binds; the changed parts are drawn with deviations 20 times larger, next to what was measured on them" width="100%"></p>
+
+Import a STEP assembly and say which parts move. MotionProof finds the shafts that sit in bores
+and builds the moving model from the solids. Tolerances then change the **real parts**: a bearing
+seat that is 0.1 mm off tilts the joint in the simulation, and shows when a shaft binds although
+both diameters fit. Any virtual assembly exports as STEP.
+[From STEP to motion](docs/step-to-motion.md), with a
+[worked example](examples/step_to_motion/results.md).
 
 ## How it works
 
@@ -129,6 +140,7 @@ All of them: [engineering limitations](docs/engineering-limitations.md),
 | | |
 |:--|:--|
 | [Features](docs/features.md) | Everything the tool does, by area |
+| [From STEP to motion](docs/step-to-motion.md) | A moving model from a STEP assembly, and tolerances that change its real parts |
 | [Parts choice](docs/parts-choice.md) | Cheapest bearings and gearbox that still meet the motion target |
 | [Drive options](docs/dynamic-simulation.md#optional-drive-physics) | Steppers that lose steps, output encoders, friction, end stops, motor heating, frequency response ([worked example](examples/drive_options/results.md)) |
 | [Python SDK](docs/python-sdk.md) | The same experiment from Python |

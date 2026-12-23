@@ -44,7 +44,7 @@ FAILURE_CATEGORY = {
     "radial_play": "clearance", "settling": "trajectory", "task_duration": "trajectory",
     "steps_lost": "step_loss", "stepper_load_angle": "step_loss", "end_stop": "end_stop",
     "current": "thermal", "copper_loss": "thermal", "winding_temperature": "thermal",
-    "frf_": "dynamics",
+    "frf_": "dynamics", "axis_": "alignment", "min_running_gap": "alignment",
 }
 
 

@@ -1,6 +1,11 @@
 # Dynamic simulation
 
 Engine: MuJoCo 3.14 for the rigid bodies, `implicitfast` integrator, default time step 0.5 ms.
+The drive train is integrated beside it, explicitly, which is only stable while
+`gain × step / rotor inertia` and `frequency × step` stay below 2. A rotor that is light for its
+joint (a low gear ratio, or a heavy payload) passes that limit. From 1.5 on, the position loop is
+therefore evaluated at the end of the step, which is stable at any gain, and the step is cut until
+the rotor-on-gearbox oscillation is resolved; the result says so. Below 1.5 nothing changes.
 Payload is added as a point mass at the end effector. Joint misalignment (tilt, offset) is
 applied to the model geometry of the variant.
 

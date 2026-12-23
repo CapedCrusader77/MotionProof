@@ -124,14 +124,18 @@ A model is a `model.yaml` file plus geometry. The YAML is validated by `core.sch
 Every value carries its provenance, so a report can say which numbers are assumptions.
 
 CAD import reads STEP through OpenCascade (CadQuery), meshes through trimesh, and URDF/MJCF
-directly. It writes an inventory (bodies, joints, masses, inertias) and viewer meshes. Two
+directly. It writes an inventory (bodies, joints, masses, inertias) and viewer meshes. Three
 levels of geometric fidelity exist:
 
 * **Level A**: the reference design's geometry is regenerated per variant with CadQuery and
   measured exactly with OCC (for example the radial gap of a shaft in a bore).
-* **Level C**: reduced-order relations, used for imported models.
+* **Level B**: cylindrical features of imported STEP solids are resized, moved and tilted on the
+  B-rep and measured again; a joint carried by such features moves with them
+  ([from STEP to motion](step-to-motion.md)).
+* **Level C**: reduced-order relations, used for every model.
 
-Level B (varying features of imported STEP solids) is not implemented.
+A STEP import gets its dynamics from the solids: the engineer states the moving parts, the
+cylinders that carry each joint and the densities.
 
 ### 4.2 Tolerances and sampling
 
@@ -381,7 +385,7 @@ physically impossible.
 | Physical gearbox test (benchmark J) | Tooling ready; the rig must be built and the firmware compiled |
 | Validation with real part measurements or scans | Tooling ready; no measured data yet |
 | Defensible Engineering Challenge in currency | Yield cost model verified; needs real unit cost, inspection cost and measured process spread |
-| Level B geometry for imported STEP | Not implemented |
+| Level B geometry for imported STEP | Implemented for cylinders; planes and other surfaces keep their drawn shape |
 | Fidelity L3 (tooth or bearing contact, FEA, thermal) | Not implemented |
 | Friction windup | Relaxes through MuJoCo's soft friction constraint; lost motion sits at the backlash value |
 | Adaptive sampling on the 28-input reference | Surrogate not predictive (Q² about 0.2); the run says so and gives no saving |

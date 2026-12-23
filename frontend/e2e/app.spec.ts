@@ -148,6 +148,55 @@ test("mechanical model runs a what-if stepper and a frequency response", async (
   expect(errors).toEqual([]);
 });
 
+test("a STEP file becomes a moving joint whose real parts can vary", async ({ page }) => {
+  const errors = watchErrors(page);
+  await selectReferenceModel(page);
+  // import the example assembly; STEP says nothing about motion
+  await page.goto("/#/import");
+  await page.getByRole("button", { name: "Use the example hinge" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("button", { name: "Build the moving model" }).click({ timeout: 60_000 });
+
+  // say what moves: the bearings that carry it are found and ticked
+  const parts = page.getByRole("group", { name: "Moving parts" });
+  await parts.getByText("arm", { exact: true }).click();
+  await expect(page.getByLabel("Joint carried by cheek_B on arm")).toBeChecked();
+  await expect(page.getByLabel("Joint carried by base_and_cheek_A on arm")).toBeChecked();
+  await expect(page.getByRole("button", { name: "Build", exact: true })).toBeDisabled();
+  await page.getByLabel("Material of arm").selectOption("Aluminium");
+  await page.getByLabel("Joint name").fill("elbow");
+  await page.getByRole("button", { name: "Build", exact: true }).click();
+  await page.getByRole("button", { name: "Add drive to elbow" }).click();
+  await page.getByRole("button", { name: "Run task" }).click();
+  await expect(page.getByText(/This run: servo/)).toBeVisible({ timeout: 60_000 });
+
+  // a tolerance on a real bearing seat moves the joint axis
+  await page.goto("/#/tolerances");
+  await page.getByRole("button", { name: "Add tolerance" }).click();
+  for (const [label, value] of [["Id", "cheek_x"], ["Parameter", "position"], ["Nominal", "0"], ["Lower deviation", "-0.1"], ["Upper deviation", "0.1"],
+    ["Low", "0.08"], ["High", "0.1"], ["Source", "example"]]) await page.getByLabel(label, { exact: true }).fill(value);
+  await page.getByLabel("Characteristic").selectOption("position_x");
+  await page.getByLabel("Feature").selectOption("solid_002_seat_1");
+  await expect(page.getByLabel("Changes on the solid")).toHaveValue("offset_x");
+  await expect(page.getByText(/this moves the joint axis in every simulation/)).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.locator("tr.click").filter({ hasText: "cheek_x" })).toBeVisible();
+
+  // the solid of one variant is changed and measured: the seat sits 80 to 100 um off
+  await page.goto("/#/virtual");
+  await page.getByRole("button", { name: "Generate" }).click();
+  await page.locator("tr.click").first().click();
+  await expect(page.getByText("Real solids of this variant (Level B, measured)")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("cell", { name: /^\+(8|9)\d(\.\d)?, 0$/ })).toBeVisible();
+  await page.getByRole("button", { name: "Real solids" }).click();
+  await expect(page.getByText(/the real parts of this variant, deviations drawn 50 times larger/)).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: /Changed parts as STEP/ }).click();
+  expect((await download).suggestedFilename()).toMatch(/solid_002\.step$/);
+  await expect(page.locator(".toast.error, .toasts .error")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("adaptive experiment runs from the UI", async ({ page }) => {
   test.setTimeout(300_000);
   const errors = watchErrors(page);

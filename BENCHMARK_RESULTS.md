@@ -133,7 +133,7 @@ Every number below comes from this run. Benchmarks marked synthetic use generate
 | motor torque with 1.5 kg payload = (m+mp) g L / N | 0.367875 | 0.367873 | -2.48923e-06 | |error| <= 0.005 x expected | pass |
 | torque utilisation with 1.5 kg | 0.183938 | 0.183936 | -1.24461e-06 | |error| <= 0.03 x expected | pass |
 | tip error with 1.5 kg = L tau / k | 0.00110362 | 0.00110362 | -8.08998e-09 | |error| <= 0.01 x expected | pass |
-| overload saturates the motor and loses position | - | saturated 1.00, angle error 0.355 rad | - | condition holds | pass |
+| overload saturates the motor and loses position | - | saturated 0.99, angle error 0.608 rad | - | condition holds | pass |
 - Reproduce: `uv run motionproof benchmark run loaded_arm`
 
 ## G. Hierarchical manufacturing variation

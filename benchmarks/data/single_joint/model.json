@@ -53,6 +53,11 @@
     "torque_speed": [],
     "rotor_inertia": 0.00001,
     "friction_torque": 0.0,
+    "torque_constant": null,
+    "winding_resistance": null,
+    "supply_voltage": null,
+    "thermal_resistance": null,
+    "winding_inductance": null,
     "source": "benchmark input",
     "confidence": "specified"
    },
@@ -66,12 +71,24 @@
     "confidence": "specified"
    },
    "controller": {
+    "kind": "servo",
     "bandwidth": 40.0,
     "kp": null,
-    "kd": null
+    "kd": null,
+    "feedback": "motor",
+    "outer_bandwidth": null,
+    "encoder_counts": null,
+    "pole_pairs": 50,
+    "stepper_damping_ratio": 0.15,
+    "microsteps": null,
+    "detent_torque": 0.0
    },
    "friction": 0.0,
-   "damping": 0.0
+   "damping": 0.0,
+   "static_friction": null,
+   "stribeck_velocity": 0.01,
+   "limits": null,
+   "bearing_friction_arm": 0.0
   }
  },
  "held_joints": {},
@@ -84,6 +101,9 @@
    "gain": 1.0
   }
  ],
+ "geometry_effects": [],
+ "joint_axes": [],
+ "mechanism": null,
  "end_effector": {
   "body": "arm",
   "offset": [

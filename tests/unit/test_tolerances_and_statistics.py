@@ -412,6 +412,22 @@ def test_sensitivity_recovers_known_linear_model() -> None:
         0.1, abs=0.02)
 
 
+def test_an_error_that_hurts_both_ways_is_not_missed() -> None:
+    """y falls with |a|: Spearman's rho of a itself is zero by symmetry."""
+    rng = np.random.default_rng(2)
+    x = rng.uniform(-1, 1, size=(500, 5))
+    x[:, 4] = 0.3
+    y = 0.4 * x[:, 1] - np.abs(x[:, 0]) + 0.05 * rng.normal(size=500)
+    names = ["both_ways", "one_way", "none", "also_none", "constant"]
+    plain = {r["parameter"]: r["rho"] for r in S.rank_correlation(names, x, y)}
+    assert abs(plain["both_ways"]) < 0.12 and plain["one_way"] > 0.5
+    (row,) = S.symmetric_effects(names, x, y)
+    assert row["parameter"] == "both_ways" and row["rho_size"] < -0.7
+    assert S.analyse(names, x, {"m": y}, "m")["symmetric"]["rows"] == [row]
+    # pure noise: nothing is listed
+    assert S.symmetric_effects(names, x, rng.normal(size=500)) == []
+
+
 def test_interaction_screen_finds_product_term() -> None:
     rng = np.random.default_rng(1)
     x = rng.normal(size=(800, 3))

@@ -405,6 +405,84 @@ class Effect(_Model):
     gain: float = 1.0
 
 
+GeometryParameter = Literal["diameter", "offset_x", "offset_y", "tilt_x", "tilt_y"]
+
+
+class GeometryEffect(_Model):
+    """A tolerance that changes a cylindrical feature of an imported part (Level B).
+
+    ``diameter`` gives the feature its actual diameter. The others move its axis by the deviation
+    ``actual - nominal``: ``offset_x`` and ``offset_y`` shift it, ``tilt_x`` and ``tilt_y`` turn
+    it about its mid-length point. x and y are ``core.transforms.axis_frame`` of the feature's
+    axis, as for joint tilts. A tilt given as a length is the deviation over the feature's own
+    length. A diameter tolerance on a feature with a registered cylinder needs no entry.
+    """
+
+    tolerance: str
+    feature: str
+    parameter: GeometryParameter
+
+
+class JointAxis(_Model):
+    """The cylindrical features that carry a joint: where they really are moves its axis.
+
+    ``seats`` belong to the parent side (bearing seats in a housing), ``journals`` to the moving
+    part. One feature gives its own axis; two or more give the best line through their actual
+    centres.
+    """
+
+    joint: str
+    seats: list[str] = Field(default_factory=list)
+    journals: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _some(self) -> JointAxis:
+        if not self.seats and not self.journals:
+            raise ValueError(f"joint axis {self.joint!r} names no seat and no journal")
+        return self
+
+
+class PartMaterial(_Model):
+    """What a part weighs per volume. CAD geometry carries no reliable density."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    density: float = Field(gt=0, description="kg/m^3")
+    fill: float = Field(default=1.0, gt=0, le=1,
+                        description="solid fraction of the volume (3D printing infill)")
+    source: str
+    confidence: Confidence
+
+
+class MovingBody(_Model):
+    """Parts that move together, and the revolute joint that carries them."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    id: str = Field(min_length=1)
+    parent: str | None = Field(default=None, description="moving body it is mounted on; None = "
+                                                         "the fixed part of the assembly")
+    components: list[str] = Field(min_length=1)
+    joint: str = Field(min_length=1)
+    seats: list[str] = Field(default_factory=list)
+    journals: list[str] = Field(default_factory=list)
+    range: tuple[float, float] | None = Field(default=None, description="rad")
+    reverse: bool = Field(default=False, description="turn the positive direction around")
+
+    @model_validator(mode="after")
+    def _travel(self) -> MovingBody:
+        if self.range is not None and not self.range[0] < self.range[1]:
+            raise ValueError(f"body {self.id!r}: range must be (lower, upper) with lower < upper")
+        return self
+
+
+class Mechanism(_Model):
+    """How the parts of an imported assembly move. The dynamics model is built from it."""
+
+    bodies: list[MovingBody] = Field(min_length=1)
+    materials: dict[str, PartMaterial] = Field(default_factory=dict)
+
+
 class Source(_Model):
     kind: Literal["reference_design", "mjcf", "urdf", "geometry"]
     generator: str | None = None
@@ -441,6 +519,9 @@ class MechanicalModelSpec(_Model):
         default_factory=dict, description="joints held at a fixed angle by an ideal servo"
     )
     effects: list[Effect] = Field(default_factory=list)
+    geometry_effects: list[GeometryEffect] = Field(default_factory=list)
+    joint_axes: list[JointAxis] = Field(default_factory=list)
+    mechanism: Mechanism | None = None
     end_effector: EndEffector | None = None
     simulation: SimSettings = SimSettings()
     assumptions: list[str] = Field(default_factory=list)
@@ -498,6 +579,17 @@ class MechanicalModelSpec(_Model):
             need(g.joint, set(self.drives), "drive joint", f"gear stage {g.id!r}")
         for e in self.effects:
             need(e.tolerance, tols, "tolerance", "effect")
+        sized = [g.feature for g in self.geometry_effects if g.parameter == "diameter"]
+        unique("diameter effect on feature", sized)
+        cylinders = {f.id for f in self.features if f.geometry.kind == "cylinder"}
+        for ge in self.geometry_effects:
+            need(ge.tolerance, tols, "tolerance", "geometry effect")
+            need(ge.feature, cylinders, "cylindrical feature", f"geometry effect of "
+                                                                f"{ge.tolerance!r}")
+        unique("joint axis", [ja.joint for ja in self.joint_axes])
+        for ja in self.joint_axes:
+            for f_id in [*ja.seats, *ja.journals]:
+                need(f_id, cylinders, "cylindrical feature", f"joint axis {ja.joint!r}")
         return self
 
     def tolerance(self, tol_id: str) -> Tolerance:

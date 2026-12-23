@@ -8,6 +8,8 @@
    64-scenario experiment, computed on your machine (once; it does not come back if you delete
    it). It is synthetic and labelled as such everywhere. Or create your
    own project and import a model (CAD import).
+   For a STEP file, *Build the moving model* asks what moves and builds the rest from the solids;
+   *Use the example hinge* tries it without a file ([from STEP to motion](step-to-motion.md)).
 4. Assembly workbench: inspect components, move joints, read the readiness report.
 5. Features and datums, then Tolerances: register what your drawings specify.
 6. Virtual assemblies: generate variants and see fits, backlash and deviations per variant.

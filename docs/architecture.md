@@ -33,9 +33,9 @@ services.py ──> api.app (FastAPI, api.auth, api.jobs) ──> frontend (Reac
 | Package | Responsibility |
 |---|---|
 | `core` | Units, rigid transforms, the validated model schema |
-| `cad` | Import, mesh validation, cylinder detection, exact distance and interference |
+| `cad` | Import, mesh validation, cylinder detection, exact distance and interference; `modify` resizes and moves cylinders on imported solids, `as_made` applies a whole variant, `mechanism` builds the dynamics of a STEP import |
 | `tolerances` | Distributions, copula sampling, designs, capability, validation findings |
-| `manufacturing` | Turns actual dimensions into fits, backlash, play and misalignment |
+| `manufacturing` | Turns actual dimensions into fits, backlash, play and misalignment; `features` works out where the real features are and where they put a joint axis, without the CAD kernel |
 | `transmissions` | Planetary relations, motor torque availability (torque-speed curve, back EMF, stepper current lag) |
 | `reference` | The synthetic NEMA 17 planetary-joint design (parametric CadQuery) |
 | `simulation` | Tasks (including the stepped-sine frequency response), motion plans, the drive-train dynamics loop around MuJoCo (servo or stepper, encoders, friction, end stops) |
@@ -54,7 +54,8 @@ services.py ──> api.app (FastAPI, api.auth, api.jobs) ──> frontend (Reac
 2. **MuJoCo integrates the links; the drive train is integrated beside it in Python.** This
    keeps the backlash model explicit and testable and works for imported MJCF models. Friction
    is delegated to MuJoCo's implicit friction constraint because an explicit friction term was
-   unstable at the chosen time step.
+   unstable at the chosen time step. The position loop is evaluated implicitly when the rotor is
+   too light for it (see [dynamic simulation](dynamic-simulation.md)).
 3. **Held joints are locked with a zero-width joint range**, not a stiff servo. A stiff explicit
    servo went unstable above about 0.5 kg payload (regression test exists).
 4. **Motor control is PD with load feedforward**, not PID. An integral term overshot after moves
@@ -65,6 +66,11 @@ services.py ──> api.app (FastAPI, api.auth, api.jobs) ──> frontend (Reac
 7. **Experiments snapshot the whole model specification** so later edits cannot change what an
    experiment means; a changed model is refused rather than silently mixed.
 8. **Polling instead of WebSockets** for progress: one local user, one worker.
+9. **Imported solids are changed by growing and cutting the skin of a feature**, not by
+   OpenCascade's face offset. The offset returned solids it called valid with a change of volume up to 14
+   times off next to rounded edges, and failed on keyways. Every changed solid is measured again.
+10. **Closed formulas in experiments, solids on request.** A joint axis follows from feature
+    positions in microseconds; the solids are changed for the assemblies someone looks at.
 
 ## Data layout
 

@@ -2,16 +2,32 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
+import threading
+import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import mujoco
+import numpy as np
 import yaml
 
 from motionproof.cad.importers import detect_format, import_file, safe_name
-from motionproof.core.schema import Confidence, MechanicalModelSpec
+from motionproof.core.schema import Confidence, JointAxis, MechanicalModelSpec
+from motionproof.core.transforms import quat_to_matrix
+from motionproof.core.units import length_factor
 from motionproof.experiments.runner import Experiment, ExperimentConfig
-from motionproof.manufacturing.variants import fit_range
+from motionproof.manufacturing.features import (
+    COAXIAL_MM,
+    COAXIAL_RAD,
+    geometry_effects,
+    joint_axis_problems,
+    nominal_cylinder,
+)
+from motionproof.manufacturing.variants import fit_range, nominal_values
 from motionproof.model import MechanicalModel, ModelError
 from motionproof.persistence.store import Store
 from motionproof.statistics.robustness import summarise
@@ -89,6 +105,28 @@ def seed_demo(store: Store, samples: int = 64) -> bool:
     return True
 
 
+def import_to_directory(file: Path, directory: Path, name: str | None = None,
+                        mesh_units: str | None = None) -> tuple[MechanicalModel, dict[str, Any]]:
+    """Import a CAD/model file into an empty model directory and write its ``model.yaml``."""
+    fmt = detect_format(file.name)
+    inventory = import_file(file, directory, mesh_units)
+    spec: dict[str, Any] = {
+        "schema": "motionproof.model/1",
+        "name": name or file.stem,
+        "description": f"Imported from {file.name}",
+        "synthetic": False,
+        "source": {"kind": "geometry"},
+        "fidelity": "F1_geometry_kinematics",
+        "assumptions": [],
+    }
+    if fmt in ("mjcf", "urdf"):
+        spec["source"] = {"kind": fmt, "file": f"geometry/{safe_name(file.name)}"}
+        spec["fidelity"] = "F2_reduced_order_dynamics"
+    (directory / "model.yaml").write_text(yaml.safe_dump(spec, sort_keys=False),
+                                          encoding="utf-8")
+    return MechanicalModel.load(directory), inventory
+
+
 def import_model(store: Store, project_id: str, files: list[Path], name: str | None = None,
                  mesh_units: str | None = None) -> dict[str, Any]:
     """Import a CAD/model file (plus companion mesh files) as a new model."""
@@ -96,27 +134,89 @@ def import_model(store: Store, project_id: str, files: list[Path], name: str | N
     fmt = detect_format(primary.name)
     mid, directory = store.new_model_dir(project_id)
     try:
-        inventory = import_file(primary, directory, mesh_units)
-        spec: dict[str, Any] = {
-            "schema": "motionproof.model/1",
-            "name": name or primary.stem,
-            "description": f"Imported from {primary.name}",
-            "synthetic": False,
-            "source": {"kind": "geometry"},
-            "fidelity": "F1_geometry_kinematics",
-            "assumptions": [],
-        }
-        if fmt in ("mjcf", "urdf"):
-            spec["source"] = {"kind": fmt, "file": f"geometry/{safe_name(primary.name)}"}
-            spec["fidelity"] = "F2_reduced_order_dynamics"
-        (directory / "model.yaml").write_text(yaml.safe_dump(spec, sort_keys=False),
-                                              encoding="utf-8")
-        MechanicalModel.load(directory)
+        model, inventory = import_to_directory(primary, directory, name, mesh_units)
     except Exception:
         shutil.rmtree(directory, ignore_errors=True)
         raise
-    row = store.register_model(mid, project_id, spec["name"], fmt, False, directory)
+    row = store.register_model(mid, project_id, model.spec.name, fmt, False, directory)
     return row | {"inventory": inventory}
+
+
+def apply_mechanism(model: MechanicalModel, request: Any,
+                    save: Callable[[dict[str, Any]], MechanicalModel]) -> MechanicalModel:
+    """Build the dynamics of a STEP import and save the model through ``save``.
+
+    The model on disk is left as it was when anything fails.
+    """
+    from motionproof.cad import mechanism as mech
+
+    features, mechanism = mech.resolve(model, request)
+    raw, xml, inventory = mech.build(model, features, mechanism, request.tip)
+    path = model.directory / raw["source"]["file"]
+    inv_path = model.geometry_dir / "inventory.json"
+    before = inv_path.read_text(encoding="utf-8")
+    try:
+        path.write_text(xml, encoding="utf-8")
+        inv_path.write_text(json.dumps(inventory, indent=1), encoding="utf-8")
+        return save(raw)
+    except Exception:
+        inv_path.write_text(before, encoding="utf-8")
+        raise
+
+
+def build_mechanism(store: Store, model_id: str, request: Any) -> MechanicalModel:
+    model = apply_mechanism(load_model(store, model_id), request,
+                            lambda raw: save_spec(store, model_id, raw))
+    store.audit("model.mechanism", {"id": model_id, "bodies": [b.id for b in request.bodies]})
+    return model
+
+
+AS_MADE_KEPT = 24  # regenerated variants kept per model
+_SOLIDS = threading.Lock()
+
+
+def as_made_directory(model: MechanicalModel, key: str) -> Path:
+    return model.geometry_dir / "as-made" / key
+
+
+def as_made(model: MechanicalModel, values: dict[str, float], magnify: float = 1.0,
+            step: bool = False) -> dict[str, Any]:
+    """Level B: the changed solids of one variant, measured and written for the viewer.
+
+    The result is kept under a key of the model revision, the values and the magnification, so
+    asking again is immediate.
+    """
+    from motionproof.cad import as_made as level_b
+
+    full = {**nominal_values(model.spec), **values}
+    known = {t.id for t in model.spec.tolerances}
+    unknown = sorted(set(values) - known)
+    if unknown:
+        raise ModelError(f"the model has no tolerance {unknown[0]!r}")
+    text = json.dumps([model.fingerprint, sorted(full.items()), magnify, step])
+    key = hashlib.sha256(text.encode()).hexdigest()[:16]
+    folder = as_made_directory(model, key)
+    report = folder / "report.json"
+    # one at a time: a large part takes seconds and a few hundred MB
+    if not _SOLIDS.acquire(timeout=60):
+        raise ModelError("other solids are being changed right now; try again in a minute")
+    try:
+        if not report.is_file():
+            made = level_b.regenerate(model, full, magnify)
+            # written next to its place and renamed, so a reader never sees half a result
+            work = folder.with_name(f"{key}.{uuid.uuid4().hex[:8]}.part")
+            level_b.export_parts(made, work, step=step)
+            data = made.report | {"key": key, "parts": sorted(made.solids), "step": step}
+            (work / "report.json").write_text(json.dumps(data), encoding="utf-8")
+            shutil.rmtree(folder, ignore_errors=True)
+            work.rename(folder)
+            kept = sorted(folder.parent.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)
+            for old in kept[AS_MADE_KEPT:]:
+                shutil.rmtree(old, ignore_errors=True)
+        out: dict[str, Any] = json.loads(report.read_text(encoding="utf-8"))
+        return out
+    finally:
+        _SOLIDS.release()
 
 
 def load_model(store: Store, model_id: str) -> MechanicalModel:
@@ -153,6 +253,7 @@ def model_detail(store: Store, model_id: str) -> dict[str, Any]:
         "joints": model.joint_names(),
         "has_dynamics": model.mj_model is not None,
         "source_file": inv.get("source_file"),
+        "format": inv.get("format"),
     }
 
 
@@ -196,8 +297,11 @@ def readiness(model: MechanicalModel) -> dict[str, Any]:
     if assumed:
         add("tolerances", "warning",
             f"{len(assumed)} of {len(spec.tolerances)} tolerances are assumed values")
+    _solid_checks(model, add)
     if model.mj_model is None:
-        add("dynamics", "warning", "geometry only: no dynamics model, simulation unavailable")
+        step = model.inventory.get("format") == "step"
+        add("dynamics", "warning", "geometry only: no dynamics model, simulation unavailable"
+            + ("; state the moving parts under Mechanical model to build one" if step else ""))
     elif not spec.drives:
         add("dynamics", "error", "no drive defined: configure a motor and gearbox for a joint")
     else:
@@ -217,6 +321,65 @@ def readiness(model: MechanicalModel) -> dict[str, Any]:
               else "ready")
     return {"status": status, "checks": checks, "tolerance_findings": findings,
             "fidelity": spec.fidelity.value}
+
+
+def _off_the_joint(model: MechanicalModel, ja: JointAxis) -> list[str]:
+    """Features edited after the mechanism was built no longer sit on the joint they carry."""
+    m = model.mj_model
+    if m is None:
+        return []
+    jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, ja.joint)
+    if jid < 0:
+        return [f"joint axis {ja.joint!r} does not exist in the dynamics model"]
+    body = int(m.jnt_bodyid[jid])
+    turn = quat_to_matrix(m.body_quat[body])
+    own = (m.jnt_pos[jid] * 1e3, m.jnt_axis[jid])
+    parent = (m.body_pos[body] * 1e3 + turn @ own[0], turn @ own[1])
+    features = {f.id: f for f in model.spec.features}
+    out = []
+    for ids, (point, axis) in ((ja.seats, parent), (ja.journals, own)):
+        for i in ids:
+            centre, direction, _, _ = nominal_cylinder(features[i])
+            d = centre - point
+            off = float(np.linalg.norm(d - axis * float(d @ axis)))
+            angle = float(np.linalg.norm(np.cross(direction, axis)))
+            if off > COAXIAL_MM or angle > COAXIAL_RAD:
+                out.append(f"{i!r} is {off:.3g} mm and {np.degrees(angle):.3g} degrees off joint "
+                           f"{ja.joint!r}, which it carries; build the moving model again")
+    return out
+
+
+def _solid_checks(model: MechanicalModel, add: Callable[[str, str, str], None]) -> None:
+    """Level B: do the tolerances fit the solids they change, and do joints sit on features?"""
+    spec = model.spec
+    effects = geometry_effects(spec)
+    if model.inventory.get("format") == "step" and effects:
+        features = {f.id: f for f in spec.features}
+        add("solids", "ok", f"{len(effects)} tolerances change {len({e.feature for e in effects})} "
+                            "features of the imported solids")
+        for e in effects:
+            if e.parameter != "diameter":
+                continue
+            t = spec.tolerance(e.tolerance)
+            drawn = 2 * nominal_cylinder(features[e.feature])[2] * 1e-3 / length_factor(t.unit)
+            room = 1e-6 * abs(drawn)
+            if not t.lower_limit - room <= drawn <= t.upper_limit + room:
+                add("solids", "warning",
+                    f"{t.id}: the CAD part measures {drawn:.6g} {t.unit}, outside the limits "
+                    f"{t.lower_limit:.6g} to {t.upper_limit:.6g} {t.unit}; the solid is resized "
+                    "to the tolerance")
+    for ja in spec.joint_axes:
+        problems = joint_axis_problems(spec, ja) or _off_the_joint(model, ja)
+        for problem in problems:
+            add("solids", "error", problem)
+    if spec.joint_axes:
+        moved = {e.feature for e in effects if e.parameter != "diameter"}
+        used = {f for ja in spec.joint_axes for f in (*ja.seats, *ja.journals)}
+        add("solids", "ok" if moved & used else "info",
+            f"{len(used)} features carry {len(spec.joint_axes)} joint "
+            f"{'axis' if len(spec.joint_axes) == 1 else 'axes'}"
+            + ("" if moved & used else "; no tolerance moves one of them yet, so the axes stay "
+                                       "nominal"))
 
 
 def drive_findings(name: str, d: Any) -> list[tuple[str, str]]:
@@ -285,7 +448,7 @@ def generate_variants(model: MechanicalModel, method: SamplingMethod, samples: i
 
 
 def variant_detail(model: MechanicalModel, values: dict[str, float]) -> dict[str, Any]:
-    """One manufactured variant: derived quantities plus Level A geometry where available."""
+    """One manufactured variant: derived quantities plus its real geometry where available."""
     variant = model.variant(values)
     nominal = model.nominal_variant()
     deviations = []
@@ -303,10 +466,13 @@ def variant_detail(model: MechanicalModel, values: dict[str, float]) -> dict[str
         from motionproof.reference.nema17_arm import measure_variant_geometry
 
         geometry = measure_variant_geometry(variant.values)
+    elif model.inventory.get("format") == "step" and geometry_effects(model.spec):
+        geometry = as_made(model, values)
     return {"variant": variant.to_dict(), "nominal": nominal.to_dict(),
             "deviations": sorted(deviations, key=lambda d: -abs(d["zone_fraction"] - 0.5)),
             "geometry": geometry,
             "levels_note": "A = regenerated parametric geometry measured with OpenCascade; "
+                           "B = real features of the imported solids, changed and measured; "
                            "C = reduced-order relation (geometry not regenerated)"}
 
 

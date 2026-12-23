@@ -23,3 +23,8 @@ Effects bind a tolerance to a joint parameter: `backlash`, `efficiency`, `stiffn
 `friction`, `static_friction`, `bearing_friction_arm`, `damping`, `radial_play`, `tilt_x`,
 `tilt_y`, `offset_x`/`_y`/`_z`, `zero_offset`, `torque_scale`. The drive options and their
 checks are in [dynamic simulation](dynamic-simulation.md#optional-drive-physics).
+
+For a STEP import, `mechanism` states the moving parts and their materials, `joint_axes` the seats and
+journals that carry each joint, and `geometry_effects` what a tolerance does to a cylindrical
+feature ([from STEP to motion](step-to-motion.md)). These need no effect: the joint moves to where
+its real features are.

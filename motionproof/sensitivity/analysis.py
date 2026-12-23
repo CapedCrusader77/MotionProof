@@ -2,6 +2,8 @@
 
 * ``rank_correlation`` - Spearman rank correlation with Fisher-z intervals (association, not
   causation; monotonic effects only).
+* ``symmetric_effects`` - the same correlation with the distance from the median: parameters
+  that matter by the size of their deviation, whichever its sign.
 * ``regression_decomposition`` - standardised regression coefficients; ``src^2`` is a
   variance share only to the extent the linear model fits (``r_squared`` is reported).
 * ``interaction_screen`` - pairwise product terms among the leading variables.
@@ -50,6 +52,23 @@ def rank_correlation(names: list[str], x: np.ndarray, y: np.ndarray,
                     "direction": ("increases" if rho > 0 else "decreases") if significant
                     else "not distinguishable from zero"})
     return sorted(out, key=lambda r: -abs(r["rho"]))
+
+
+def symmetric_effects(names: list[str], x: np.ndarray, y: np.ndarray) -> list[dict[str, Any]]:
+    """Parameters whose effect a rank correlation cannot see, because it has no direction.
+
+    A bore that is off to the left does as much harm as one off to the right, so its rank
+    correlation is near zero however strong the effect. Correlating with the distance from the
+    median finds it. Listed when that is stronger than the plain correlation and significant at
+    1 % after a Bonferroni correction for the number of parameters.
+    """
+    plain = {r["parameter"]: r["rho"] for r in rank_correlation(names, x, y)}
+    sized = rank_correlation(names, np.abs(x - np.median(x, axis=0)), y)
+    limit = 0.01 / max(len(names), 1)
+    return [{"parameter": r["parameter"], "rho_size": r["rho"], "interval": r["interval"],
+             "p_value": r["p_value"], "rho": plain[r["parameter"]]}
+            for r in sized if "note" not in r and r["p_value"] < limit
+            and abs(r["rho"]) > abs(plain[r["parameter"]])]
 
 
 def regression_decomposition(names: list[str], x: np.ndarray, y: np.ndarray) -> dict[str, Any]:
@@ -189,6 +208,10 @@ def analyse(names: list[str], x: np.ndarray, metrics: dict[str, np.ndarray],
         "rank_correlation": {"method": "Spearman rank correlation, Fisher-z 95% interval",
                              "caveat": "association in this sample; not proof of causation",
                              "rows": rank_correlation(names, x, y)},
+        "symmetric": {"method": "Spearman rank correlation with the distance from the median",
+                      "note": "these parameters matter by the size of their deviation, whichever "
+                              "its sign; the rank correlation above understates them",
+                      "rows": symmetric_effects(names, x, y)},
         "regression": {"method": "standardised regression coefficients",
                        **regression_decomposition(names, x, y)},
         "interactions": interaction_screen(names, x, y),

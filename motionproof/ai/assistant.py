@@ -135,6 +135,10 @@ def evidence_digest(report: dict[str, Any]) -> dict[str, Any]:
         "rank_correlation_top": [
             {k: r[k] for k in ("parameter", "rho", "interval", "direction")}
             for r in sens["rank_correlation"]["rows"][:8]] if sens else [],
+        # effects without a direction, which the rank correlation above understates
+        "matter_by_size_not_sign": [
+            {k: r[k] for k in ("parameter", "rho_size", "interval")}
+            for r in sens.get("symmetric", {}).get("rows", [])[:8]] if sens else [],
         "assumptions": report["assumptions"], "limitations": report["limitations"],
     }
 
