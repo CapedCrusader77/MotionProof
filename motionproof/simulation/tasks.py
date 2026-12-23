@@ -140,11 +140,13 @@ class Plan:
         if t >= times[-1]:
             return self.poses[-1], [0.0] * len(self.joints)
         i = bisect.bisect_right(times, t) - 1
+        q0, q1 = self.poses[i], self.poses[i + 1]
+        if q0 == q1:  # holding
+            return q0, [0.0] * len(q0)
         t0, t1 = times[i], times[i + 1]
         s = (t - t0) / (t1 - t0)
         blend = s**3 * (10 - 15 * s + 6 * s**2)
         rate = 30 * s**2 * (1 - s) ** 2 / (t1 - t0)
-        q0, q1 = self.poses[i], self.poses[i + 1]
         q = [a + (b - a) * blend for a, b in zip(q0, q1, strict=True)]
         qd = [(b - a) * rate for a, b in zip(q0, q1, strict=True)]
         return q, qd

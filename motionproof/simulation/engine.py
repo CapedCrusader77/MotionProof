@@ -45,9 +45,9 @@ from motionproof.manufacturing.features import AxisShift, rotation_matrix
 from motionproof.manufacturing.variants import JointVariant, Variant
 from motionproof.simulation.tasks import Plan, _Task, build_plan
 from motionproof.transmissions.motor import (
-    available_torque,
     stepper_current_lag,
     stepper_torque_factor,
+    torque_limit,
 )
 
 VEL_SMOOTH = 0.01  # rad/s, sign smoothing used when reporting friction torque
@@ -222,6 +222,9 @@ class _Drive:
         self.trim = 0.0  # set-point correction from the output loop, rad
         self.sum_tau2 = 0.0  # shaft torque squared, summed over steps
         self.tau_peak = 0.0
+        self.speed_peak = 0.0  # output-referred rotor speed, rad/s
+        self.motor_friction = self.motor.friction_torque * n
+        self.available = torque_limit(self.motor, jv.torque_scale, jv.voltage_scale)
         self.saturated = 0  # steps at the torque limit
         self.max_acc = 0.0
         self.trace: dict[str, list[float]] = {}
@@ -473,11 +476,14 @@ class Engine:
             for d in drives:
                 d.trace = {k: [] for k in JOINT_TRACE}
 
-        peak_util = peak_speed = 0.0
         sum_err2 = max_err = max_te = 0.0
         moving = 0
         max_vel = 0.0
-        qfrc = data.qfrc_applied
+        # one view of each array for the whole run: asking MuJoCo for it at every step costs more
+        # than the arithmetic done with it
+        qpos, qvel, qacc = data.qpos, data.qvel, data.qacc
+        qfrc, bias, frictionloss = data.qfrc_applied, data.qfrc_bias, model.dof_frictionloss
+        mj_step, isfinite, tanh = mujoco.mj_step, math.isfinite, math.tanh
 
         # stepped sine: full-rate samples of command and output inside each fit window
         windows = [s.fit_window() for s in plan.sines]
@@ -497,13 +503,14 @@ class Engine:
                     win += 1
                 if win < len(windows) and t >= windows[win][0]:
                     fit_t[win].append(t)
-                    fit_out[win].append(float(data.qpos[sj.qadr]))
+                    fit_out[win].append(float(qpos[sj.qadr]))
             for i, d in enumerate(drives):
-                th_o = float(data.qpos[d.qadr])
-                w_o = float(data.qvel[d.dadr])
+                th_o = float(qpos[d.qadr])
+                w_o = float(qvel[d.dadr])
                 jv = d.jv
-                gap = d.th_r + d.te(d.th_r) + jv.zero_offset - th_o
-                s = gap - min(max(gap, -d.half), d.half)
+                gap = (d.th_r + d.te(d.th_r) if jv.te else d.th_r) + jv.zero_offset - th_o
+                half = d.half
+                s = gap - half if gap > half else gap + half if gap < -half else 0.0
                 tau_c = 0.0
                 if s != 0.0:
                     tau_c = d.k * s + d.c * (d.w_r - w_o)
@@ -527,7 +534,7 @@ class Engine:
                 if d.stribeck:  # breakaway at fs, sliding friction falls towards fc
                     loss = d.fs + mesh
                     loss_k = d.kinetic_friction(w_o) + mesh
-                net = tau_c - float(data.qfrc_bias[d.dadr])
+                net = tau_c - float(bias[d.dadr])
                 if d.stuck and abs(net) > loss:
                     d.stuck = False
                     lim, rng, sref, simp = d.free_limit
@@ -542,9 +549,8 @@ class Engine:
                     model.jnt_range[d.jid] = (th_o - HELD_BAND, th_o + HELD_BAND)
                     model.jnt_solref[d.jid] = (2.0 * dt, 1.0)
                     model.jnt_solimp[d.jid, :3] = (0.999, 0.9999, 1e-6)
-                model.dof_frictionloss[d.dadr] = 0.0 if d.stuck else loss_k
+                frictionloss[d.dadr] = 0.0 if d.stuck else loss_k
                 qfrc[d.dadr] = tau_c
-                tau_out = tau_c - loss_k * math.tanh(w_o / VEL_SMOOTH)
                 if d.limits is not None:
                     on_stop = th_o <= d.limits[0] or th_o >= d.limits[1]
                     if on_stop and not d.stop_contact:
@@ -552,9 +558,8 @@ class Engine:
                         d.stop_speed = max(d.stop_speed, abs(w_o))
                     d.stop_contact = on_stop
 
-                fric_m = d.motor.friction_torque * d.n * math.tanh(d.w_r / ROTOR_SMOOTH)
-                avail = available_torque(d.motor, d.w_r * d.n, jv.torque_scale,
-                                         jv.voltage_scale) * d.n
+                fric_m = d.motor_friction * tanh(d.w_r / ROTOR_SMOOTH) if d.motor_friction else 0.0
+                avail = d.available(d.w_r * d.n) * d.n
                 if d.stepper:
                     # Open-loop stepper: the stator field sits at the commanded angle and pulls
                     # the rotor with T(w) sin(electrical error); no feedback, no feedforward.
@@ -595,7 +600,7 @@ class Engine:
                         d.trim += step_trim
                         err = q_cmd[i] + d.trim - d.th_r
                     else:
-                        err = q_cmd[i] - d.sense(d.th_r)
+                        err = q_cmd[i] - (d.sense(d.th_r) if d.quantum else d.th_r)
                     if d.implicit:
                         # the same loop, evaluated at the end of the step: stable at any gain
                         g = dt / d.j_rotor
@@ -616,27 +621,34 @@ class Engine:
                     d.th_r += dt * d.w_r
 
                 shaft_tau = abs(tau_m) / d.n
-                rated = d.motor.peak_torque * jv.torque_scale
-                peak_util = max(peak_util, shaft_tau / rated if rated > 0 else math.inf)
-                peak_speed = max(peak_speed, abs(d.w_r) * d.n / d.motor.max_speed)
                 d.sum_tau2 += shaft_tau * shaft_tau
-                d.tau_peak = max(d.tau_peak, shaft_tau)
+                if shaft_tau > d.tau_peak:
+                    d.tau_peak = shaft_tau
+                speed = abs(d.w_r)
+                if speed > d.speed_peak:
+                    d.speed_peak = speed
                 e_out = q_cmd[i] - th_o
-                max_te = max(max_te, abs(gap))
+                size = abs(gap)
+                if size > max_te:
+                    max_te = size
                 if qd_cmd[i] != 0.0:
                     moving += 1
                     sum_err2 += e_out * e_out
-                    max_err = max(max_err, abs(e_out))
-                max_vel = max(max_vel, abs(w_o))
+                    size = abs(e_out)
+                    if size > max_err:
+                        max_err = size
+                size = abs(w_o)
+                if size > max_vel:
+                    max_vel = size
                 if keep_trace and step % stride == 0:
                     col = d.trace
                     col["q_cmd"].append(q_cmd[i])
                     col["q_motor"].append(d.th_r)
                     col["q_out"].append(th_o)
                     col["w_out"].append(w_o)
-                    col["acc_out"].append(float(data.qacc[d.dadr]))
+                    col["acc_out"].append(float(qacc[d.dadr]))
                     col["tau_motor"].append(tau_m / d.n)
-                    col["tau_out"].append(tau_out)
+                    col["tau_out"].append(tau_c - loss_k * tanh(w_o / VEL_SMOOTH))
                     col["tau_available"].append(avail / d.n)
                     col["tracking_error"].append(e_out)
                     if d.stepper:
@@ -664,10 +676,12 @@ class Engine:
                 })
                 mark_idx += 1
 
-            mujoco.mj_step(model, data)
+            mj_step(model, data)
             for d in drives:
-                d.max_acc = max(d.max_acc, abs(float(data.qacc[d.dadr])))
-                if not (math.isfinite(float(data.qpos[d.qadr])) and math.isfinite(d.th_r)):
+                size = abs(float(qacc[d.dadr]))
+                if size > d.max_acc:
+                    d.max_acc = size
+                if not (isfinite(float(qpos[d.qadr])) and isfinite(d.th_r)):
                     return SimResult(False, {}, measurements, _joined_trace(trace, drives, focus),
                                      f"non-finite state of {d.name!r} at t = {t:.4f} s")
         trace = _joined_trace(trace, drives, focus)
@@ -678,11 +692,12 @@ class Engine:
         metrics = self._metrics(variant, measurements, focus)
         # with several motors these are the values of the one that is worst off
         metrics.update({
-            "torque_utilisation_peak": peak_util,
+            "torque_utilisation_peak": max(
+                _ratio(d.tau_peak, d.motor.peak_torque * d.jv.torque_scale) for d in drives),
             "torque_rms_ratio": max(_ratio(math.sqrt(d.sum_tau2 / steps),
                                            d.motor.continuous_torque * d.jv.torque_scale)
                                     for d in drives),
-            "motor_speed_ratio_peak": peak_speed,
+            "motor_speed_ratio_peak": max(d.speed_peak * d.n / d.motor.max_speed for d in drives),
             "saturated_fraction": max(d.saturated for d in drives) / steps,
             "tracking_error_max": max_err,
             "tracking_error_rms": math.sqrt(sum_err2 / moving) if moving else 0.0,
