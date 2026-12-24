@@ -136,6 +136,20 @@ def test_tool_error_from_a_misplaced_bushing_grows_with_the_stroke(ram: Mechanic
         assert got["up"] == pytest.approx([-e * S.TOOL_DROP / SPAN, 0, -across], abs=1e-4)
 
 
+def test_errors_of_parts_in_series_add_up(ram: MechanicalModel) -> None:
+    """The plate under block B is 40 um high and the block itself 25 um low: two tolerances of two
+    parts that act on the same bushing."""
+    raw = ram.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+    raw["tolerances"].append(tolerance("plate", SEAT_B, "mm", 0.1, component="solid_001"))
+    raw["geometry_effects"].append({"tolerance": "plate", "feature": SEAT_B,
+                                    "parameter": "offset_y"})
+    both = MechanicalModel.from_dict(raw, ram.directory)
+    task = StaticHold(pose={"x": 0.0}, duration=0.05)
+    stacked = both.simulate(task, {"plate": 0.040, "up": -0.025}).measurements[-1]["ee"]
+    single = ram.simulate(task, {"up": 0.015}).measurements[-1]["ee"]
+    assert stacked == pytest.approx(single, abs=1e-12)
+
+
 def test_every_scenario_moves_the_tool_as_the_formula_says(ram: MechanicalModel, tmp_path: Path
                                                            ) -> None:
     exp = Experiment.create(ram, ExperimentConfig.model_validate({
@@ -155,6 +169,23 @@ def test_every_scenario_moves_the_tool_as_the_formula_says(ram: MechanicalModel,
     assert {f["category"] for r in exp.results() for f in r["failures"]} == {"positioning"}
     replay = exp.replay("S000003")
     assert replay["reproduced"] and replay["replayed"]["trace_joints"] == {"x": "prismatic"}
+
+
+def test_a_warm_screw_grows(ram: MechanicalModel, tmp_path: Path) -> None:
+    """11.7 um/m/K over 100 mm: 1.17 um per kelvin, on top of the screw's own lead error."""
+    ram.spec.drives["x"].gearbox.thermal_expansion = 11.7e-6
+    config = ExperimentConfig.model_validate({
+        "name": "warm", "task": {"type": "static_hold", "pose": {"x": 0.1}, "duration": 0.05},
+        "sampling": {"samples": 8, "seed": 1}, "fixed": {"lead": 30.0, "side": 0.0, "up": 0.0},
+        "operating": {"temperature_change": {"type": "uniform", "low": 0.0, "high": 15.0}}})
+    exp = Experiment.create(ram, config, tmp_path / "warm")
+    exp.run(workers=1)
+    for r in exp.results():
+        grown = (30e-6 + 11.7e-6 * r["operating"]["temperature_change"]) * 0.1
+        assert r["metrics"]["travel_error_max"] == pytest.approx(grown, rel=5e-3)
+    with pytest.raises(ValueError, match="belongs to a sliding joint"):
+        type(ram.spec.drives["x"].gearbox)(ratio=1, efficiency=1, stiffness=1, source="t",
+                                           confidence="assumed", thermal_expansion=1e-5)
 
 
 def test_errors_that_turn_with_a_joint_add_up_and_those_that_slide_do_not(

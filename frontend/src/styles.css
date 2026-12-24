@@ -613,3 +613,19 @@ details.fold[open] > summary { color: var(--text); font-weight: 600; }
 /* one effect of a tolerance on a drive parameter */
 .form.effect { border-left: 2px solid var(--border-strong); padding-left: 10px; }
 .form.effect p { margin: 0; }
+
+/* a row of fields that takes as many columns as fit */
+.form.auto { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+/* view switches keep their words; step rows scroll sideways where they do not fit */
+.steps.views { flex: 0 0 auto; max-width: 100%; overflow-x: auto; }
+.steps.views .step { flex: 0 0 auto; }
+@media (max-width: 900px) {
+  .steps { overflow-x: auto; scrollbar-width: thin; }
+  .step { flex: 0 0 auto; overflow: visible; }
+}
+/* on a phone the top bar has room for the model and the experiment, not for the path to them */
+@media (max-width: 700px) {
+  .topbar .crumbs, .topbar .wide-only { display: none; }
+  .topbar select { flex: 1 1 0; min-width: 0; }
+  .form.effect { grid-template-columns: minmax(0, 1fr); }
+}

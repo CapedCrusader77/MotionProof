@@ -15,12 +15,14 @@ Results are simulation, not hardware tests.
 ## In the web app
 
 **CAD import** reads the file. Without one at hand, *Use the example hinge* loads a synthetic
-assembly of three parts. *Build the moving model* then opens **Mechanical model**:
+assembly of three parts, and *Use the example linear axis* one that slides. *Build the moving model* then opens **Mechanical model**:
 
 ![Building the moving model: the arm is ticked as the moving part, the two bores that carry it are found and marked green, and its mass follows from the material](images/step-build.png)
 
 * **What moves.** Tick the parts, or click them in the view. Everything else stays fixed. A
   second moving body can be mounted on the first.
+* **How it moves.** The part turns about the axis of its bearings, or slides along it
+  ([linear axes](linear-axes.md)).
 * **What carries the joint.** Shafts of the moving parts that sit in bores of the others are
   listed, or the other way round. The snug ones on a common axis are ticked; parts that merely
   nest with a wide gap are not. Tick only what really guides the joint.
@@ -137,10 +139,11 @@ diameter, area and change of volume must be what was asked for. If not, the feat
 ## Limits
 
 * Cylinders only. Planes, threads, gear teeth and free-form surfaces keep their drawn shape.
-* Revolute joints only. The mechanism is a tree: no closed loops of parts.
+* Joints that turn or slide. The mechanism is a tree: no closed loops of parts.
 * Parts are rigid, and bearings have no stiffness of their own.
-* The position of a feature is its own error. Errors that add up over several parts in series are
-  entered as one tolerance on the feature that carries the joint.
+* The position of a feature is its own error. Where errors add up over several parts in series, such as
+  a block on a plate, give each its own tolerance and let all of them act on the feature that
+  carries the joint: they are summed in every virtual assembly.
 * The mass change of a variant is reported but not simulated. For the example hinge it is a few
   milligrams in 154 g.
 * An axis cannot be moved where a slanted wall rises from the cylinder; its diameter can change.

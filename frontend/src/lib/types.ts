@@ -58,7 +58,7 @@ export interface Motor {
   source: string; confidence: string;
 }
 export interface Gearbox {
-  ratio: number; travel_per_rev?: number | null; efficiency: number; backlash: number; stiffness: number;
+  ratio: number; travel_per_rev?: number | null; thermal_expansion?: number | null; efficiency: number; backlash: number; stiffness: number;
   damping_ratio: number; source: string; confidence: string;
 }
 export interface Controller {

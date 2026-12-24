@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import motionproof
 from motionproof.core.files import write_atomic
 from motionproof.core.schema import Distribution, MechanicalModelSpec
+from motionproof.manufacturing.variants import Variant
 from motionproof.model import MechanicalModel
 from motionproof.simulation.tasks import Task, _Task
 from motionproof.tolerances.sampling import SamplingMethod, VariableSpace
@@ -99,8 +100,9 @@ class ExperimentConfig(BaseModel):
 
 
 # supply_voltage_scale scales the motors' supply voltage; it acts through the back-EMF limit,
-# so only on motors with an electrical model (see apply_supply_voltage)
-OPERATING_VARIABLES = {"payload_mass", "speed_scale", "supply_voltage_scale"}
+# so only on motors with an electrical model. temperature_change (K) lengthens the screws and belts
+# that state a thermal expansion (see apply_conditions)
+OPERATING_VARIABLES = {"payload_mass", "speed_scale", "supply_voltage_scale", "temperature_change"}
 
 
 def apply_operating(task: _Task, operating: dict[str, float]) -> _Task:
@@ -121,15 +123,20 @@ def apply_operating(task: _Task, operating: dict[str, float]) -> _Task:
     return task.model_copy(update=update)
 
 
-def apply_supply_voltage(variant: Any, operating: dict[str, float]) -> None:
-    """Scale every drive's supply voltage (operating condition ``supply_voltage_scale``)."""
-    if "supply_voltage_scale" not in operating:
-        return
-    scale = float(operating["supply_voltage_scale"])
-    if scale <= 0:
-        raise ExperimentError("supply_voltage_scale must be positive")
-    for jv in variant.joints.values():
-        jv.voltage_scale = scale
+def apply_conditions(spec: MechanicalModelSpec, variant: Variant, operating: dict[str, float]
+                     ) -> None:
+    """The operating conditions that act on the drives: supply voltage and temperature."""
+    if "supply_voltage_scale" in operating:
+        scale = float(operating["supply_voltage_scale"])
+        if scale <= 0:
+            raise ExperimentError("supply_voltage_scale must be positive")
+        for jv in variant.joints.values():
+            jv.voltage_scale = scale
+    if "temperature_change" in operating:
+        for name, jv in variant.joints.items():
+            growth = spec.drives[name].gearbox.thermal_expansion
+            if growth is not None:
+                jv.lead_error += growth * float(operating["temperature_change"])
 
 
 def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
@@ -139,7 +146,7 @@ def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
     values.update(config.fixed)
     operating = {k[3:]: v for k, v in row.items() if k.startswith("op.")}
     variant = model.variant(values)
-    apply_supply_voltage(variant, operating)
+    apply_conditions(model.spec, variant, operating)
     result = model.engine.run(variant, apply_operating(config.task, operating), keep_trace)
     checks: dict[str, dict[str, Any]] = {}
     failures: list[dict[str, Any]] = []

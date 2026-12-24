@@ -2,6 +2,57 @@
 
 ## Unreleased
 
+* **Fixed: wrong results for imported URDF and MJCF robots.** What such a file says about actuation and
+  collision used to act on the simulation, next to the drives defined here. Collision shapes, which
+  overlap around the joints of most robots, pushed the links apart with tens of kN: a two-joint robot
+  that sags 0.7 um was reported 69 mm off, with its motor at the limit. A position actuator pulled its
+  joint to zero; gravity compensation hid the load; the armature counted the rotor twice. All four
+  are now switched off, and readiness names what was left out. **Rerun experiments on imported URDF or
+  MJCF models that have any of these.** STEP models and the reference design are not affected.
+* **Fixed: models with several drives.** Lost motion was always that of the first drive, whichever joint
+  the reversal named (0.007 instead of 20 mrad in the test). RMS torque and saturation were averaged
+  over all motors, so an overloaded one hid behind an idle one (84 instead of 118 %); they are now
+  those of the motor that is worst off. The quasi-static model, and with it every workspace map,
+  computed the load of a joint with the joints after it still at zero. A light link between two
+  gearboxes made the simulation unstable. Calibration and the simulated rig read the joint that is
+  measured. Traces hold every joint. **Rerun experiments on models with two or more drives.** With one
+  drive, results are bit-identical.
+* **Linear axes** ([docs](docs/linear-axes.md)). A joint can slide on a screw, a belt or a rack:
+  `gearbox.travel_per_rev` gives the lead, and positions, loads and metrics are in metres and newtons
+  under names of their own (`travel_error_max`, `travel_lost_motion`, ...). Lead error, periodic error,
+  nut play, guide friction and play, a linear scale, stepper drives and end stops; calibration from
+  position recordings. In a STEP assembly a part can slide in its bushings instead of turning
+  (`motionproof reference slide` and *Use the example linear axis* give an example).
+  [Worked example](examples/linear_axis/results.md): of five upgrades of an inaccurate axis, only two
+  dowel pins help.
+* New operating condition `temperature_change` (K): screws and belts that state a thermal expansion
+  grow with it.
+* Tolerances screen: a tolerance can act on a drive parameter (backlash, stiffness, friction, lead error,
+  tilt, ...). Until now the web app could only warn that a tolerance "cannot influence simulation
+  results". The unit is checked against the parameter.
+* Mechanical model screen: a table of all joints, each driven, held at a position or free, and the point
+  whose error is reported. A second drive could not be added before, and the reported point of an
+  imported robot was silently the origin of its first link. Tasks have a field for every joint.
+* Readiness names joints that nothing drives or holds, and is blocked when no drive moves the reported
+  point, whose error would always be zero.
+* Limits are typed in the unit they are shown in (mm, mrad, um) instead of SI.
+* The base link of a URDF and other fixed geometry is drawn.
+* **Fixed: lost edits.** Edits of one model at the same time kept only the last (2 of 8 in a test), and a
+  reader could meet a half-written model file. Edits are now serialised, and files are replaced in one
+  step.
+* An experiment that was running when the server stopped is marked *interrupted* and can be resumed; it
+  used to say "running" for ever, with a Cancel button that failed. `motionproof experiment resume`
+  does the same on the command line. Results are no longer rewritten on every start.
+* Deleting a project also removes its scans, batches and runs, and is refused while a job of it runs.
+* The simulation loop is 1.6 times faster, with the same bits as before.
+* A servo above its top speed can brake. The model gave it no torque at all there, so an axis without
+  friction coasted on for ever.
+* Counterbalance springs on imported joints count in the start position, in friction and in the
+  quasi-static model.
+* An infinite metric in one scenario no longer makes the whole analysis fail. Histograms show a limit
+  that lies outside the data. Deleting an unknown tolerance is an error. Several layout defects on
+  phones and on the Virtual assemblies, Worst case, Parts choice and Calibration screens.
+
 * From a STEP file to a moving joint ([docs](docs/step-to-motion.md)). A STEP import used to be
   geometry only. Now the Mechanical model screen (or `motionproof model mechanism`) asks which
   parts move, finds the shafts that sit in bores, and builds the dynamics from the solids: joint

@@ -410,8 +410,8 @@ export function VirtualAssemblyScreen() {
               </tbody></table>)}</Load>)}
         </Panel>
         <div className="col">
-          <div className="row center">
-            <div className="steps" style={{ width: isStep ? 400 : 300 }}>{((isStep ? ["overlay", "nominal", "variant", "solids"] : ["overlay", "nominal", "variant"]) as (typeof mode)[]).map((k) => (
+          <div className="row center wrap">
+            <div className="steps views">{((isStep ? ["overlay", "nominal", "variant", "solids"] : ["overlay", "nominal", "variant"]) as (typeof mode)[]).map((k) => (
               <button key={k} className={`step ${mode === k ? "active" : ""}`} onClick={() => setMode(k)}>{{ overlay: "Overlay", nominal: "Nominal", variant: "Variant", solids: "Real solids" }[k]}</button>))}</div>
             {mode === "solids" ? <label className="row center muted small" style={{ gap: 6 }}>Deviations drawn
               <select value={exaggerate} onChange={(e) => setExaggerate(Number(e.target.value))} style={{ width: 130 }} aria-label="Deviations drawn">

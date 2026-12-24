@@ -58,7 +58,7 @@ measured batch and the answer can change. Costs in this example are synthetic.
 Import a STEP assembly and say which parts move. MotionProof finds the shafts that sit in bores
 and builds the moving model from the solids. Tolerances then change the **real parts**: a bearing
 seat that is 0.1 mm off tilts the joint in the simulation, and shows when a shaft binds although
-both diameters fit. Any virtual assembly exports as STEP.
+both diameters fit. Any virtual assembly exports as STEP. Joints can turn, or slide like a [linear axis](docs/linear-axes.md).
 [From STEP to motion](docs/step-to-motion.md), with a
 [worked example](examples/step_to_motion/results.md).
 
@@ -129,7 +129,7 @@ machine in about a minute. Open **Robustness** to see which virtual assemblies f
   friction, optionally a stepper that can lose steps, an output encoder, end stops and a
   winding temperature estimate ([optional drive physics](docs/dynamic-simulation.md#optional-drive-physics));
   no gear-tooth or bearing contact, deformation, transient heating or wear.
-* **Narrower than a CAD tool.** Only revolute joints can be driven; geometric tolerances are
+* **Narrower than a CAD tool.** Joints turn or slide, parts do not collide; geometric tolerances are
   scalar deviations, not full GD&T zones.
 
 All of them: [engineering limitations](docs/engineering-limitations.md),
@@ -141,6 +141,7 @@ All of them: [engineering limitations](docs/engineering-limitations.md),
 |:--|:--|
 | [Features](docs/features.md) | Everything the tool does, by area |
 | [From STEP to motion](docs/step-to-motion.md) | A moving model from a STEP assembly, and tolerances that change its real parts |
+| [Linear axes](docs/linear-axes.md) | Screws, belts and racks: lead error, nut play, warm screws, linear scales ([worked example](examples/linear_axis/results.md)) |
 | [Parts choice](docs/parts-choice.md) | Cheapest bearings and gearbox that still meet the motion target |
 | [Drive options](docs/dynamic-simulation.md#optional-drive-physics) | Steppers that lose steps, output encoders, friction, end stops, motor heating, frequency response ([worked example](examples/drive_options/results.md)) |
 | [Python SDK](docs/python-sdk.md) | The same experiment from Python |

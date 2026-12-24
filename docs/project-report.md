@@ -387,9 +387,9 @@ physically impossible.
 | Defensible Engineering Challenge in currency | Yield cost model verified; needs real unit cost, inspection cost and measured process spread |
 | Level B geometry for imported STEP | Implemented for cylinders; planes and other surfaces keep their drawn shape |
 | Fidelity L3 (tooth or bearing contact, FEA, thermal) | Not implemented |
-| Friction windup | Relaxes through MuJoCo's soft friction constraint; lost motion sits at the backlash value |
+| Friction windup | Held while stuck; a slow reversal loses about 90 % of `backlash + 2 friction / stiffness` |
 | Adaptive sampling on the 28-input reference | Surrogate not predictive (Q² about 0.2); the run says so and gives no saving |
-| Joint types | Only revolute joints can be driven |
+| Joint types | Revolute and prismatic joints can be driven; planar, pin-slot and ball joints cannot |
 | E2E coverage | Screens render; launch buttons of each screen are not driven automatically |
 | CI | Workflow pushed; first run not yet checked |
 | Git | Pushed to GitHub |

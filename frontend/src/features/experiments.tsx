@@ -38,6 +38,8 @@ export function BuilderScreen() {
   const [speed, setSpeed] = useState<[number, number]>([0.8, 1.2]);
   const [voltVar, setVoltVar] = useState(false);
   const [volt, setVolt] = useState<[number, number]>([0.85, 1.0]);
+  const [warmVar, setWarmVar] = useState(false);
+  const [warm, setWarm] = useState<[number, number]>([0, 10]);
   const [constraints, setConstraints] = useState<Constraint[]>([]);
   const [probe, setProbe] = useState<{ metrics: Record<string, number>; seconds: number } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -58,6 +60,7 @@ export function BuilderScreen() {
   if (payloadVar) operating.payload_mass = { type: "uniform", low: payload[0], high: payload[1] };
   if (speedVar) operating.speed_scale = { type: "uniform", low: speed[0], high: speed[1] };
   if (voltVar) operating.supply_voltage_scale = { type: "uniform", low: volt[0], high: volt[1] };
+  if (warmVar) operating.temperature_change = { type: "uniform", low: warm[0], high: warm[1] };
   const nTol = tols.data?.tolerances.length ?? 0;
   const dims = nTol + Object.keys(operating).length;
   const scenarios = method === "boundary" ? 2 * dims + 1 : samples * (["latin_hypercube", "sobol"].includes(method) ? replicates : 1);
@@ -70,6 +73,7 @@ export function BuilderScreen() {
   if (payloadVar && !(payload[1] > payload[0] && payload[0] >= 0)) problems.push("Payload range must satisfy 0 ≤ low < high.");
   if (speedVar && !(speed[1] > speed[0] && speed[0] > 0)) problems.push("Speed range must satisfy 0 < low < high.");
   if (voltVar && !(volt[1] > volt[0] && volt[0] > 0)) problems.push("Supply voltage range must satisfy 0 < low < high.");
+  if (warmVar && !(warm[1] > warm[0])) problems.push("Temperature range must satisfy low < high.");
   if (constraints.some((c) => !c.name.trim() || !Number.isFinite(c.limit))) problems.push("Every constraint needs a name and a numeric limit.");
   if (new Set(constraints.map((c) => c.name)).size !== constraints.length) problems.push("Constraint names must be unique.");
   if (constraints.length === 0) problems.push("Add at least one performance constraint.");
@@ -133,7 +137,11 @@ export function BuilderScreen() {
               {voltVar && <>{m && !Object.values(m.spec.drives).some((d) => d.motor.torque_constant && d.motor.winding_resistance && d.motor.supply_voltage) &&
                 <Alert kind="warn">No drive has a torque constant, winding resistance and supply voltage, so the voltage has no effect. Set them on the Mechanical model screen.</Alert>}
                 <div className="form"><Field label="Low"><Num value={volt[0]} min={0.01} onChange={(v) => setVolt([v, volt[1]])} /></Field>
-                <Field label="High"><Num value={volt[1]} min={0.01} onChange={(v) => setVolt([volt[0], v])} /></Field></div></>}</div>}
+                <Field label="High"><Num value={volt[1]} min={0.01} onChange={(v) => setVolt([volt[0], v])} /></Field></div></>}
+              {joints.some((j) => j.slides) && <><label className="check"><input type="checkbox" checked={warmVar} onChange={(e) => setWarmVar(e.target.checked)} />Vary the temperature of screws and belts (K above the reference temperature, uniform)</label>
+              {warmVar && <>{!Object.values(m.spec.drives).some((d) => d.gearbox.thermal_expansion) && <Alert kind="warn">No screw or belt states its thermal expansion, so the temperature has no effect. Set it on the Mechanical model screen.</Alert>}
+                <div className="form"><Field label="Low (K)"><Num value={warm[0]} onChange={(v) => setWarm([v, warm[1]])} /></Field>
+                <Field label="High (K)"><Num value={warm[1]} onChange={(v) => setWarm([warm[0], v])} /></Field></div></>}</>}</div>}
             {step === 3 && <div className="col"><div className="form three">
               <Field label="Method"><select value={method} onChange={(e) => setMethod(e.target.value)}>{Object.keys(SAMPLING).map((k) => <option key={k} value={k}>{k.replace(/_/g, " ")}</option>)}</select></Field>
               <Field label="Samples" hint={method === "boundary" ? "Fixed by the design: 2 × variables + 1" : undefined}><Num value={samples} min={1} max={100000} step={1} disabled={method === "boundary"} onChange={setSamples} /></Field>

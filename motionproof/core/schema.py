@@ -325,6 +325,11 @@ class Gearbox(_Model):
         default=None, gt=0,
         description="m of travel per turn of the gearbox output: the lead of a screw, the belt "
                     "length a pulley moves per turn. Given for a sliding joint, and only then")
+    thermal_expansion: float | None = Field(
+        default=None, ge=0,
+        description="1/K, growth of a sliding joint's screw or belt against the machine around it "
+                    "(steel about 11.7e-6). With the operating condition temperature_change it "
+                    "becomes a lead error; the zero position does not move (fixed bearing)")
     efficiency: float = Field(gt=0, le=1)
     backlash: float = Field(default=0.0, ge=0, description="at the output, added to stages: rad, "
                                                            "or m for a sliding joint")
@@ -333,6 +338,12 @@ class Gearbox(_Model):
     damping_ratio: float = Field(default=0.1, ge=0, description="of the rotor-on-spring mode")
     source: str
     confidence: Confidence
+
+    @model_validator(mode="after")
+    def _expansion(self) -> Gearbox:
+        if self.thermal_expansion is not None and self.travel_per_rev is None:
+            raise ValueError("thermal_expansion belongs to a sliding joint (travel_per_rev)")
+        return self
 
     @property
     def output_ratio(self) -> float:

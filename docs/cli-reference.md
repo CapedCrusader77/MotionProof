@@ -9,6 +9,7 @@ blocked); 2 usage or input error. `--home` selects the workspace.
 | `motionproof inspect FILE [--json]` | Inspect a CAD or model file without importing |
 | `motionproof reference create DIR` | Write the synthetic reference model |
 | `motionproof reference hinge FILE.step` | Write a small synthetic STEP assembly to try the import with |
+| `motionproof reference slide FILE.step` | The same for a linear axis: a ram in two bushings |
 | `motionproof model import FILE DIR [--name --mesh-units]` | Import a CAD or model file into a new model directory |
 | `motionproof model pairs MODEL [--json]` | Shafts that sit in bores of other parts of a STEP import: candidate joints |
 | `motionproof model mechanism MODEL MECHANISM.yaml` | Build the dynamics of a STEP import from its moving parts, joints and materials ([from STEP to motion](step-to-motion.md)) |
@@ -18,6 +19,7 @@ blocked); 2 usage or input error. `--home` selects the workspace.
 | `motionproof assembly generate-variants MODEL.yaml [--samples N --seed S -o FILE]` | Variants and derived quantities |
 | `motionproof assembly regenerate MODEL -o DIR [--set ID=VALUE ...] [--sample N --seed S] [--magnify K]` | Change the solids of a STEP import to one variant's dimensions, measure them, write STEP and STL |
 | `motionproof experiment run EXPERIMENT.yaml` | Create and run an experiment |
+| `motionproof experiment resume EXP [--workers N]` | Continue an experiment that was stopped, from its last stored scenario |
 | `motionproof experiment inspect EXP` | Configuration and summary |
 | `motionproof experiment replay EXP [SCENARIO]` | Replay one or all scenarios |
 | `motionproof experiment analyse EXP METRIC` | Rank-correlation sensitivity |

@@ -125,8 +125,9 @@ class MechanicalModel:
             if not data[key]:  # unused: the fingerprint of an existing model does not change
                 del data[key]
         for drive in data["drives"].values():
-            if drive["gearbox"]["travel_per_rev"] is None:
-                del drive["gearbox"]["travel_per_rev"]
+            for key in ("travel_per_rev", "thermal_expansion"):
+                if drive["gearbox"][key] is None:
+                    del drive["gearbox"][key]
         for body in data.get("mechanism", {}).get("bodies", []):
             if body["motion"] == "revolute":
                 del body["motion"]

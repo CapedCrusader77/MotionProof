@@ -11,8 +11,14 @@ end effector and simulation settings. `motionproof model validate` checks it.
 | F3 contact and compliance | Gear mesh, bearing contact, elastic deformation | Not implemented |
 | F4 structural and thermal | FEA coupling | Not implemented |
 
-Every result carries the fidelity that produced it. Only revolute joints can be driven. Joints
-listed under `held_joints` are locked at a fixed angle (an ideal servo).
+Every result carries the fidelity that produced it. Joints that turn and joints that slide
+([linear axes](linear-axes.md)) can be driven. Joints listed under `held_joints` are locked at a fixed
+position (an ideal servo); a joint that is neither driven nor held moves freely, and the readiness
+report says so.
+
+With several drives, torque, speed and saturation figures are those of the motor that is worst off,
+lost motion is that of the joint the task reverses, and the trace holds every joint
+(`q_out@elbow`) next to the columns of the joint the task is about.
 
 Motor data are user input: continuous and peak torque, maximum speed, optional torque-speed
 curve, rotor inertia, friction torque, source and confidence; optionally torque constant,
@@ -21,7 +27,8 @@ manufacturer data; the reference design's motor values are labelled assumed.
 
 Effects bind a tolerance to a joint parameter: `backlash`, `efficiency`, `stiffness`,
 `friction`, `static_friction`, `bearing_friction_arm`, `damping`, `radial_play`, `tilt_x`,
-`tilt_y`, `offset_x`/`_y`/`_z`, `zero_offset`, `torque_scale`. The drive options and their
+`tilt_y`, `offset_x`/`_y`/`_z`, `zero_offset`, `torque_scale`; on a sliding joint also `lead_error` and
+`periodic_error`. In the web app: *Act on a drive parameter* on the Tolerances screen. The drive options and their
 checks are in [dynamic simulation](dynamic-simulation.md#optional-drive-physics).
 
 For a STEP import, `mechanism` states the moving parts and their materials, `joint_axes` the seats and

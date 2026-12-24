@@ -18,9 +18,12 @@ reliability.
 * Geometric tolerances are scalar deviations, not full GD&T zones.
 * Real geometry varies per part for the parametric reference design (Level A) and for cylindrical
   features of STEP imports (Level B). Planes, gear teeth and free-form surfaces of imported parts
-  keep their drawn shape, and errors over several parts in series are entered as one tolerance.
-* Only revolute joints can be driven; only payload, speed scale and supply voltage vary as
-  operating conditions.
+  keep their drawn shape. Errors over several parts in series are tolerances that all act on the
+  feature carrying the joint; the stack is not found from the assembly.
+* Revolute and prismatic joints can be driven; planar, pin-slot and ball joints cannot. Payload, speed
+  scale, supply voltage and the temperature of screws and belts vary as operating conditions.
+* Parts pass through each other: contacts are not simulated, and collision shapes of an imported
+  URDF or MJCF file are ignored.
 * Worst-case results are the worst found within a search budget.
 * Nothing has been validated against physical measurements. The reference design is synthetic
   and its numbers are assumptions.

@@ -177,7 +177,7 @@ export function ProcurementScreen() {
               <Field label="Scenarios per option"><Num value={samples} min={10} max={5000} step={10} onChange={setSamples} /></Field>
               <Field label="Seed"><Num value={seed} min={0} step={1} onChange={setSeed} /></Field>
               <Field label="Budget per assembly" hint="blank: no limit"><Num value={budget} min={0} onChange={setBudget} ariaLabel="Budget per assembly" /></Field>
-              <Field label="Currency"><input value={currency} onChange={(e) => setCurrency(e.target.value)} aria-label="Currency" /></Field>
+              <Field label="Currency"><input className="input" value={currency} onChange={(e) => setCurrency(e.target.value)} aria-label="Currency" /></Field>
               <Field label="Costs are" wide>
                 <div className="seg" role="radiogroup" aria-label="Cost basis">
                   <button role="radio" aria-checked={synthetic === true} className={synthetic === true ? "on" : ""} onClick={() => setSynthetic(true)}>Synthetic</button>
@@ -191,7 +191,7 @@ export function ProcurementScreen() {
             {slots.map((s, si) => (
               <div key={si} className="slot">
                 <div className="row center">
-                  <input className="slot-name" value={s.name} onChange={(e) => edit(si, (x) => ({ ...x, name: e.target.value }))} aria-label={`Slot ${si + 1} name`} />
+                  <input className="input slot-name" value={s.name} onChange={(e) => edit(si, (x) => ({ ...x, name: e.target.value }))} aria-label={`Slot ${si + 1} name`} />
                   <span className="spacer" />
                   <button className="btn ghost small" onClick={() => edit(si, (x) => ({ ...x, options: [...x.options, { name: `Option ${x.options.length + 1}`, cost: 1, changes: [] }] }))}><Plus />Option</button>
                   {slots.length > 1 && <button className="btn ghost small" onClick={() => setSlots(slots.filter((_, i) => i !== si))} aria-label={`Remove slot ${s.name}`}><Trash2 /></button>}
@@ -199,7 +199,7 @@ export function ProcurementScreen() {
                 {s.options.map((o, oi) => (
                   <div key={oi} className="opt">
                     <div className="row center">
-                      <input value={o.name} onChange={(e) => editOpt(si, oi, (x) => ({ ...x, name: e.target.value }))} aria-label={`${s.name} option ${oi + 1} name`} />
+                      <input className="input" value={o.name} onChange={(e) => editOpt(si, oi, (x) => ({ ...x, name: e.target.value }))} aria-label={`${s.name} option ${oi + 1} name`} />
                       <div style={{ width: 92 }}><Num value={o.cost} min={0} onChange={(v) => editOpt(si, oi, (x) => ({ ...x, cost: v }))} ariaLabel={`Cost of ${o.name}`} /></div>
                       {s.options.length > 1 && <button className="btn ghost small" onClick={() => edit(si, (x) => ({ ...x, options: x.options.filter((_, i) => i !== oi) }))} aria-label={`Remove ${o.name}`}><X /></button>}
                     </div>
@@ -207,7 +207,7 @@ export function ProcurementScreen() {
                       const set = (p: Partial<Change>) => editOpt(si, oi, (x) => ({ ...x, changes: x.changes.map((y, i) => (i === ci ? { ...y, ...p } : y)) }));
                       return (
                         <div key={ci} className={`change ${c.mode}`}>
-                          <input list="tol-ids" value={c.tol} placeholder="tolerance id" onChange={(e) => set({ tol: e.target.value })} aria-label="Tolerance" />
+                          <input className="input" list="tol-ids" value={c.tol} placeholder="tolerance id" onChange={(e) => set({ tol: e.target.value })} aria-label="Tolerance" />
                           <select value={c.mode} onChange={(e) => set({ mode: e.target.value as Change["mode"] })} aria-label="Change kind">
                             <option value="uniform">delivers</option><option value="scale">scale ×</option></select>
                           {c.mode === "scale" ? <Num value={c.scale} min={0.01} onChange={(v) => set({ scale: v })} ariaLabel="Scale" />

@@ -68,10 +68,12 @@ def test_overlapping_collision_shapes_do_not_push_the_links_apart(machine: Mecha
     """The boxes and the cylinder of this robot overlap at its zero pose, as they do in most URDF
     files. The screw carries 1.5 kg: M g p / 2 pi at the motor, M g / k of sag. With contacts the
     motor sat at its limit and the tool was 69 mm away."""
-    r = configured(machine).simulate(StaticHold(pose={"z": 0.0}, duration=0.3)).metrics
-    load = 1.5 * 9.81
-    assert r["torque_utilisation_peak"] == pytest.approx(load * 5e-3 / (2 * math.pi) / 2.0, rel=0.02)
-    assert r["travel_error_final"] == pytest.approx(load / 2e7, rel=0.02)
+    r = configured(machine).simulate(StaticHold(pose={"z": 0.0}, duration=0.3), keep_trace=True)
+    load, trace = 1.5 * 9.81, r.trace
+    assert trace is not None
+    assert abs(trace["tau_motor"][-1]) == pytest.approx(load * 5e-3 / (2 * math.pi), rel=0.005)
+    assert r.metrics["torque_utilisation_peak"] < 1.05 * load * 5e-3 / (2 * math.pi) / 2.0
+    assert r.metrics["travel_error_final"] == pytest.approx(load / 2e7, rel=0.02)
 
 
 @pytest.mark.parametrize("joint,body,extra,said", [

@@ -64,11 +64,13 @@ MAX_TRACE = 400
 # solved implicitly and the step is cut until the rotor-on-gearbox mode is at STEP_TARGET.
 STEP_LIMIT = 1.5
 STEP_TARGET = 0.75
-# A sliding joint is stiffer (a screw: 10 to 100 N/um) and judged in micrometres. Friction windup
-# is only right while the step resolves the carriage on the screw's stiffness. Reversals with 24
-# combinations of friction and stiffness lost 4 to 87 % of 2 fc / k at a mode step of 1.2, and 84 to
-# 100 % at every step from 1.0 down to 0.2.
-SLIDE_STEP = 0.8
+# A sliding joint is stiffer (a screw: 10 to 100 N/um) and judged in micrometres, where friction
+# windup counts. It is only right while the step resolves the carriage on the screw's stiffness;
+# the damper just has to stay clear of its stability limit of 2. Lost motion of 36 reversals (mass
+# 0.6 to 40 kg, damping ratio 0.05 to 0.6) against the converged value, in shares of 2 fc / k:
+# median 2 %, at most 21 % below these limits; 6 to 70 % (median) at a spring step above 1.
+SLIDE_SPRING_STEP = 0.7
+SLIDE_DAMPER_STEP = 1.3
 MAX_REFINEMENT = 100
 JOINT_TRACE = ("q_cmd", "q_motor", "q_out", "w_out", "acc_out", "tau_motor", "tau_out",
                "tau_available", "tracking_error")
@@ -308,12 +310,19 @@ class _Drive:
             self.kd * dt / self.j_rotor,
             math.sqrt(max(self.kp, 0.0) / self.j_rotor) * dt) > STEP_LIMIT
         light = 1.0 / self.j_rotor + 1.0 / max(link_inertia, 1e-12)
-        self.mode_step = max(math.sqrt(self.k * light), self.c * light) * dt
+        self.spring_step = math.sqrt(self.k * light) * dt
+        self.damper_step = self.c * light * dt
+
+    @property
+    def mode_step(self) -> float:
+        """Step times rate of the fastest motion of rotor against link."""
+        return max(self.spring_step, self.damper_step)
 
     def refinement(self) -> int:
         """How many times shorter the time step must be for this drive."""
         if self.slides:
-            return max(1, math.ceil(self.mode_step / SLIDE_STEP))
+            return max(1, math.ceil(self.spring_step / SLIDE_SPRING_STEP),
+                       math.ceil(self.damper_step / SLIDE_DAMPER_STEP))
         return math.ceil(self.mode_step / STEP_TARGET) if self.mode_step > STEP_LIMIT else 1
 
     def te(self, th_r: float) -> float:
@@ -495,7 +504,7 @@ class Engine:
         return model, data, drives
 
     def _couple(self, model: mujoco.MjModel, plan: Plan, drives: list[_Drive]) -> None:
-        """Joints in series: raise each drive's ``mode_step`` to that of the coupled system.
+        """Joints in series: raise the steps of each drive to those of the coupled system.
 
         Seen from one joint, the links behind it are not rigidly attached but sit on the next
         gearbox, so a light link between two joints swings far faster than its joint's own
@@ -523,12 +532,14 @@ class Engine:
             mujoco.mj_forward(model, data)
             mujoco.mj_fullM(model, data, full)
             inertia[n:, n:] = full[np.ix_(dofs, dofs)]
-            for matrix, step in ((spring, lambda v: math.sqrt(max(v, 0.0)) * dt),
-                                 (damper, lambda v: v * dt)):
+            for matrix, of_spring in ((spring, True), (damper, False)):
                 values, modes = linalg.eigh(matrix, inertia)
-                mode = np.abs(modes[:, -1])
+                mode, rate = np.abs(modes[:, -1]), max(float(values[-1]), 0.0)
                 worst = drives[int(np.argmax([mode[i] + mode[at[i]] for i in range(n)]))]
-                worst.mode_step = max(worst.mode_step, step(float(values[-1])))
+                if of_spring:
+                    worst.spring_step = max(worst.spring_step, math.sqrt(rate) * dt)
+                else:
+                    worst.damper_step = max(worst.damper_step, rate * dt)
 
     def _run(self, variant: Variant, plan: Plan, payload: float, keep_trace: bool,
              trace_points: int = MAX_TRACE) -> SimResult:

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Play, Upload } from "lucide-react";
+import { Play, Trash2, Upload } from "lucide-react";
 import { api } from "../lib/api";
 import { isActive, useAsync, useJob } from "../hooks/useAsync";
 import { useModel } from "../hooks/useModel";
@@ -119,9 +119,9 @@ export function CalibrationScreen() {
             <button className="btn primary small" disabled={!ready || isActive(job)} onClick={run}><Play />Calibrate</button></>}>
             <table className="grid"><thead><tr><th>Parameter</th><th className="num">Lower bound</th><th className="num">Upper bound</th><th>Unit</th><th /></tr></thead><tbody>
               {params.map((p, i) => { const upd = (x: Partial<Param>) => setParams(params.map((q, j) => (j === i ? { ...q, ...x } : q))); return (<tr key={i}>
-                <td><select value={p.name} aria-label="Parameter" onChange={(e) => upd({ name: e.target.value, lower: PARAMS[e.target.value][0], upper: PARAMS[e.target.value][1] })}>{Object.keys(PARAMS).map((k) => <option key={k} value={k}>{k.replace(/_/g, " ")}</option>)}</select></td>
+                <td><select value={p.name} style={{ minWidth: 118 }} aria-label="Parameter" onChange={(e) => upd({ name: e.target.value, lower: PARAMS[e.target.value][0], upper: PARAMS[e.target.value][1] })}>{Object.keys(PARAMS).map((k) => <option key={k} value={k}>{k.replace(/_/g, " ")}</option>)}</select></td>
                 <td><Num value={p.lower} onChange={(v) => upd({ lower: v })} ariaLabel="Lower bound" /></td><td><Num value={p.upper} onChange={(v) => upd({ upper: v })} ariaLabel="Upper bound" /></td>
-                <td className="muted">{PARAMS[p.name][2]}</td><td><button className="btn ghost small" disabled={params.length === 1} onClick={() => setParams(params.filter((_, j) => j !== i))}>Remove</button></td></tr>); })}
+                <td className="muted">{PARAMS[p.name][2]}</td><td><button className="btn ghost small" aria-label={`Remove ${p.name.replace(/_/g, " ")}`} disabled={params.length === 1} onClick={() => setParams(params.filter((_, j) => j !== i))}><Trash2 /></button></td></tr>); })}
             </tbody></table>
             <button className="btn small" style={{ marginTop: 6 }} disabled={params.length >= Object.keys(PARAMS).length}
               onClick={() => { const free = Object.keys(PARAMS).find((k) => !params.some((p) => p.name === k)); if (free) setParams([...params, { name: free, lower: PARAMS[free][0], upper: PARAMS[free][1] }]); }}>Add parameter</button>

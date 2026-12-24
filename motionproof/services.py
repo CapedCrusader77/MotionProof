@@ -455,6 +455,9 @@ def drive_findings(name: str, d: Any) -> list[tuple[str, str]]:
     if d.slides and not 1e-4 <= (d.gearbox.travel_per_rev or 0.0) <= 1.0:
         out.append(("warning", f"{name}: {d.gearbox.travel_per_rev:g} m of travel per turn is "
                                "unusual; travel_per_rev is in metres (a 5 mm lead is 0.005)"))
+    if (d.gearbox.thermal_expansion or 0.0) > 1e-3:
+        out.append(("warning", f"{name}: a thermal expansion of {d.gearbox.thermal_expansion:g} "
+                               "per K is unusual; steel is 0.0000117"))
     if d.slides and d.bearing_friction_arm > 1.0:
         out.append(("warning", f"{name}: a guide friction coefficient of "
                                f"{d.bearing_friction_arm:g} is unusual"))

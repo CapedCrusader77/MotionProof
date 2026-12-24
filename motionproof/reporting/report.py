@@ -24,8 +24,9 @@ LIMITATIONS = [
     "contact, bearing contact, structural deformation, thermal or fatigue effects.",
     "Backlash is a lost-motion relation derived from centre distance and clearance; "
     "tooth-profile errors are not modelled.",
-    "Sub-threshold friction preload can creep out (soft friction constraint), so trapped "
-    "windup is under-estimated.",
+    "Friction is a stick/slip switch without pre-sliding displacement; a slow reversal loses about "
+    "90 % of backlash + 2 friction / stiffness.",
+    "Parts do not touch each other: collisions and contacts are not simulated.",
     "Values marked 'assumed' are placeholders and carry no evidential weight.",
 ]
 

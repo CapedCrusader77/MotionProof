@@ -1,11 +1,18 @@
 # Dynamic simulation
 
+Joints turn or slide; for a joint that slides read m, N and N/m where this page says rad, N·m and
+N·m/rad ([linear axes](linear-axes.md)).
+
 Engine: MuJoCo 3.14 for the rigid bodies, `implicitfast` integrator, default time step 0.5 ms.
 The drive train is integrated beside it, explicitly, which is only stable while
 `gain × step / rotor inertia` and `frequency × step` stay below 2. A rotor that is light for its
 joint (a low gear ratio, or a heavy payload) passes that limit. From 1.5 on, the position loop is
 therefore evaluated at the end of the step, which is stable at any gain, and the step is cut until
 the rotor-on-gearbox oscillation is resolved; the result says so. Below 1.5 nothing changes.
+Joints in series are judged by the modes of all rotors and links together, since a light link between
+two gearboxes swings much faster than its own joint suggests. The torque-speed curve limits driving;
+braking is limited by the peak torque alone, so a motor above its top speed still slows its load
+down.
 Payload is added as a point mass at the end effector. Joint misalignment (tilt, offset) is
 applied to the model geometry of the variant.
 

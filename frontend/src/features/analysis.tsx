@@ -237,7 +237,7 @@ export function WorstCaseScreen() {
       <div className="page-head"><h1>Worst-case explorer</h1><span className="sub">{exp.data?.name}</span></div>
       <Panel title="Search" actions={<><JobLine job={wc.job} onCancel={wc.cancel} />
         <button className="btn primary small" disabled={wc.busy || !metric || !(budget >= 10)} onClick={() => wc.start({ metric, direction, algorithm, budget, seed })}><Play />Search</button></>}>
-        <div className="form three" style={{ gridTemplateColumns: "repeat(5, minmax(0, 1fr))" }}>
+        <div className="form auto">
           <Field label="Objective metric">{base.data ? <MetricSelect metrics={base.data.metrics} value={metric} onChange={setMetric} /> : <Spinner />}</Field>
           <Field label="Direction"><select value={direction} onChange={(e) => setDirection(e.target.value)}><option value="maximise">maximise</option><option value="minimise">minimise</option></select></Field>
           <Field label="Algorithm"><select value={algorithm} onChange={(e) => setAlgorithm(e.target.value)}><option value="differential_evolution">differential evolution</option><option value="random">random search</option><option value="corners">boundary corners</option></select></Field>
