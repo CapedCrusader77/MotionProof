@@ -28,6 +28,14 @@ export function jointOf(m: ModelDetail | null | undefined, name: string): Joint 
 /** The joints with a drive, in the order the simulation uses. */
 export const drivenJoints = (m: ModelDetail | null | undefined): Joint[] => Object.keys(m?.spec.drives ?? {}).map((n) => jointOf(m, n));
 
+/** A stretch of its travel to look at first: all of it, but no more than a quarter turn to either side. */
+export function sweepRange(j: Joint | undefined): [number, number] {
+  if (j?.slides) return j.range ?? [0, 0.2];
+  if (!j?.range) return [-0.8, Math.PI / 2];
+  const [lo, hi] = [Math.max(j.range[0], -Math.PI / 2), Math.min(j.range[1], Math.PI / 2)];
+  return lo < hi ? [lo, hi] : j.range;
+}
+
 /** Rounded for an input box, so that 0.0061 m reads 6.1 mm and not 6.1000000000000005. */
 export const shown = (value: number, k: number): number => Number((value * k).toPrecision(10));
 

@@ -260,6 +260,6 @@ assembly, the two poses and the design README from `out.zip`.
 
 1. Import a real Fusion-exported MJCF and a real STEP assembly; fix what breaks.
 2. Record a reversal test on physical hardware and run calibration with a separate holdout.
-3. Drive each screen's launch actions in the E2E suite.
+3. Drive the remaining launch actions in the E2E suite: Engineering Challenge, Tolerance optimisation, Parts choice, Sobol indices, scans.
 4. Check the first CI run on GitHub.
 5. Level B for planar faces: lengths and face runout.

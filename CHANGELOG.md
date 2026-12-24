@@ -29,6 +29,11 @@
   the weight it carries, and marked as assumed. It used to be 1 N·m without a gearbox for every joint.
   All free joints can be driven or held with one click; `motionproof model drives` does it on the
   command line.
+* Workspace, Degradation and Model fidelity screens: a pose has a box for every joint, in degrees or
+  millimetres. They used to set the first joint only, and a workspace map of a six-axis robot could not
+  be started. A progression can act on any joint.
+* Failure investigation showed the travel of a sliding joint in degrees.
+* A robot file without features is no longer "blocked".
 * A run names the joints that are neither driven nor held.
 * A task that sends a joint past the end of its travel says so.
 * **Fixed: runs that fell apart half-way.** With two or more joints the time step was judged at the poses

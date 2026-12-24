@@ -532,6 +532,7 @@ def rootcause_run(store: Store, experiment_id: str, scenario: str) -> dict[str, 
     stored = next(r for r in exp.results() if r["id"] == scenario)
     replay = evaluate_scenario(exp.model(), exp.config, exp.row(stored["index"]),
                                keep_trace=True)
+    out |= {k: replay[k] for k in ("trace_joints", "trace_focus") if k in replay}
     out |= {"experiment": experiment_id, "trace": replay.get("trace"),
             "values": stored["values"], "variant": replay.get("variant"),
             "constraints": stored["constraints"], "metrics": stored["metrics"]}

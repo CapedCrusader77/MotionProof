@@ -255,6 +255,46 @@ test("a linear axis goes from STEP to a pass rate in millimetres", async ({ page
   expect(errors).toEqual([]);
 });
 
+test("every analysis of an experiment is launched from its screen", async ({ page }) => {
+  const errors = watchErrors(page);
+  const get = async (path: string) => (await page.request.get(`/api/v1${path}`)).json();
+  let state: Record<string, string> = {};
+  for (const p of await get("/projects")) {
+    const e = (await get(`/projects/${p.id}`)).experiments.find((x: { name: string }) => x.name === "Lead error");
+    if (e) state = { projectId: p.id, modelId: e.model_id, experimentId: e.id };
+  }
+  await page.addInitScript((s) => localStorage.setItem("motionproof.ui", JSON.stringify({ ...s, theme: "dark", user: "e2e@lab.org" })), state);
+
+  await page.goto("/#/virtual");
+  await page.getByRole("button", { name: "Generate" }).click();
+  await expect(page.locator("tr.click")).toHaveCount(20);
+  await page.goto("/#/investigate");
+  await page.getByRole("button", { name: /^Investigate S/ }).click();
+  await expect(page.getByText(/^Scenario S\d+ violates/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("Joint position (mm)")).toBeVisible(); // the axis slides: no degrees
+  await page.goto("/#/worstcase");
+  await field(page, "Evaluation budget").fill("12");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText("Fresh confirmation run")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^matches$/i)).toBeVisible();
+  await page.goto("/#/fidelity");
+  await page.getByRole("button", { name: "Compare L1 and L2" }).click();
+  await expect(page.getByText("L1 versus L2 on 10 variants")).toBeVisible({ timeout: 60_000 });
+  await page.goto("/#/workspace");
+  await expect(field(page, "Positions · x \\(mm\\)")).toHaveValue("0, 25, 50, 75, 100");
+  await field(page, "Variants").fill("5");
+  await page.getByRole("button", { name: "Compute" }).click();
+  await expect(page.getByText("Level 2 check of the worst poses")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("x 100 mm")).toBeVisible();
+  await page.goto("/#/comparison");
+  await page.locator("select[multiple]").selectOption({ index: 0 });
+  await field(page, "Scenarios each").fill("20");
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  await expect(page.getByText("All constraints satisfied")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator(".toast.error, .toasts .error")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 const GANTRY = `<mujoco model="gantry"><compiler angle="radian"/><worldbody>
 <geom name="table" type="box" size="0.25 0.2 0.01" pos="0.15 0 -0.03" contype="0" conaffinity="0"/>
 <body name="bridge"><joint name="x" type="slide" axis="1 0 0" range="0 0.3" limited="true"/><geom type="box" size="0.04 0.15 0.02" mass="4" contype="0" conaffinity="0"/>

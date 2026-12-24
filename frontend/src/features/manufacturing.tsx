@@ -383,6 +383,7 @@ export function VirtualAssemblyScreen() {
 
   const changed = new Set<string>([...(detail.data?.geometry?.changed_components.map((c) => c.component) ?? []),
     ...(detail.data?.deviations.slice(0, 8).map((d) => d.component) ?? [])]);
+  const hasPlay = (set.data?.variants ?? []).some((v) => (joint(v)?.radial_play ?? 0) !== 0);
   const tint: Record<string, string> = {};
   if (mode !== "nominal") changed.forEach((c) => { tint[c] = "#d9773a"; });
 
@@ -401,12 +402,12 @@ export function VirtualAssemblyScreen() {
           {request === 0 ? <Empty title="No variants generated">Choose a sampling method and generate virtual manufactured assemblies from the tolerance distributions.</Empty> : (
             <Load state={set} label="Generating variants">{(d) => (
               <table className="grid"><thead><tr><th>Variant</th>{hasAxes ? <><th className="num" title="Tilt of the joint axis from the real position of its seats">Axis tilt mrad</th>{hasGaps && <th className="num" title="Smallest radial gap of a journal over a full turn; negative: it binds">Gap µm</th>}</>
-                : <><th className="num">Backlash {unitsOf(!!slides).small[1]}</th><th className="num">Play µm</th></>}<th>Status</th></tr></thead><tbody>
+                : <><th className="num">Backlash {unitsOf(!!slides).small[1]}</th>{hasPlay && <th className="num">Play µm</th>}</>}<th>Status</th></tr></thead><tbody>
                 {d.variants.map((v) => { const j = joint(v); return (
                   <tr key={v.id} className={`click ${picked?.id === v.id ? "selected" : ""}`} onClick={() => setPicked(v)}>
                     <td>{v.id}{worst?.id === v.id && <> <Badge kind="info" title={worstTitle}>worst</Badge></>}</td>
                     {hasAxes ? <><td className="num">{fmt(tiltOf(v) * 1e3)}</td>{hasGaps && <td className={`num ${gapOf(v) < 0 ? "neg" : ""}`}>{signed(gapOf(v) * 1e3, 3)}</td>}</>
-                      : <><td className="num">{j ? fmt(j.backlash * unitsOf(!!j.slides).small[0]) : "–"}</td><td className="num">{j ? fmt(j.radial_play * 1e6) : "–"}</td></>}
+                      : <><td className="num">{j ? fmt(j.backlash * unitsOf(!!j.slides).small[0]) : "–"}</td>{hasPlay && <td className="num">{j ? fmt(j.radial_play * 1e6) : "–"}</td>}</>}
                     <td>{v.violations.length > 0 ? <Badge kind="bad">{v.violations[0].category.replace(/_/g, " ")}</Badge> : v.out_of_spec.length > 0 ? <Badge kind="warn">out of spec</Badge> : <Badge kind="ok">assembles</Badge>}</td></tr>); })}
               </tbody></table>)}</Load>)}
         </Panel>

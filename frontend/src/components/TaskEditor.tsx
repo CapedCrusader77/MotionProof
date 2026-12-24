@@ -1,4 +1,4 @@
-import { shown, unitsOf, type Joint } from "../lib/joints";
+import { shown, sweepRange, unitsOf, type Joint } from "../lib/joints";
 import type { Dict, Task } from "../lib/types";
 import { Field, Num, fmt } from "./ui";
 
@@ -33,11 +33,20 @@ function spots(j: Joint | undefined): { rest: number; work: number; swing: numbe
   return { rest: tidy(inside(0)), work: tidy(slides ? lo + (hi - lo) / 2 : inside(Math.PI / 2, swing)), swing: tidy(swing), fine: slides ? 2e-4 : 0.002 };
 }
 
+/** Where every joint may rest: zero, or the end of its travel nearest to it. */
+export const restPose = (joints: Joint[]): Dict => Object.fromEntries(joints.map((q) => [q.name, spots(q).rest]));
+
+/** One box per joint, in degrees or millimetres; the values are SI. */
+export function PoseFields({ joints, value, onChange }: { joints: Joint[]; value: Dict; onChange: (v: Dict) => void }) {
+  return <>{joints.map((j) => { const [k, u] = unitsOf(j.slides).position; return (
+    <Field key={j.name} label={`Pose · ${j.name} (${u === "°" ? "deg" : u})`}><Num value={shown(value[j.name] ?? 0, k)} onChange={(v) => onChange({ ...value, [j.name]: v / k })} /></Field>); })}</>;
+}
+
 export function defaultTask(type: Task["type"], joints: Joint[], joint?: string): Task {
   const j = joints.find((q) => q.name === joint) ?? joints[0];
   const n = j?.name ?? "";
   const s = spots(j);
-  const [lo, hi] = j?.range ?? (j?.slides ? [0, 0.2] : [-0.8, Math.PI / 2]);
+  const [lo, hi] = sweepRange(j);
   // the other joints rest where they may be, so that every pose is one the machine can take
   const rest: Dict = Object.fromEntries(joints.filter((q) => q.name !== n).map((q) => [q.name, spots(q).rest]));
   const at = (v: number): Dict => ({ ...rest, [n]: v });
