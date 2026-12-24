@@ -191,6 +191,7 @@ export type Task =
 export type Trace = Dict<number[]>;
 export interface SimResult {
   valid: boolean; metrics: Dict; message: string; trace: Trace; fidelity?: string;
+  motion?: Motion;
   /** driven joints (revolute | prismatic) and the one the trace shows first */
   joints?: Dict<string>; focus?: string;
   measurements: { label: string; time: number; ee_error: number; angle_error: Dict }[];
@@ -245,8 +246,30 @@ export interface Scenario {
   id: string; index: number; replicate: number; valid: boolean; passed: boolean; message: string;
   values: Dict; operating: Dict; metrics: Dict; failures: Failure[]; out_of_spec: string[];
   constraints: Dict<{ value: number; passed: boolean; margin: number }>;
-  trace?: Trace; trace_joints?: Dict<string>; trace_focus?: string; variant?: Variant;
+  trace?: Trace; trace_joints?: Dict<string>; trace_focus?: string; variant?: Variant; motion?: Motion;
 }
+/** Where every body is along a run: of the nominal machine on the command, and of the assembly. */
+export interface Motion { t: number[]; nominal: MotionTrack; actual: MotionTrack }
+export interface MotionTrack { bodies: Dict<{ pos: number[][]; quat: number[][] }>; tool: number[][] }
+export interface Replay {
+  scenario: string; reproduced: boolean; differences: Dict<unknown>; model_fingerprint_matches: boolean;
+  stored: Scenario; replayed: Scenario; deviations: Deviation[];
+}
+export interface PopulationColumns {
+  ids: string[]; valid: boolean[]; passed: boolean[]; assembles: boolean[]; categories: string[][]; constraints: Constraint[];
+  metrics: Dict<(number | null)[]>; values?: Dict<(number | null)[]>; independent: boolean; sampling: string; total: number;
+}
+export interface Gate { tolerance: string; low: number | null; high: number | null }
+export interface GateResult {
+  gates: (Gate & { accepted: number; unit: string })[]; scenarios: number; of: number; passed: number; pass_fraction: number | null;
+  interval: [number, number] | null; without: { scenarios: number; passed: number; pass_fraction: number; interval: [number, number] };
+  confidence: number; notes: string[]; method: string;
+}
+export interface GateSuggestions {
+  accept: number; without: number; judged_on: number; method: string; confidence: number;
+  gates: (Gate & { unit: string; accepted: number; scenarios: number; passed: number; pass_fraction: number; interval: [number, number]; gain: number })[];
+}
+export interface GateCheck { status: string; gates: Gate[]; scenarios: number; passed: number; invalid: number; pass_fraction: number | null; interval: [number, number] | null; seed: number; notes: string[]; method: string }
 export interface Hist { x: number[]; count: number[]; width?: number }
 export interface RankRow { parameter: string; rho: number; interval: [number, number]; p_value: number; direction: string; note?: string }
 export interface Sensitivity {

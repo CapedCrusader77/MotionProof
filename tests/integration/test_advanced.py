@@ -132,6 +132,36 @@ def test_adaptive_versus_random_at_equal_budget() -> None:
     assert np.median(adaptive_err) < np.median(random_err)
 
 
+def test_adaptive_estimate_counts_what_the_surrogate_leaves_out() -> None:
+    """g = 1 - sum(x) / sqrt(d) with d = 20 standard normal inputs: P(fail) = Phi(-1), 15.9 %.
+    The surrogate uses 8 of the 20, so it explains well under half of the variance. The number
+    of points whose predicted mean fails is then far too small; the reported share is not."""
+    d, truth = 20, float(stats.norm.cdf(-1.0))
+    share, counted = [], []
+    for seed in range(4):
+        s = run_adaptive(lambda x: 1.0 - float(x.sum()) / math.sqrt(d),
+                         lambda n, sd: np.random.default_rng(sd).normal(size=(n, d)),
+                         np.array([[-3.0, 3.0]] * d), initial=30, budget=80, population=4000,
+                         seed=seed)["surrogate"]
+        share.append(s["predicted_failure_fraction"])
+        counted.append(s["predicted_failures"] / s["population"])
+    assert np.mean(counted) < 0.6 * truth
+    assert np.mean(share) == pytest.approx(truth, abs=0.04)
+    assert np.sqrt(np.mean((np.array(share) - truth) ** 2)) < 0.06
+
+
+def test_gaussian_process_finds_the_variance_it_cannot_explain() -> None:
+    """y = x + noise of variance 1: half of the variance is left over, and the probability of a
+    value below zero is then Phi(-x), not 0 or 1."""
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(300, 1))
+    gp = GaussianProcess().fit(x, x[:, 0] + rng.normal(size=300))
+    assert gp.process * gp.nugget * gp.y_std**2 == pytest.approx(1.0, rel=0.2)
+    at = np.array([[-1.0], [0.0], [1.0]])
+    p = gp.failure_probability(*gp.predict(at))
+    assert p == pytest.approx(stats.norm.cdf([1.0, 0.0, -1.0]), abs=0.06)
+
+
 def test_adaptive_stopping_rules() -> None:
     res = run_adaptive(_limit_state, _population, BOUNDS, initial=10, budget=12,
                        population=5000, seed=0)

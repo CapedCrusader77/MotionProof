@@ -2,10 +2,11 @@ import { useState } from "react";
 import { Download, FileJson, FileSpreadsheet, FileText, RefreshCw, Send } from "lucide-react";
 import { api } from "../lib/api";
 import { useAsync } from "../hooks/useAsync";
+import { useExperiment } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import { Alert, Badge, Empty, Field, Load, NeedSelection, Panel, pct } from "../components/ui";
 import { statusBadge } from "./projects";
-import { ScenarioReplay } from "./analysis";
+import { ScenarioReplay } from "./robustness";
 import { SettingsPage } from "./account";
 
 export function ReportsScreen() {
@@ -13,6 +14,7 @@ export function ReportsScreen() {
   const list = useAsync(projectId ? () => api.experiments(projectId) : null, [projectId]);
   const report = useAsync(experimentId ? () => api.report(experimentId) : null, [experimentId]);
   const health = useAsync(() => api.health(), []);
+  const exp = useExperiment();
   const [scenario, setScenario] = useState("S000001");
   const [replay, setReplay] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
@@ -57,7 +59,7 @@ export function ReportsScreen() {
             <button className="btn primary small" disabled={!/^S\d{6}$/.test(scenario)} onClick={() => setReplay(scenario)}><RefreshCw />Replay</button></>}>
             <p className="muted small">Re-simulates the scenario from the stored configuration and compares every metric with the stored result.</p>
           </Panel>}
-          {experimentId && replay && <ScenarioReplay experimentId={experimentId} scenario={replay} />}
+          {experimentId && replay && <ScenarioReplay experimentId={experimentId} scenario={replay} constraints={exp.data?.manifest.config.constraints ?? []} onClose={() => setReplay(null)} />}
         </div>
         <Panel title="AI explanation (optional)" actions={<Badge kind={health.data?.ai.available ? "ok" : "plain"}>{!health.data?.ai.available ? "Not available" : health.data.ai.cloud ? `Cloud: ${health.data.ai.provider}, ${health.data.ai.model}` : `Local: ${health.data.ai.model}`}</Badge>}
           foot="Explanations are generated text. Every number in MotionProof comes from the engineering engine, never from a language model.">

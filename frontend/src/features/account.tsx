@@ -179,9 +179,9 @@ export function SettingsPage() {
       <div className="page-head"><h1>Settings</h1>{user && <span className="sub">{user.email}</span>}</div>
       <div className="st-layout">
         <nav className="st-index" aria-label="Settings sections">
-          {SECTIONS.filter(([id]) => id !== "admin" || user?.admin).map(([id, label], n) => (
+          {SECTIONS.filter(([id]) => id !== "admin" || user?.admin).map(([id, label]) => (
             <button key={id} className={active === id ? "on" : ""} onClick={() => jump(id)} aria-current={active === id}>
-              <i>{String(n + 1).padStart(2, "0")}</i>{label}</button>))}
+              {label}</button>))}
         </nav>
         <div className="st-body">
           <Section id="account" title="Account">
@@ -201,25 +201,15 @@ export function SettingsPage() {
           </Section>
 
           <Section id="appearance" title="Appearance">
-            <Row label="Theme" hint="The sign-in page is always dark.">
-              <div className="st-seg" role="radiogroup" aria-label="Theme">
-                {(["dark", "light"] as const).map((t) => <button key={t} role="radio" aria-checked={s.theme === t} className={s.theme === t ? "on" : ""} onClick={() => s.theme !== t && s.toggleTheme()}>{t === "dark" ? "Dark" : "Light"}</button>)}
-              </div>
-            </Row>
-            <Row label="Navigation" hint="Collapse the side navigation to icons.">
-              <div className="st-seg" role="radiogroup" aria-label="Navigation width">
-                {([false, true] as const).map((c) => <button key={String(c)} role="radio" aria-checked={s.navCollapsed === c} className={s.navCollapsed === c ? "on" : ""} onClick={() => s.navCollapsed !== c && s.toggleNav()}>{c ? "Icons" : "Full"}</button>)}
+            <Row label="Theme" hint="Figures are always saved in light colours.">
+              <div className="seg" role="radiogroup" aria-label="Theme">
+                {(["light", "dark", "system"] as const).map((t) => { const on = t === "system" ? !s.themeChosen : s.themeChosen && s.theme === t; return <button key={t} role="radio" aria-checked={on} className={on ? "on" : ""} onClick={() => s.setTheme(t)}>{{ light: "Light", dark: "Dark", system: "As the computer" }[t]}</button>; })}
               </div>
             </Row>
           </Section>
 
           <Section id="workspace" title="Workspace">
-            <div className="st-stats">
-              <div><b>{projects.data ? projects.data.length : "…"}</b><span>projects</span></div>
-              <div><b>{projects.data ? count("models") : "…"}</b><span>models</span></div>
-              <div><b>{projects.data ? count("experiments") : "…"}</b><span>experiments</span></div>
-              <div><b>{sys.data ? sys.data.active_jobs : "…"}</b><span>jobs running</span></div>
-            </div>
+            <Row label="Contents"><span>{projects.data ? `${projects.data.length} projects, ${count("models")} models, ${count("experiments")} experiments` : "…"}{sys.data && sys.data.active_jobs > 0 ? `, ${sys.data.active_jobs} running now` : ""}</span></Row>
             <Row label="Folder" hint="Only your account can see this workspace."><span className="mono st-path">{sys.data?.workspace ?? "…"}</span></Row>
           </Section>
 

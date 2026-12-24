@@ -1,20 +1,20 @@
 // Build the moving model of a STEP import: which parts move, which cylinders carry the joint,
 // what the parts are made of. Masses, inertias and the joint axis are computed on the backend.
 import { useEffect, useMemo, useState } from "react";
-import { Plus, Trash2, Wrench } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { useAsync } from "../hooks/useAsync";
 import { usePose } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import type { Component, Dict, Feature, ModelDetail, MovingBody, PartMaterial, ShaftBorePair } from "../lib/types";
-import { Alert, Badge, Empty, Field, Load, Num, Panel, fmt } from "../components/ui";
+import { Alert, Basis, Empty, Field, Load, Num, Panel, fmt } from "../components/ui";
 import { Viewer, type Marker } from "../components/Viewer";
 import { unitsOf } from "../lib/joints";
 
 /** Handbook densities in kg/m³. A preset is an estimate; a value of your own is taken as stated. */
 const MATERIALS: [string, number][] = [["Steel", 7850], ["Stainless steel", 7950], ["Aluminium", 2700], ["Titanium", 4430],
   ["Brass", 8500], ["PLA", 1240], ["PETG", 1270], ["ABS", 1040], ["Nylon", 1140], ["POM", 1410]];
-const BODY_COLORS = ["#d9773a", "#4f8fc0", "#7fa650", "#b07cc6"];
+const BODY_COLORS = ["#4a86d4", "#c98a1c", "#1f9e7a", "#8d74c4"];
 
 interface Draft extends MovingBody { pairs: string[] }
 
@@ -146,7 +146,7 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
   };
 
   const markers = useMemo<Marker[]>(() => (pairs.data ?? []).filter((p) => body?.pairs.includes(p.id))
-    .flatMap((p) => [{ component: p.bore.component, geometry: p.bore.geometry, color: "#2e8b57" }]), [pairs.data, body]);
+    .flatMap((p) => [{ component: p.bore.component, geometry: p.bore.geometry }]), [pairs.data, body]);
   const tint = Object.fromEntries(Object.entries(owner).map(([c, i]) => [c, BODY_COLORS[i % BODY_COLORS.length]]));
   const shown = model.components.filter((c) => c.name.toLowerCase().includes(filter.toLowerCase()));
   if (!body) return null;
@@ -155,19 +155,19 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
   return (
     <Panel title={saved ? "Change the moving model" : "Build the moving model"} actions={<>
       {onCancel && <button className="btn small" onClick={onCancel}>Cancel</button>}
-      <button className="btn primary small" disabled={busy || problems.length > 0} onClick={build}><Wrench />{busy ? "Computing masses…" : "Build"}</button></>}>
-      <p className="small muted" style={{ marginTop: 0 }}>STEP carries no motion and no material. State what moves, what carries the joint and what the parts are made of; the joint axis, masses and inertias are computed from the solids.</p>
+      <button className="btn primary" disabled={busy || problems.length > 0} onClick={build}>{busy ? "Computing masses…" : "Build"}</button></>}>
+      <p className="note" style={{ marginBottom: 14 }}>A STEP file carries no motion and no material. Say what moves, what carries the joint and what the parts are made of. The joint axis, masses and inertias are then computed from the solids.</p>
       {error && <Alert kind="bad">{error}</Alert>}
       <div className="mech">
         <div className="mech-steps">
           {(bodies.length > 1 || model.components.length > 2) && (
             <div className="row center" style={{ flexWrap: "wrap", gap: 6 }}>
-              {bodies.map((b, i) => <button key={i} className={`btn small ${i === active ? "primary" : ""}`} aria-pressed={i === active} onClick={() => setActive(i)}>
+              {bodies.map((b, i) => <button key={i} className="btn small" aria-pressed={i === active} onClick={() => setActive(i)}>
                 <i className="swatch" style={{ background: BODY_COLORS[i % BODY_COLORS.length] }} />{b.id || "unnamed"}</button>)}
-              <button className="btn ghost small" onClick={() => { setBodies([...bodies, { id: `body_${bodies.length + 1}`, parent: body.id, joint: `joint_${bodies.length + 1}`, components: [], seats: [], journals: [], pairs: [], range: null, reverse: false }]); setActive(bodies.length); }}><Plus />Another moving body</button>
+              <button className="btn ghost small" onClick={() => { setBodies([...bodies, { id: `body_${bodies.length + 1}`, parent: body.id, joint: `joint_${bodies.length + 1}`, components: [], seats: [], journals: [], pairs: [], range: null, reverse: false }]); setActive(bodies.length); }}>Another moving body</button>
               {bodies.length > 1 && <button className="btn ghost small" aria-label={`Remove ${body.id}`} onClick={() => { setBodies(bodies.filter((_, i) => i !== active).map((b) => (b.parent === body.id ? { ...b, parent: null } : b))); setActive(0); setTouched(new Set()); }}><Trash2 /></button>}
             </div>)}
-          <h3>1. Parts that move together</h3>
+          <h3>Parts that move together</h3>
           <div className="form">
             <Field label="Body name"><input className="input" value={body.id} onChange={(e) => { const id = e.target.value; setNamed(true); setBodies(bodies.map((b, i) => (i === active ? { ...b, id } : b.parent === body.id ? { ...b, parent: id } : b))); if (tip?.body === body.id) setTip({ ...tip, body: id }); }} /></Field>
             <Field label="Mounted on"><select value={body.parent ?? ""} onChange={(e) => patch({ parent: e.target.value || null, pairs: [] })}><option value="">The fixed parts</option>
@@ -179,7 +179,7 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
               <label key={c.id} className={`check ${other ? "dim" : ""}`} title={other ? `Already part of ${bodies[owner[c.id]].id}` : c.id}>
                 <input type="checkbox" checked={owner[c.id] === active} disabled={other} onChange={() => toggle(c.id)} /><span>{c.name}</span></label>); })}
           </div>
-          <h3>2. What carries the joint</h3>
+          <h3>What carries the joint</h3>
           <div className="form">
             <Field label="Joint name"><input className="input" value={body.joint} onChange={(e) => patch({ joint: e.target.value })} /></Field>
             <Field label="The part"><select value={body.motion ?? "revolute"} onChange={(e) => patch({ motion: e.target.value as Draft["motion"], range: null })}>
@@ -190,7 +190,7 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
           <Load state={pairs} label="Looking for shafts in bores">{() => body.components.length === 0
             ? <p className="small muted">Tick the moving parts first: the shafts that sit in bores between them and the rest are listed here.</p>
             : found.length === 0 ? <Alert kind="warn">No shaft of these parts sits in a bore of the parts they are mounted on (or the other way round). Register the cylinders under Features and datums, or check which parts move.</Alert> : (
-              <div className="table-wrap"><table className="grid"><thead><tr><th /><th>Bore</th><th>Shaft</th><th className="num">⌀ mm</th><th className="num">Clearance</th><th className="num">Axis through mm</th></tr></thead><tbody>
+              <div className="table-wrap"><table className="grid"><thead><tr><th /><th>Bore</th><th>Shaft</th><th className="num">Ø mm</th><th className="num">Clearance</th><th className="num">Axis through mm</th></tr></thead><tbody>
                 {found.map((p) => (
                   <tr key={p.id} className="click" onClick={() => pick(p.id)}><td><input type="checkbox" aria-label={`Joint carried by ${p.bore.name} on ${p.shaft.name}`} checked={body.pairs.includes(p.id)} onClick={(e) => e.stopPropagation()} onChange={() => pick(p.id)} /></td>
                     <td>{p.bore.name}</td><td>{p.shaft.name}</td><td className="num">{fmt(p.bore.diameter, 5)}</td><td className="num">{fmt(p.clearance_mm * 1000, 3)} µm</td><td className="num">{vec(p.centre)}</td></tr>))}
@@ -198,7 +198,7 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
           {found.length > 0 && <p className="small muted">The snug ones on a common axis are ticked. Tick only what really guides the joint: the axis is the line through these seats, and their errors move it.{slides ? " A part that slides on two parallel rods is guided by the pairs of one of them; the other only keeps it from turning." : ""}
             {" "}<label className="nowrap"><input type="checkbox" checked={!!body.reverse} onChange={(e) => patch({ reverse: e.target.checked })} /> Turn the positive direction around</label></p>}
           {body.seats.length + body.journals.length > 0 && <p className="small muted">Also carried by {[...body.seats, ...body.journals].join(", ")} (registered features).</p>}
-          <h3>3. Materials of the moving parts</h3>
+          <h3>What they are made of</h3>
           {moving.length === 0 ? <p className="small muted">The moving parts are listed here once chosen.</p> : (<>
             {moving.length > 1 && <Field label="Same material for all"><select value="" onChange={(e) => { const m = preset(e.target.value); if (m) material(moving.map((c) => c.id), m); }}>
               <option value="">Choose…</option>{MATERIALS.map(([n, d]) => <option key={n} value={n}>{n} ({d} kg/m³)</option>)}</select></Field>}
@@ -211,7 +211,7 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
                   <td className="num" style={{ width: 74 }}>{m ? <Num ariaLabel={`Fill of ${c.name}`} value={(m.fill ?? 1) * 100} min={1} max={100} onChange={(v) => material([c.id], { ...m, fill: v / 100 })} /> : "–"}</td>
                   <td className="num">{m && c.volume_mm3 ? `${fmt(c.volume_mm3 * m.density * (m.fill ?? 1) * 1e-6, 4)} g` : "–"}</td></tr>); })}
             </tbody></table></div></>)}
-          <h3>4. Point whose error is reported</h3>
+          <h3>Point whose error is reported</h3>
           <div className="form">
             <Field label="Point"><select value={tip ? "given" : "auto"} onChange={(e) => setTip(e.target.value === "given" ? { body: body.id, point: [0, 0, 0] } : null)}>
               <option value="auto">Farthest from the joint axis</option><option value="given">A point I give</option></select></Field>
@@ -222,7 +222,7 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
         </div>
         <div className="mech-view">
           <Viewer modelId={model.id} stamp={model.geometry_fingerprint} components={model.components} pose={pose} tint={tint} markers={markers} height={520}
-            onSelect={(id) => { if (id) toggle(id); }} legend="Click a part to add it to the moving body or take it off · green: seats that carry the joint" />
+            onSelect={(id) => { if (id) toggle(id); }} legend="Click a part to add it to the moving body or to take it off. Blue cylinders: seats that carry the joint." />
         </div>
       </div>
     </Panel>
@@ -236,11 +236,11 @@ export function MechanismSummary({ model, onEdit }: { model: ModelDetail; onEdit
   const names = Object.fromEntries(model.components.map((c) => [c.id, c.name]));
   const mass = (b: MovingBody) => model.components.filter((c) => c.body === b.id).reduce((s, c) => s + (c.mass_kg ?? 0), 0);
   return (
-    <Panel title="Moving model built from the STEP parts" actions={<button className="btn small" onClick={onEdit}><Wrench />Change</button>} flush>
+    <Panel title="Moving model built from the STEP parts" actions={<button className="btn small" onClick={onEdit}>Change</button>} flush>
       <div className="table-wrap"><table className="grid"><thead><tr><th>Joint</th><th>Motion</th><th>Moves</th><th>Carried by</th><th className="num">Mass</th><th>Material data</th></tr></thead><tbody>
         {m.bodies.map((b) => { const weak = b.components.some((c) => !["specified", "measured"].includes(m.materials[c]?.confidence)); return (
           <tr key={b.id}><td>{b.joint}</td><td>{b.motion === "prismatic" ? "slides" : "turns"}</td><td className="wrap">{b.components.map((c) => names[c] ?? c).join(", ")}</td><td className="wrap">{[...b.seats, ...b.journals].join(", ")}</td>
-            <td className="num">{fmt(mass(b) * 1000, 4)} g</td><td><Badge kind={weak ? "warn" : "ok"}>{weak ? "estimated" : "stated"}</Badge></td></tr>); })}
+            <td className="num">{fmt(mass(b) * 1000, 4)} g</td><td className="muted"><Basis value={weak ? "estimated" : "specified"} /></td></tr>); })}
       </tbody></table></div>
     </Panel>
   );
@@ -249,5 +249,5 @@ export function MechanismSummary({ model, onEdit }: { model: ModelDetail; onEdit
 /** Shown in place of the drive editor when a model has geometry but nothing that moves. */
 export function NoDynamics({ model, onBuilt }: { model: ModelDetail; onBuilt: () => void }) {
   if (model.format === "step") return <MechanismBuilder model={model} onBuilt={onBuilt} />;
-  return <Panel><Empty title="Geometry-only model">This model has no dynamics description. Import a STEP assembly to build one from its parts, import a URDF or MJCF model, or use the reference design.</Empty></Panel>;
+  return <Panel><Empty title="Nothing here can move">This model has no dynamics description. Import a STEP assembly to build one from its parts, import a URDF or MJCF model, or use the reference design.</Empty></Panel>;
 }

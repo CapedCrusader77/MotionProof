@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import type { Dict, ExperimentDetail, ModelDetail, Pose } from "../lib/types";
-import { useApp } from "../stores/app";
+import { factsOf, useApp } from "../stores/app";
 import { useAsync, type Async } from "./useAsync";
 
 export function useModel(): Async<ModelDetail> {
   const modelId = useApp((s) => s.modelId);
-  return useAsync(modelId ? () => api.model(modelId) : null, [modelId]);
+  // the header shows the figures of the model; whoever loads it passes them on
+  return useAsync(modelId ? () => api.model(modelId).then((m) => { useApp.getState().setFacts(factsOf(m)); return m; }) : null, [modelId]);
 }
 
 export function useExperiment(): Async<ExperimentDetail> {

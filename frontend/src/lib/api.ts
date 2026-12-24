@@ -131,8 +131,8 @@ export const api = {
   variantDetail: (modelId: string, values: T.Dict) =>
     request<T.VariantDetail>("/assemblies/validate", json("POST", { model_id: modelId, values })),
   /** One task on one variant. ``drives`` runs other drive trains without saving them (what-if). */
-  runTask: (modelId: string, task: T.Task, values: T.Dict = {}, drives?: Record<string, T.Drive>) =>
-    request<T.SimResult>("/tasks", json("POST", { model_id: modelId, task, values, ...(drives ? { drives } : {}) })),
+  runTask: (modelId: string, task: T.Task, values: T.Dict = {}, drives?: Record<string, T.Drive>, motion = false) =>
+    request<T.SimResult>("/tasks", json("POST", { model_id: modelId, task, values, ...(drives ? { drives } : {}), ...(motion ? { motion } : {}) })),
 
   taskLoads: (modelId: string, task: T.Task, drives?: Record<string, T.Drive>) =>
     request<{ joints: T.JointLoad[]; payload_mass: number; assumptions: string[] }>("/tasks/loads", json("POST", { model_id: modelId, task, ...(drives ? { drives } : {}) })),
@@ -149,9 +149,13 @@ export const api = {
   results: (id: string, status = "all", category?: string, limit = 200) =>
     request<{ total: number; results: T.Scenario[] }>(`/experiments/${id}/results${qs({ status, category, limit })}`),
   analysis: (id: string, metric?: string) => request<T.Analysis>(`/experiments/${id}/analysis${qs({ metric })}`),
-  replay: (id: string, scenario: string) =>
-    request<{ reproduced: boolean; differences: T.Dict<unknown>; stored: T.Scenario; replayed: T.Scenario; model_fingerprint_matches: boolean }>(
-      `/experiments/${id}/replay`, json("POST", { scenario })),
+  /** One stored assembly simulated again: its traces, its dimensions and, if asked, where every body is along the run. */
+  replay: (id: string, scenario: string, motion = false) =>
+    request<T.Replay>(`/experiments/${id}/replay`, json("POST", { scenario, motion })),
+  /** Every assembly of an experiment as columns; `values` adds its dimensions. */
+  population: (id: string, values = false) => request<T.PopulationColumns>(`/experiments/${id}/population${values ? "?values=true" : ""}`),
+  gates: (id: string, gates: T.Gate[]) => request<T.GateResult>(`/experiments/${id}/gates`, json("POST", { gates })),
+  suggestGates: (id: string, accept: number) => request<T.GateSuggestions>(`/experiments/${id}/gates/suggest?accept=${accept}`),
   optimise: (id: string, body: Record<string, unknown>) => request<T.Job>(`/experiments/${id}/optimise`, json("POST", body)),
   analysisFile: <R,>(id: string, name: string) => request<T.AnalysisFile<R>>(`/experiments/${id}/analyses/${name}`),
 
