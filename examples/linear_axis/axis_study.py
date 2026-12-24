@@ -164,10 +164,11 @@ def main() -> None:
     out += ["", (
         "Every upgrade of the screw, the nut or the measuring system acts along the travel. The "
         "largest error is across it: the ram follows the line through its two bushings, and at "
-        f"full stroke the tool is {lever:.1f} times as far from block A as block B is, so an error of "
-        f"block B arrives {lever:.1f} times larger. No encoder on the ram sees it. Locating "
-        "block B costs two dowel pins. Only then does the scale pay: it takes the 95th percentile from "
-        f"{p95['block B on dowel pins']:.0f} to {p95['dowel pins and linear scale']:.0f} um."), ""]
+        f"full stroke the tool is {lever:.1f} times as far from block A as block B is, so an "
+        f"error of block B arrives {lever:.1f} times larger. No encoder on the ram sees it. "
+        "Locating block B costs two dowel pins. Only then does the scale pay: it takes the 95th "
+        f"percentile from {p95['block B on dowel pins']:.0f} to "
+        f"{p95['dowel pins and linear scale']:.0f} um."), ""]
     (HERE / "results.md").write_text("\n".join(out), encoding="utf-8")
     print("\n".join(out))
 
