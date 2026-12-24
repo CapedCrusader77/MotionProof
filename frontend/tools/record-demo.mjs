@@ -2,13 +2,14 @@
 // was started on an EMPTY data folder, exactly as the Docker quick start does:
 //
 //   uv run motionproof serve --port 8791 --home <empty folder>
-//   MP_E2E_CHANNEL=msedge node tools/record-demo.mjs http://127.0.0.1:8791 <frames folder>
+//   node frontend/tools/record-demo.mjs http://127.0.0.1:8791 <frames folder>
 //   uv run python frontend/tools/demo_gif.py <frames folder> docs/images/demo.gif
 //
-// On first start in local mode the server seeds the Demo project and runs its 64-scenario
-// reversal experiment; the recording waits for that, opens Robustness, lists the failed
-// assemblies and replays one of them. Frames are screenshots; frames.json gives each one's
-// display time and caption. Nothing is drawn into the app.
+// On first start in local mode the server makes the Demo project and runs its experiment with 64
+// assemblies. The recording waits for that, opens Robustness, moves the limit, plays one failing
+// assembly and asks what makes the error. Frames are screenshots; frames.json gives each one's
+// display time and caption. Every number in a caption is read from the page or the server, and
+// nothing is drawn into the app.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
 
@@ -16,72 +17,83 @@ const [base = "http://127.0.0.1:8791", out = "demo-frames"] = process.argv.slice
 mkdirSync(out, { recursive: true });
 const frames = [];
 let n = 0;
-
 for (let i = 0; i < 90; i++) {
   try { if ((await fetch(`${base}/api/v1/health`)).ok) break; } catch { /* server starting */ }
   await new Promise((r) => setTimeout(r, 1000));
 }
-const browser = await chromium.launch({ channel: process.env.MP_E2E_CHANNEL });
-const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+const browser = await chromium.launch({ channel: process.env.MP_E2E_CHANNEL, executablePath: process.env.MP_E2E_BROWSER, args: ["--use-gl=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"] });
+const context = await browser.newContext({ viewport: { width: 1200, height: 750 }, reducedMotion: "reduce", colorScheme: "light" });
+const page = await context.newPage();
 
 async function shot(ms, caption) {
   const file = `f${String(n++).padStart(4, "0")}.png`;
   await page.screenshot({ path: `${out}/${file}` });
   frames.push({ file, ms, caption });
 }
-const main = () => page.locator("main");
-async function scrollTo(target, steps, caption) {
-  const from = await main().evaluate((m) => m.scrollTop);
-  for (let i = 1; i <= steps; i++) {
-    await main().evaluate((m, y) => { m.scrollTop = y; }, from + ((target - from) * i) / steps);
-    await page.waitForTimeout(60);
-    await shot(110, caption);
-  }
-}
-const top = (sel) => main().evaluate((m, s) => {
-  const el = [...m.querySelectorAll("*")].find((e) => e.textContent?.trim().startsWith(s) && e.children.length === 0);
-  return el ? el.getBoundingClientRect().top - m.getBoundingClientRect().top + m.scrollTop - 70 : 0;
-}, sel);
+const api = async (path) => (await context.request.get(`${base}/api/v1${path}`)).json();
+const settled = async () => {
+  for (let still = 0; still < 5;) { still = /Loading|Analysing|Simulating it again|Building|Running|Queued/.test(await page.evaluate(() => document.body.innerText)) ? 0 : still + 1; await page.waitForTimeout(150); }
+};
 
-// 1. fresh workspace: the Demo project appears, its experiment runs in the background
-const fresh = "Fresh start on an empty data folder: MotionProof creates a Demo project and simulates 64 virtual assemblies";
+// 1. an empty workspace: the Demo project appears, its experiment runs in the background
+const fresh = "Started on an empty folder, MotionProof makes a Demo project and simulates 64 copies of a robot joint, each with parts as the shop would deliver them.";
 await page.goto(base);
-await page.getByText("Demo", { exact: true }).first().waitFor({ timeout: 120000 });
-await shot(2500, fresh);
-for (let i = 0; i < 60 && !(await page.getByText("1 experiment").count()); i++) {
-  await page.waitForTimeout(3000);
-  await page.reload();
-  await page.getByText("Demo", { exact: true }).first().waitFor();
-  await shot(250, `${fresh} (waiting, sped up)`);
+await page.getByRole("heading", { level: 1, name: "Demo" }).waitFor({ timeout: 60000 });
+await shot(3200, fresh);
+let demo;
+for (let i = 0; i < 90; i++) {
+  demo = await api("/experiments/EXP_001");
+  if (demo.status === "completed") break;
+  await page.waitForTimeout(1000);
 }
-await page.getByText("Demo", { exact: true }).first().click();
-await page.waitForTimeout(1500);
-await shot(3000, "64-scenario demo: the reference elbow (NEMA 17 motor, 33:1 planetary gearbox) reversing, 64 assemblies with sampled tolerances");
+await page.getByRole("button", { name: "See what fails" }).waitFor({ timeout: 20000 });
+await settled();
+const { passed, valid } = demo.summary.scenarios;
+await shot(2600, `Done: ${passed} of ${valid} do what they have to.`);
 
-// 2. robustness summary
-await page.goto(`${base}/#/robustness`);
-await page.waitForTimeout(1500);
-if (!(await page.getByText("Robustness analysis").count()))   // experiment chooser shown
-  await main().getByText("Demo: reversal robustness, 64 scenarios").first().click();
-await page.getByText("Robustness analysis").waitFor();
-await page.waitForFunction(() => !/Loading|Analysing/.test(document.body.innerText), null, { timeout: 120000 });
-await page.waitForTimeout(1500);
-await shot(5500, "Robustness: 47 of 64 assemblies meet every requirement (73.4 %, 95 % interval 61.5 to 82.7 %); 17 fail");
-await scrollTo(await top("Constraints"), 12, "Which requirement fails: the 2 mm direction-error limit on reversal");
-await shot(3500, "Which requirement fails: the 2 mm direction-error limit on reversal");
+// 2. every assembly as a dot, and a limit that can be moved
+await page.getByRole("button", { name: "See what fails" }).click();
+await page.getByRole("slider", { name: /^Limit for/ }).waitFor();
+await settled();
+await page.locator('svg[aria-label*="assemblies by"]').first().evaluate((e) => e.scrollIntoView({ block: "end" }));
+await shot(4200, `Every dot is one assembly, placed by the error of its tool. ${valid - passed} miss a requirement.`);
+const limit = page.getByRole("slider", { name: /^Limit for/ });
+const text = () => limit.getAttribute("aria-valuetext");
+await limit.focus();
+for (let i = 0; i < 12; i++) { await page.keyboard.press("ArrowRight"); await shot(90, "What if more were allowed? The limit can be dragged."); }
+await shot(3000, `What if more were allowed? The limit can be dragged: here to ${await text()}.`);
+for (let i = 0; i < 12; i++) { await page.keyboard.press("ArrowLeft"); if (i % 3 === 2) await shot(90, "What if more were allowed? The limit can be dragged."); }
 
-// 3. failed assemblies
-await scrollTo(await top("Scenarios"), 16, "The simulated assemblies that failed");
-await shot(4500, "The simulated assemblies that failed");
-await page.getByText("S000039", { exact: true }).click();
-await page.getByText("Reproduced exactly").waitFor({ timeout: 120000 });
-await page.waitForTimeout(1000);
+// 3. the assembly with the largest error, simulated again and played beside the nominal machine
+const dots = page.locator('svg[aria-label*="assemblies by"] circle[fill="var(--fail)"]');
+const box = await dots.last().boundingBox();
+await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+await shot(1200, "The one furthest out:");
+await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+const clock = page.getByRole("slider", { name: "Moment of the run" });
+await clock.waitFor({ timeout: 60000 });
+await settled();
+const which = (await page.getByText(/^Assembly S\d{6}/).first().innerText()).match(/S\d{6}/)[0];
+await page.getByText(/^Assembly S\d{6}/).first().evaluate((h) => h.scrollIntoView({ block: "start" }));
+await page.waitForTimeout(3500);
+const end = Number(await clock.getAttribute("max")), step = Number(await clock.getAttribute("step"));
+const story = `Assembly ${which}, simulated again beside the nominal machine in blue: up, back, and up to the same point from the other side. Its deviation is drawn larger.`;
+for (let i = 0; i <= 26; i++) {
+  const t = Math.min(end, Math.round(((end * i) / 26) / step) * step);
+  await clock.evaluate((el, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, String(v)); el.dispatchEvent(new Event("input", { bubbles: true })); }, t);
+  await page.waitForTimeout(220);
+  await shot(i === 26 ? 3600 : 130, story);
+}
 
-// 4. replay of one failure: the elbow reverses
-await scrollTo(await top("Replay of S000039"), 14, "Replay of assembly S000039: the elbow drives forward, then reverses");
-await shot(6500, "The elbow drives from 78 to 102 degrees, then reverses to 90; the gear play shows as a tracking error of about 4 mrad that changes sign with the drive direction");
-await scrollTo(await top("End-effector position error"), 12, "This assembly's direction error at the end effector: 2.69 mm, over the 2 mm limit");
-await shot(5500, "This assembly's direction error at the end effector: 2.69 mm, over the 2 mm limit");
+// 4. what it depends on, and which physics makes the error
+await page.goto(`${base}/?s#/sensitivity`);
+await page.locator("h1").waitFor(); await settled(); await page.waitForTimeout(500);
+await shot(4200, `${(await page.locator("h1").innerText()).replace(/\s+/g, " ")}.`);
+await page.goto(`${base}/?b#/budget`);
+await page.getByRole("button", { name: "Split up the error" }).click();
+await page.getByRole("heading", { level: 1, name: /instead of|No single/ }).waitFor({ timeout: 120000 });
+await settled();
+await shot(5200, "Each cause taken out in turn. Curing the backlash would help. A stiffer gearbox would be money for nothing.");
 
 writeFileSync(`${out}/frames.json`, JSON.stringify(frames, null, 1));
 console.log(`${frames.length} frames, ${frames.reduce((s, f) => s + f.ms, 0) / 1000} s`);

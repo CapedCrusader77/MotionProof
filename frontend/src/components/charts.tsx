@@ -135,7 +135,8 @@ export function Population(props: { items: Assembly[]; limit?: number; op?: "<="
 
   const layout = (w: number) => {
     const L = 4, R = w - M.right, base = H - M.bottom, room = base - 34;
-    let pitch = 10, cols = 1, at: number[] = [];
+    // few assemblies get larger dots, so that they fill the figure as many do
+    let pitch = Math.min(20, Math.max(10, Math.round(160 / Math.sqrt(Math.max(1, sorted.length))))), cols = 1, at: number[] = [];
     for (; pitch >= 1; pitch = pitch > 4 ? pitch - 0.5 : pitch - 0.25) {
       cols = Math.max(1, Math.floor((R - L) / pitch));
       const n = new Array(cols).fill(0); at = sorted.map((d) => Math.min(cols - 1, Math.max(0, Math.floor(((d.v - lo) / (hi - lo)) * cols))));

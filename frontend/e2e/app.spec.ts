@@ -93,6 +93,12 @@ test("create a project and add the reference design through the UI", async ({ pa
   await page.getByRole("button", { name: "Add reference design" }).click();
   // geometry generation with the CAD kernel can take a while
   await expect(page.getByText("synthetic").first()).toBeVisible({ timeout: 90_000 });
+  // someone who comes back without a selection finds the only project open
+  if ((await (await page.request.get("/api/v1/projects")).json()).length === 1) {
+    await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("motionproof.ui") ?? "{}"); localStorage.setItem("motionproof.ui", JSON.stringify({ ...s, projectId: null, modelId: null })); });
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1, name: "E2E project" })).toBeVisible();
+  }
   expect(errors).toEqual([]);
 });
 
@@ -355,6 +361,16 @@ test("every analysis of an experiment is launched from its screen", async ({ pag
   await page.getByLabel("Assemblies each").fill("20");
   await page.getByRole("button", { name: "Compare", exact: true }).click();
   await expect(page.getByText("All requirements met")).toBeVisible({ timeout: 60_000 });
+  // the report can be read sheet by sheet before it is saved
+  await page.goto("/#/reports");
+  await page.getByRole("button", { name: /^Sheet 1 of/ }).click({ timeout: 60_000 });
+  const sheet = page.getByRole("dialog", { name: /^Sheet/ });
+  await expect(sheet.getByRole("img", { name: "Sheet 1 of the report" })).toBeVisible();
+  await expect.poll(() => sheet.getByRole("img").evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(900);
+  await page.keyboard.press("ArrowRight");
+  await expect(sheet.getByRole("img", { name: "Sheet 2 of the report" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
   await expect(page.locator(".toast.error, .toasts .error")).toHaveCount(0);
   expect(errors).toEqual([]);
 });

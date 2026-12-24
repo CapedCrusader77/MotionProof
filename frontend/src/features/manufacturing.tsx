@@ -7,7 +7,7 @@ import { useApp } from "../stores/app";
 import type { AsMade, Distribution, Effect, Feature, GeometryEffect, GeometryParameter, ModelDetail, Tolerance, Variant } from "../lib/types";
 import { Alert, Badge, Basis, Empty, Field, Load, Modal, NeedSelection, Num, Panel, Screen, Spinner, cap, fmt, pct, signed } from "../components/ui";
 import { Density, Zone } from "../components/charts";
-import { nameOf, unitText, words } from "../lib/names";
+import { nameOf, plainName, unitText, words } from "../lib/names";
 import { Viewer, type Marker } from "../components/Viewer";
 import { drivenJoints, effectTargets, unitsOf } from "../lib/joints";
 
@@ -463,13 +463,13 @@ export function VirtualAssemblyScreen() {
           {x.variant.fits.length > 0 && <Panel title="Fits"><table className="grid"><tbody>{x.variant.fits.map((f) => <tr key={f.fit}><td>{readable(f.fit)}</td><td className="muted">{words(f.state)}</td><td className="num">{signed(f.clearance * 1000, 3)} µm</td></tr>)}</tbody></table></Panel>}
           {x.variant.axes && Object.entries(x.variant.axes).map(([j, a]) => <Panel key={j} title={`Axis of ${j}, from its real seats`}>
             <table className="grid"><tbody><tr><td>Moved sideways</td><td className="num">{fmt(a.offset * 1e6)} µm</td></tr><tr><td>Tilted</td><td className="num">{fmt(a.tilt * 1e3)} mrad</td></tr>
-              {(x.variant.running_gaps ?? []).filter((g) => g.joint === j).map((g) => <tr key={g.fit}><td>Smallest gap, {g.fit}</td><td className={`num ${g.gap_mm < 0 ? "neg" : ""}`}>{signed(g.gap_mm * 1e3)} µm</td></tr>)}</tbody></table></Panel>)}
-          {levelB && <Panel title="Real solids of this variant (Level B, measured)">
+              {(x.variant.running_gaps ?? []).filter((g) => g.joint === j).map((g) => <tr key={g.fit}><td>Smallest gap, {plainName(g.fit)}</td><td className={`num ${g.gap_mm < 0 ? "neg" : ""}`}>{signed(g.gap_mm * 1e3)} µm</td></tr>)}</tbody></table></Panel>)}
+          {levelB && <Panel title="Measured on the real solids">
             <table className="grid"><thead><tr><th>Feature</th><th className="num">Ø mm</th><th className="num">Axis moved µm</th></tr></thead><tbody>
-              {levelB.features.map((f) => <tr key={f.feature} title={f.component}><td className="wrap">{f.feature}</td>
+              {levelB.features.map((f) => <tr key={f.feature} title={f.component}><td className="wrap">{nameOf(f.feature)}</td>
                 {f.measured ? <><td className="num">{f.measured.diameter_mm.toFixed(4)}</td><td className="num">{f.measured.offset_mm.map((v) => signed(Math.abs(v) < 5e-7 ? 0 : v * 1e3, 3)).join(", ")}</td></>
                   : <td colSpan={2} className="wrap neg">{f.reason}</td>}</tr>)}
-              {levelB.changed_components.map((c) => <tr key={c.component}><td className="wrap">{c.name}: material</td><td className="num" colSpan={2}>{signed(c.volume_change_mm3, 3)} mm³{c.mass_change_kg != null ? `, ${signed(c.mass_change_kg * 1e6, 3)} mg` : ""}</td></tr>)}
+              {levelB.changed_components.map((c) => <tr key={c.component}><td className="wrap">{nameOf(c.name)}: material</td><td className="num" colSpan={2}>{signed(c.volume_change_mm3, 3)} mm³{c.mass_change_kg != null ? `, ${signed(c.mass_change_kg * 1e6, 3)} mg` : ""}</td></tr>)}
             </tbody></table>
             <button className="btn small" style={{ marginTop: 10 }} disabled={exporting || levelB.changed_components.length === 0} onClick={() => void download()}>{exporting ? "Writing STEP…" : `Changed parts as STEP (${levelB.changed_components.length})`}</button></Panel>}
           {x.geometry?.level === "A" && <Panel title="Measured on the regenerated parts">

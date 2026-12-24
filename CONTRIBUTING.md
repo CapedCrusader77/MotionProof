@@ -18,13 +18,19 @@ uv run ruff check motionproof tests
 
 Frontend: `npm install`, then `npm run build` in `frontend/`.
 
-Two tools in `frontend/tools/` run against a server started on a copy of a workspace that holds
-the reference design (the first account registered owns it; see the header of each file):
+Tools in `frontend/tools/` run against a server started on a copy of a workspace that holds the
+reference design (see the header of each file):
 
-* `audit-contrast.mjs` checks text contrast (WCAG AA) on ten screens in both themes; run it after
-  any colour change.
-* `capture-screens.mjs` takes the product screenshots used by the README and the homepage; then
-  run `uv run python scripts/make_tour.py` to rebuild the README tour GIF.
+* `audit-contrast.mjs` measures the contrast of every text (WCAG AA) on all screens in both themes;
+  run it after any colour change.
+* `capture-screens.mjs` and `capture-step.mjs` take the pictures of the app. Then
+  `uv run python scripts/place_screenshots.py <folder>` puts them where the README, the docs and the
+  homepage look for them, and `scripts/make_tour.py` rebuilds the tour.
+* `record-demo.mjs` and `demo_gif.py` make the demo at the top of the README from a fresh start.
+
+The figures of the README (`scripts/make_title_anim.py`, `scripts/make_result_figures.py`), the numbers
+of the homepage (`scripts/export_homepage_run.py`) and `docs/sample-report.pdf` all show one published
+run: the demo experiment with 1000 assemblies, seed 42. Change them together.
 
 Rules for changes:
 

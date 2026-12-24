@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { useAsync } from "../hooks/useAsync";
@@ -37,6 +37,16 @@ export function ProjectsScreen() {
   const [toDelete, setToDelete] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("");
+  // the only project there is opens by itself: a fresh start would look empty otherwise
+  useEffect(() => { if (!projectId && projects.data?.length === 1) setProject(projects.data[0].id); }, [projectId, projects.data, setProject]);
+  // the first start makes a project in the background, and a running experiment comes to an end
+  const looks = useRef(0);
+  const making = projects.data?.length === 0, running = detail.data?.id === projectId && (detail.data?.experiments.some((e) => e.status === "running" || e.status === "queued") || (detail.data?.demo === 1 && detail.data.experiments.length === 0));
+  useEffect(() => {
+    if (!making && !running) return;
+    const again = window.setInterval(() => { if (running) detail.reload(); else if (looks.current++ < 10) projects.reload(); }, 2000);
+    return () => window.clearInterval(again);
+  }, [making, running]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const create = async () => {
     setBusy(true);

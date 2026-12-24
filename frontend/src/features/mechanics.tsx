@@ -330,12 +330,12 @@ function LoadsPanel({ modelId, task, drives, active, onPick, onRatio }: { modelI
   const state = useAsync(() => { const [t, d] = JSON.parse(asked) as [Task, Record<string, Drive>]; return api.taskLoads(modelId, t, d); }, [modelId, asked]);
   const own = state.data?.joints.find((r) => r.joint === active);
   const f3 = (v: number) => fmt(Math.abs(v) < 1e-9 ? 0 : v, 3); // rounding noise of a joint that carries nothing
-  const range = (r: [number | null, number | null] | null | undefined) => !r ? "none" : r[0] === null ? (r[1] === null ? "any" : `up to ${fmt(r[1], 3)}`) : r[1] === null ? `from ${fmt(r[0], 3)}` : `${fmt(r[0], 3)} … ${fmt(r[1], 3)}`;
+  const range = (r: [number | null, number | null] | null | undefined) => !r ? "none" : r[0] === null ? (r[1] === null ? "any" : `up to ${fmt(r[1], 3)}`) : r[1] === null ? `from ${fmt(r[0], 3)}` : `${fmt(r[0], 3)} to ${fmt(r[1], 3)}`;
   return (
     <Panel title="What this task asks of the drives" flush foot="Worked out for rigid links that follow the command exactly, with friction and losses as in the simulation. The shares are of what the motor has: its torque at that speed, its continuous torque, its top speed.">
       {state.error ? <div style={{ padding: 12 }}><Alert kind="warn">The loads could not be worked out: {state.error}</Alert></div> : !state.data ? <div style={{ padding: 12 }}><Spinner label="Working out the loads" /></div> : <>
         <div className="table-wrap"><table className="grid"><thead><tr><th>Joint</th><th className="num">Peak load</th><th className="num">RMS load</th><th className="num">Peak speed</th><th className="num">Inertia at the joint</th>
-          <th>of its torque</th><th>of its continuous torque</th><th>of its speed</th><th className="num">Ratio</th><th>Ratios that do</th></tr></thead><tbody>
+          <th>Torque used</th><th>Continuous torque used</th><th>Speed used</th><th className="num">Ratio</th><th>Ratios that do</th></tr></thead><tbody>
           {state.data.joints.map((r) => { const u = unitsOf(r.slides); return (
             <tr key={r.joint} className={r.joint === active ? "selected" : ""} onClick={() => onPick(r.joint)}><td>{r.joint}</td>
               <td className="num">{f3(r.load_peak)} {u.load}</td><td className="num">{f3(r.load_rms)}</td><td className="num">{fmt(r.speed_peak * u.speed[0], 3)} {u.speed[1]}</td>

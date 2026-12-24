@@ -72,8 +72,9 @@ def main(exp_dir: Path) -> None:
         d = ImageDraw.Draw(im)
 
         def text(at: tuple[float, float], s: str, size: float, colour: str = INK,
-                 bold: bool = False, anchor: str = "ls") -> None:
-            d.text((at[0] * S, at[1] * S), s, font=face(size, bold), fill=colour, anchor=anchor)
+                 bold: bool = False, anchor: str = "ls", tabular: bool = False) -> None:
+            d.text((at[0] * S, at[1] * S), s, font=face(size, bold), fill=colour, anchor=anchor,
+                   features=None if tabular else ["pnum"])
 
         def line(x0: float, y0: float, x1: float, y1: float, colour: str, w: float) -> None:
             d.line((x0 * S, y0 * S, x1 * S, y1 * S), fill=colour, width=round(w * S))
@@ -84,7 +85,7 @@ def main(exp_dir: Path) -> None:
         text((37, 116), "What tolerances do to motion", 21, GREY)
         if n:
             a, b = wilson(k, n)
-            text((36, 212), f"{k:,} of {n:,}", 44, bold=True)
+            text((36, 212), f"{k:,} of {n:,}", 44, bold=True, tabular=n < n_all)
             text((37, 242), "virtual assemblies meet every requirement", 17.5)
             at = lambda share: 37 + 340 * share
             line(at(0), 280, at(1), 280, PALE, 3)

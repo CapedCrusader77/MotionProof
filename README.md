@@ -1,7 +1,7 @@
 <p align="center">
-  <img src="docs/images/demo.gif" alt="45-second demo: a fresh MotionProof workspace simulates 64 virtual assemblies of a robot elbow, Robustness shows 17 of them failing the 2 mm direction-error limit, and a replay shows one failing assembly reversing; it ends with the separate 1000-assembly simulation result, 259 of 261 failures above 2 mm of direction error on reversal (a simulation result, not a hardware test)" width="100%">
+  <img src="docs/images/demo.gif" alt="40-second demo: a fresh MotionProof workspace simulates 64 virtual assemblies of a robot joint, 47 of which meet every requirement; the limit is dragged; the assembly furthest out moves beside the nominal machine; the error is split up by cause; it ends with the separate run of 1000 assemblies, of which 739 pass (simulation results, not hardware tests)" width="100%">
 </p>
-<p align="center"><sub>The 64-scenario demo, recorded from a fresh start (<a href="#quick-start">quick start</a>, then Robustness). Simulation results, not hardware tests.</sub></p>
+<p align="center"><sub>The 64-assembly demo, recorded from a fresh start (<a href="#quick-start">quick start</a>). Simulated, not measured on hardware.</sub></p>
 
 <p align="center">
   <b>What happens to your mechanism's motion when the parts come off the machine slightly wrong?</b>
@@ -30,20 +30,34 @@ friction, and tells you **which copies fail, how often, and which tolerances are
 
 ## A real run
 
-<p align="center"><img src="docs/images/title.gif" alt="MotionProof replaying a real 1000-assembly experiment: each virtual assembly lands on a backlash versus direction-error plot, failures in red, while the pass rate and its 95 % interval settle" width="100%"></p>
+<p align="center"><img src="docs/images/title.gif" alt="MotionProof replaying a real 1000-assembly experiment: each virtual assembly drops onto the pile of those with the same direction error, red beyond the 2 mm limit, while the pass rate and its 95 % interval settle at 73.9 %" width="100%"></p>
 
-<p align="center"><img src="docs/images/results.png" alt="Results of a 1000-assembly reversal experiment: scatter of backlash against direction error with failures in red, input sensitivity ranking, and the error distribution against its 2 mm limit" width="100%"></p>
+<p align="center"><img src="docs/images/results.png" alt="Three figures of the run: backlash against direction error of every assembly with the limit at 2 mm; payload and output friction move the error most; allowing more direction error helps up to 2.3 mm, then 9 % still miss another requirement" width="100%"></p>
 
 The reference elbow (a NEMA 17 motor and a two-stage 33:1 planetary gearbox), 1000 virtual
 assemblies reversing the joint:
 
 * **73.9 % pass** (95 % interval 71.1 to 76.5 %); 261 miss a requirement.
 * Almost all failures (259 of 261) are a direction error above 2 mm.
-* Output friction and the stage 2 planet bearing clearance drive the error most.
+* Of the tolerances, output friction and the stage 2 planet bearing clearance drive the error most.
+* The whole run as a [report](docs/sample-report.pdf), as MotionProof prints it.
+
+## What the error is made of
+
+<p align="center"><img src="docs/images/budget.png" alt="Error budget: without backlash the direction error would be 0.029 mm instead of 1.93 mm; without friction, with a stiffer gearbox or with a perfect axis it would stay about as large; thin lines show how far each result spreads when the move is up to a tenth slower or faster" width="100%"></p>
+
+Backlash, windup, friction, the position of the axis: each is taken out in turn, for one machine or for
+the assemblies of an experiment. Here only curing the backlash helps; a stiffer gearbox would be money
+for nothing. Where gravity does not hold the gears on one side, one run is chance, so every case runs at
+five paces and the spread is shown. [Error budget](docs/error-budget.md).
+
+An [inspection gate](docs/inspection-gates.md) is the other way out: measure one dimension of every part
+and accept only a narrower band. MotionProof shows from the simulated assemblies what that would do to
+the pass rate and how many parts it costs, then checks the answer with fresh ones.
 
 ## Which parts to buy
 
-<p align="center"><img src="docs/images/parts-choice.png" alt="Parts choice: the cheapest qualifying combination (C2 matched bearings with Supplier A's gearbox, 36 per assembly, 98.3 % pass), each combination's pass-rate interval against the 95 % target, cost against pass rate, and the paired effect of each slot" width="100%"></p>
+<p align="center"><img src="docs/images/parts-choice.png" alt="Parts choice: the cheapest qualifying combination (C2 matched bearings with Supplier A's gearbox, 36 per assembly, 98.3 % pass), each combination's pass-rate interval against the 95 % target, cost against pass rate, and which part makes the difference" width="100%"></p>
 
 Give it the parts you could buy (bearing classes, gearbox suppliers) with a cost each. It
 simulates every combination on the same seeded assemblies and recommends the cheapest one
@@ -53,7 +67,7 @@ measured batch and the answer can change. Costs in this example are synthetic.
 
 ## Your own CAD, as it will be made
 
-<p align="center"><img src="docs/images/step-variant.png" alt="One virtual assembly of an imported hinge: both diameters clear, but the position error of one bearing seat tilts the axis, so a journal binds; the changed parts are drawn with deviations 20 times larger, next to what was measured on them" width="100%"></p>
+<p align="center"><img src="docs/images/step-variant.png" alt="One virtual assembly of an imported hinge does not go together: both diameters clear, but the position error of one bearing seat tilts the axis, so a journal binds; the changed parts are drawn with deviations 20 times larger, next to what was measured on them" width="100%"></p>
 
 Import a STEP assembly and say which parts move. MotionProof finds the shafts that sit in bores
 and builds the moving model from the solids. Tolerances then change the **real parts**: a bearing
@@ -88,10 +102,12 @@ flowchart LR
 
 ## The app
 
-<p align="center"><img src="docs/images/workflow-tour.gif" alt="Tour of the MotionProof application: project, assembly workbench, tolerances, virtual assemblies, robustness, sensitivity, model trust and benchmarks" width="860"></p>
+<p align="center"><img src="docs/images/workflow-tour.gif" alt="Tour of the app: project, assembly in 3D, tolerances, virtual assemblies, robustness, sensitivity, error budget, inspection gates, parts choice and the sheets of the report" width="100%"></p>
 
-30 screens, a REST API, a CLI and a [Python SDK](docs/python-sdk.md). Dark and light themes.
-Accounts keep their own workspaces. [All features](docs/features.md).
+32 screens along six stages of work, drawn like an engineering drawing: what conforms is blue, what does
+not is red, and a limit is a line hatched on the side that is not allowed. A REST API, a CLI and a
+[Python SDK](docs/python-sdk.md) do the same. Dark and light themes. Accounts keep their own workspaces.
+[All features](docs/features.md).
 
 ## Quick start
 
@@ -114,8 +130,8 @@ uv run motionproof serve --home workspace
 ```
 
 Open http://127.0.0.1:8000. There is no sign-in on your own computer, and a **Demo** project is
-made on the first start: the reference design and a 64-scenario experiment, computed on your
-machine in about a minute. Open **Robustness** to see which virtual assemblies fail. From the command line:
+made on the first start: the reference design and an experiment with 64 assemblies, computed on your
+machine in about a minute. *See what fails* opens its results. From the command line:
 `uv run motionproof reference create demo`.
 
 ## Limitations
@@ -154,6 +170,7 @@ All of them: [engineering limitations](docs/engineering-limitations.md),
 | [Linear axes](docs/linear-axes.md) | Screws, belts and racks: lead error, nut play, warm screws, linear scales ([worked example](examples/linear_axis/results.md)) |
 | [Loads and drive sizing](docs/drive-sizing.md) | What a task asks of every joint, and whether motor and gear ratio can do it |
 | [Parts choice](docs/parts-choice.md) | Cheapest bearings and gearbox that still meet the motion target |
+| [Error budget](docs/error-budget.md) · [Inspection gates](docs/inspection-gates.md) | Which physics makes the error, and what sorting parts would buy |
 | [Drive options](docs/dynamic-simulation.md#optional-drive-physics) | Steppers that lose steps, output encoders, friction, end stops, motor heating, frequency response ([worked example](examples/drive_options/results.md)) |
 | [Python SDK](docs/python-sdk.md) | The same experiment from Python |
 | [Verification](docs/verification.md) | Benchmarks, tests, external validation, what is not proven |
