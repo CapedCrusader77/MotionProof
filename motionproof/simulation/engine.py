@@ -31,6 +31,7 @@ docs/backlash-modelling.md for derivation and validation.
 from __future__ import annotations
 
 import copy
+import itertools
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -72,6 +73,10 @@ STEP_TARGET = 0.75
 SLIDE_SPRING_STEP = 0.7
 SLIDE_DAMPER_STEP = 1.3
 MAX_REFINEMENT = 100
+# Share of its energy that a run may gain without a motor. Of all runs of the test suite none gains
+# more than 0.001; a solution that came loose gains many times what it had.
+ENERGY_GAIN = 0.05
+PATH_POSES = 17  # poses per move at which the modes of several joints in series are worked out
 FIXED_BASE = 1e12  # kg and kg m2 added to a floating base: 1 kN moves it by 1e-9 m in a second
 JOINT_TRACE = ("q_cmd", "q_motor", "q_out", "w_out", "acc_out", "tau_motor", "tau_out",
                "tau_available", "tracking_error")
@@ -207,6 +212,31 @@ def apply_payload(model: mujoco.MjModel, body: int, mass: float, position: np.nd
     model.body_iquat[body] = matrix_to_quat(v)
 
 
+def machine(nominal: mujoco.MjModel, spec: MechanicalModelSpec) -> mujoco.MjModel:
+    """A copy of the model file's machine that only the drives of ``spec`` move and carry."""
+    model = copy.copy(nominal)
+    model.opt.gravity[:] = spec.simulation.gravity
+    # Parts do not touch each other here: the shapes of a URDF or MJCF file usually overlap
+    # around the joints, and MuJoCo would push them apart with tens of kN.
+    # What moves the joints are the drives of the model, not actuators of the file: at zero
+    # control a position actuator pulls its joint to zero. For the same reason nothing else may
+    # carry the weight, and the rotor is not counted twice (as the file's armature and the
+    # motor's own inertia).
+    # Any other switch of the file is put back: friction and held joints are constraints that
+    # a <flag> could have turned off.
+    model.opt.disableflags = int(mujoco.mjtDisableBit.mjDSBL_CONTACT
+                                 | mujoco.mjtDisableBit.mjDSBL_ACTUATION)
+    model.opt.enableflags = 0
+    if model.opt.integrator == mujoco.mjtIntegrator.mjINT_RK4:  # evaluates a step four times,
+        model.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST  # the drive only once
+    model.body_gravcomp[:] = 0.0
+    # A base that floats in the file would fall for ever without contacts: it stays in place.
+    for jid in np.flatnonzero(model.jnt_type == mujoco.mjtJoint.mjJNT_FREE):
+        dof = int(model.jnt_dofadr[jid])
+        model.dof_armature[dof:dof + 6] = FIXED_BASE
+    return model
+
+
 def joint_load(data: mujoco.MjData, dof: int) -> float:
     """Torque (or force) gravity, motion and joint springs exert on a joint."""
     return float(data.qfrc_spring[dof] - data.qfrc_bias[dof])
@@ -283,6 +313,7 @@ class _Drive:
         self.available = torque_limit(self.motor, jv.torque_scale, jv.voltage_scale)
         self.brake = max(self.motor.peak_torque * jv.torque_scale, self.available(0.0)) * n
         self.saturated = 0  # steps at the torque limit
+        self.work = 0.0  # what the motor has put in, J
         self.max_acc = 0.0
         self.max_vel = 0.0
         self.max_gap = 0.0  # largest deflection of the transmission, backlash included
@@ -347,6 +378,43 @@ class _Drive:
         return self.fc + (self.fs - self.fc) * math.exp(-(w_o / self.vs) ** 2)
 
 
+class _Audit:
+    """Energy that no motor supplied. Every loss of the machine takes energy out, so what links,
+    rotors and springs hold can never exceed what they held at first plus the work of the motors.
+    A solution that comes loose does: it gains energy from nothing."""
+
+    def __init__(self, model: mujoco.MjModel, data: mujoco.MjData, drives: list[_Drive], dt: float,
+                 steps: int) -> None:
+        self.model, self.data, self.drives, self.dt = model, data, drives, dt
+        self.every = max(1, steps // 60)
+        self.start = self._held()
+        self.excess = 0.0
+        # what counts as much: at least the energy of a gearbox wound up by its motor
+        self.scale = sum(0.5 * r.brake**2 / r.k for r in drives)
+
+    def _held(self) -> float:
+        m, d = self.model, self.data
+        mujoco.mj_energyPos(m, d)
+        mujoco.mj_energyVel(m, d)
+        total = float(d.energy[0] + d.energy[1])
+        self.moving = float(d.energy[1])
+        for r in self.drives:
+            gap = r.th_r + r.te(r.th_r) + r.jv.zero_offset - float(d.qpos[r.qadr])
+            s = max(abs(gap) - r.half, 0.0)
+            total += 0.5 * r.j_rotor * r.w_r * r.w_r + 0.5 * r.k * s * s
+            self.moving += 0.5 * r.j_rotor * r.w_r * r.w_r + 0.5 * r.k * s * s
+        return total
+
+    def look(self) -> None:
+        work = sum(r.work for r in self.drives)
+        self.excess = max(self.excess, self._held() - self.start - work)
+        self.scale = max(self.scale, abs(work), self.moving)
+
+    def gained(self) -> float:
+        """Energy from nowhere as a share of the largest energy that was in motion."""
+        return self.excess / self.scale if self.scale > 0 else 0.0
+
+
 class Engine:
     """Simulates tasks for one mechanical model. Reusable across variants."""
 
@@ -407,27 +475,8 @@ class Engine:
 
     def build_model(self, variant: Variant, payload_mass: float,
                     refine: int = 1) -> mujoco.MjModel:
-        model = copy.copy(self.nominal)
+        model = machine(self.nominal, self.spec)
         model.opt.timestep = self.spec.simulation.timestep / refine
-        model.opt.gravity[:] = self.spec.simulation.gravity
-        # Parts do not touch each other here: the shapes of a URDF or MJCF file usually overlap
-        # around the joints, and MuJoCo would push them apart with tens of kN.
-        # What moves the joints are the drives of the model, not actuators of the file: at zero
-        # control a position actuator pulls its joint to zero. For the same reason nothing else may
-        # carry the weight, and the rotor is not counted twice (as the file's armature and the
-        # motor's own inertia).
-        # Any other switch of the file is put back: friction and held joints are constraints that
-        # a <flag> could have turned off.
-        model.opt.disableflags = int(mujoco.mjtDisableBit.mjDSBL_CONTACT
-                                     | mujoco.mjtDisableBit.mjDSBL_ACTUATION)
-        model.opt.enableflags = 0
-        if model.opt.integrator == mujoco.mjtIntegrator.mjINT_RK4:  # evaluates a step four times,
-            model.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST  # the drive only once
-        model.body_gravcomp[:] = 0.0
-        # A base that floats in the file would fall for ever without contacts: it stays in place.
-        for jid in np.flatnonzero(model.jnt_type == mujoco.mjtJoint.mjJNT_FREE):
-            dof = int(model.jnt_dofadr[jid])
-            model.dof_armature[dof:dof + 6] = FIXED_BASE
         for name, jv in variant.joints.items():
             jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
             apply_joint_geometry(model, jid, jv.tilt_x, jv.tilt_y, jv.offset)
@@ -534,17 +583,17 @@ class Engine:
 
         Seen from one joint, the links behind it are not rigidly attached but sit on the next
         gearbox, so a light link between two joints swings far faster than its joint's own
-        inertia says. The modes of all rotors and links together tell, at every pose of the task.
+        inertia says. The modes of all rotors and links together tell. They change along the way:
+        an arm that passes through its straight pose has next to no inertia against folding there,
+        so the whole path counts, not only the poses it stops at.
         """
         n, nv, dt = len(drives), model.nv, float(model.opt.timestep)
         held = {int(model.jnt_dofadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j)])
                 for j in self.spec.held_joints}
         dofs = [i for i in range(nv) if i not in held]
         at = [n + dofs.index(d.dadr) for d in drives]
-        inertia = np.zeros((n + len(dofs),) * 2)
-        spring, damper = np.zeros_like(inertia), np.zeros_like(inertia)
+        spring, damper = np.zeros((2, n + len(dofs), n + len(dofs)))
         for i, d in enumerate(drives):
-            inertia[i, i] = d.j_rotor
             pair = np.ix_((i, at[i]), (i, at[i]))
             spring[pair] += d.k * np.array([[1.0, -1.0], [-1.0, 1.0]])
             damper[pair] += d.c * np.array([[1.0, -1.0], [-1.0, 1.0]])
@@ -552,20 +601,47 @@ class Engine:
         for joint, value in self.spec.held_joints.items():
             jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, joint)
             data.qpos[model.jnt_qposadr[jid]] = value
-        for pose in {tuple(p) for p in plan.poses}:
-            for d, q in zip(drives, pose, strict=True):
-                data.qpos[d.qadr] = q
-            mujoco.mj_forward(model, data)
-            mujoco.mj_fullM(model, data, full)
-            inertia[n:, n:] = full[np.ix_(dofs, dofs)]
-            for matrix, of_spring in ((spring, True), (damper, False)):
-                values, modes = linalg.eigh(matrix, inertia)
-                mode, rate = np.abs(modes[:, -1]), max(float(values[-1]), 0.0)
-                worst = drives[int(np.argmax([mode[i] + mode[at[i]] for i in range(n)]))]
-                if of_spring:
-                    worst.spring_step = max(worst.spring_step, math.sqrt(rate) * dt)
-                else:
-                    worst.damper_step = max(worst.damper_step, rate * dt)
+
+        def inertias(poses: np.ndarray) -> np.ndarray:
+            out = np.zeros((len(poses), *spring.shape))
+            for i, d in enumerate(drives):
+                out[:, i, i] = d.j_rotor
+            for k, pose in enumerate(poses):
+                for d, q in zip(drives, pose, strict=True):
+                    data.qpos[d.qadr] = q
+                mujoco.mj_forward(model, data)
+                mujoco.mj_fullM(model, data, full)
+                out[k, n:, n:] = full[np.ix_(dofs, dofs)]
+            return out
+
+        def fastest(matrix: np.ndarray, masses: np.ndarray) -> np.ndarray:
+            """Largest eigenvalue of ``matrix`` against each of ``masses``."""
+            root = np.linalg.inv(np.linalg.cholesky(masses))
+            found: np.ndarray = np.linalg.eigvalsh(
+                root @ matrix @ root.transpose(0, 2, 1))[:, -1]
+            return found
+
+        ways = {(tuple(a), tuple(b)) for a, b in itertools.pairwise(plan.poses) if a != b}
+        ways = {way for way in ways if way[::-1] not in ways or way[0] < way[1]}
+        ways |= {(tuple(p), tuple(p)) for p in plan.poses[:1]} if not ways else set()
+        path = [np.linspace(a, b, PATH_POSES if a != b else 1) for a, b in sorted(ways)]
+        masses = [inertias(poses) for poses in path]
+        for matrix, of_spring in ((spring, True), (damper, False)):
+            rates = [fastest(matrix, m) for m in masses]
+            w = max(range(len(path)), key=lambda i: float(rates[i].max()))
+            poses, mass, rate = path[w], masses[w], rates[w]
+            for _ in range(2 if len(poses) > 1 else 0):  # closer around the fastest pose
+                k = int(np.argmax(rate))
+                poses = np.linspace(poses[max(k - 1, 0)], poses[min(k + 1, len(poses) - 1)], 9)
+                mass = inertias(poses)
+                rate = fastest(matrix, mass)
+            values, modes = linalg.eigh(matrix, mass[int(np.argmax(rate))])
+            mode, top = np.abs(modes[:, -1]), max(float(values[-1]), 0.0)
+            worst = drives[int(np.argmax([mode[i] + mode[at[i]] for i in range(n)]))]
+            if of_spring:
+                worst.spring_step = max(worst.spring_step, math.sqrt(top) * dt)
+            else:
+                worst.damper_step = max(worst.damper_step, top * dt)
 
     def _run(self, variant: Variant, plan: Plan, payload: float, keep_trace: bool,
              trace_points: int = MAX_TRACE) -> SimResult:
@@ -625,6 +701,7 @@ class Engine:
         sj = drives[plan.sine_joint] if plan.sines else None
 
         bearing = [d for d in drives if d.bearing_arm > 0.0]
+        audit = _Audit(model, data, drives, dt, n_steps)
         for step in range(n_steps + 1):
             t = step * dt
             q_cmd, qd_cmd = plan.command(t)
@@ -725,6 +802,7 @@ class Engine:
                             tau_m -= d.detent * math.sin(4.0 * d.elec * d.th_r)
                         d.w_r += h * (tau_m - tau_c - fric_m) / d.j_rotor
                         d.th_r += h * d.w_r
+                        d.work += h * tau_m * d.w_r
                 else:
                     # Position control with load feedforward: the drive cancels the coupling
                     # torque and its own friction, so within its torque limit the rotor follows
@@ -762,6 +840,7 @@ class Engine:
                 if not d.stepper:
                     d.w_r += dt * (tau_m - tau_c - fric_m) / d.j_rotor
                     d.th_r += dt * d.w_r
+                    d.work += dt * tau_m * d.w_r
 
                 shaft_tau = abs(tau_m) / d.n
                 d.sum_tau2 += shaft_tau * shaft_tau
@@ -824,6 +903,8 @@ class Engine:
                 mark_idx += 1
 
             mj_step(model, data)
+            if step % audit.every == 0:
+                audit.look()
             for d in drives:
                 size = abs(float(qacc[d.dadr]))
                 if size > d.max_acc:
@@ -835,6 +916,10 @@ class Engine:
         if data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number:
             return SimResult(False, {}, measurements, trace, "MuJoCo reported unstable qacc")
 
+        if audit.gained() > ENERGY_GAIN:
+            return SimResult(False, {}, measurements, trace, (
+                "the numerical solution came loose: the machine gained energy that no motor "
+                "supplied. Reduce the time step or the stiffness of the gearboxes"))
         steps = n_steps + 1
         metrics = self._metrics(variant, measurements, focus, drives)
         # with several motors these are the values of the one that is worst off

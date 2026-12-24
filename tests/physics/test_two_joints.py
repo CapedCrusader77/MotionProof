@@ -17,6 +17,7 @@ from motionproof.calibration.fit import CalibrationConfig, CalibrationError, _si
 from motionproof.fidelity.static import static_pose
 from motionproof.hardware.device import HardwareTest, SimulatedDevice
 from motionproof.model import MechanicalModel
+from motionproof.simulation.engine import Engine
 from motionproof.simulation.tasks import (
     FrequencyResponse,
     PointToPoint,
@@ -166,3 +167,35 @@ def test_simulated_rig_counts_motor_turns_with_its_own_gear_ratio(tmp_path: Path
     test = HardwareTest(joint="j2", centre=0.5, excursion=0.1, move_time=0.2)
     dev.send({"cmd": "move", "test": test.model_dump()})
     assert dev.ratio == 20.0
+
+
+def test_the_time_step_follows_the_whole_path(tmp_path: Path) -> None:
+    """Between the start and the target the second joint passes through zero. With all mass at the
+    end of a straight arm, the first link is all that resists folding there, and the arm swings nine
+    times faster than at either end. The step used to be judged at the ends only: such a run fell
+    apart, and some ended as valid with a motor at 16 times its top speed."""
+    drive = _drive(stiffness=2e4) | {"controller": {"bandwidth": 80.0}}
+    move = PointToPoint(start={"j1": -0.3, "j2": 0.4}, target={"j1": 0.9, "j2": -0.8}, duration=0.6)
+    runs = [_arm(tmp_path, drive, drive, step=step).simulate(move) for step in (5e-4, 5e-5)]
+    assert all(r.valid for r in runs)
+    assert "time step cut" in runs[0].message and "'j2'" in runs[0].message
+    for name in ("torque_utilisation_peak", "ee_error_max", "motor_speed_ratio_peak"):
+        assert runs[0].metrics[name] == pytest.approx(runs[1].metrics[name], rel=2e-3)
+
+
+def test_a_solution_that_gains_energy_is_not_valid(tmp_path: Path,
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without the check of the coupled modes these runs come loose; MuJoCo notices some of them
+    itself, the energy balance the others."""
+    monkeypatch.setattr(Engine, "_couple", lambda *_: None)
+    move = PointToPoint(start={"j1": -0.3, "j2": 0.4}, target={"j1": 0.9, "j2": -0.8}, duration=0.6,
+                        settle=0.3, payload_mass=0.3)
+    said = []
+    for stiffness, bandwidth, damping, friction in ((1e3, 80.0, 0.3, 1.5), (5e3, 20.0, 0.05, 5.0),
+                                                    (5e3, 150.0, 0.05, 0.0)):
+        d = _drive(stiffness=stiffness, damping_ratio=damping) | {
+            "friction": friction, "controller": {"bandwidth": bandwidth}}
+        r = _arm(tmp_path, d, d).simulate(move)
+        assert not r.valid
+        said.append(r.message)
+    assert any("gained energy that no motor supplied" in s for s in said)

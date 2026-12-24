@@ -22,6 +22,11 @@
   paths, includes, missing or unreadable meshes, floating bases. Of 16 published robot files 2 loaded
   before and 16 do now; their holding torques agree with a separate calculation.
 * A task that sends a joint past the end of its travel says so.
+* **Fixed: runs that fell apart half-way.** With two or more joints the time step was judged at the poses
+  where a move stops. An arm that passes through its straight pose swings much faster there; such runs
+  ended as invalid, and a few as valid with nonsense in them. The whole path counts now, and an energy
+  balance rejects any solution that gains energy no motor supplied. **Rerun experiments on models with
+  two or more drives.**
 * **Linear axes** ([docs](docs/linear-axes.md)). A joint can slide on a screw, a belt or a rack:
   `gearbox.travel_per_rev` gives the lead, and positions, loads and metrics are in metres and newtons
   under names of their own (`travel_error_max`, `travel_lost_motion`, ...). Lead error, periodic error,

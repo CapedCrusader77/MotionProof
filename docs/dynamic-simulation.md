@@ -16,6 +16,12 @@ down.
 Payload is added as a point mass at the end effector. Joint misalignment (tilt, offset) is
 applied to the model geometry of the variant.
 
+**Time step.** A light link between stiff gearboxes swings faster than 0.5 ms can follow. Before a run
+the modes of all rotors and links are worked out, with several joints along the whole path: an arm
+that passes through its straight pose is lightest there. The step is cut to suit and the result says
+so. As a last check the energy is balanced: links, rotors and springs may never hold more than they
+started with plus the work of the motors. A run that gains energy is reported as invalid.
+
 **Tasks:** point-to-point, joint reversal, static hold, repeated cycles, workspace sweep,
 frequency response. Motion between poses is a rest-to-rest quintic.
 
