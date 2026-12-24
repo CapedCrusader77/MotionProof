@@ -28,4 +28,5 @@ def test_metric_text() -> None:
     assert metric_text("travel_error_max", 12.3e-6) == "12.3 µm"
     assert metric_text("torque_rms_ratio", 1.18) == "118 %"
     assert metric_text("something_else", 0.25) == "0.25"
+    assert metric_text("max_fit_interference", -0.0) == "0 µm"
     assert metric_unit("ee_rotation_error_max") == (1e3, "mrad")

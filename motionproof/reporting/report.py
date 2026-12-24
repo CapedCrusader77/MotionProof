@@ -204,7 +204,7 @@ def to_markdown(rep: dict[str, Any]) -> str:
     for k, v in s["metrics"].items():
         factor, unit = metric_unit(k)
         lines.append(f"| {k} | {unit or '-'} | " + " | ".join(
-            f"{v[q] * factor:.5g}" for q in ("mean", "p05", "p50", "p95", "max")) + " |")
+            f"{v[q] * factor + 0.0:.5g}" for q in ("mean", "p05", "p50", "p95", "max")) + " |")
     if rep["sensitivity"]:
         sens = rep["sensitivity"]
         lines += ["", f"## Sensitivity of `{sens['metric']}`", "",

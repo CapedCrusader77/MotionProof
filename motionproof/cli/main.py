@@ -21,6 +21,7 @@ from rich.table import Table
 
 import motionproof
 from motionproof import services
+from motionproof.core.display import metric_text, metric_unit
 from motionproof.core.units import length_factor
 from motionproof.persistence.store import NotFound, Store
 
@@ -393,9 +394,10 @@ def model_simulate(
             console.print(f"[red]invalid simulation:[/red] {res.message}")
         elif res.message:
             console.print(f"[yellow]note:[/yellow] {res.message}")
-        table = Table("metric", "value")
+        table = Table("metric", "value", "unit")
         for k, v in sorted(res.metrics.items()):
-            table.add_row(k, f"{v:.6g}")
+            factor, unit = metric_unit(k)
+            table.add_row(k, f"{v * factor + 0.0:.6g}", unit)  # + 0.0: no "-0"
         console.print(table)
         if frf:
             bode = Table("frequency Hz", "gain", "gain dB", "phase deg", "distortion")
@@ -774,7 +776,8 @@ def _print_summary(summary: dict[str, Any]) -> None:
         iv = c.get("interval")
         frac = c.get("pass_fraction")
         table.add_row(
-            name, f"{c['metric']} {c['op']} {c['limit']:g}" if "metric" in c else "all",
+            name, f"{c['metric']} {c['op']} {metric_text(c['metric'], c['limit'])}"
+            if "metric" in c else "all",
             "-" if frac is None else f"{100 * frac:.1f}%",
             f"{100 * iv[0]:.1f}-{100 * iv[1]:.1f}% ({c['interval_method']})" if iv
             else c.get("note", "-"),
@@ -849,19 +852,26 @@ def experiment_analyse(experiment: str, metric: str, home: HomeOpt = None) -> No
 def experiment_compare(experiment: str, scenario_a: str, scenario_b: str,
                        home: HomeOpt = None) -> None:
     """Compare the inputs and metrics of two stored scenarios."""
+    from motionproof.tolerances.sampling import VariableSpace
+
     exp = _experiment(home, experiment)
     res = {r["id"]: r for r in exp.results()}
     for s in (scenario_a, scenario_b):
         if s not in res:
             fail(f"scenario {s!r} not found")
     a, b = res[scenario_a], res[scenario_b]
-    table = Table("quantity", scenario_a, scenario_b, "difference")
+    units = {v.name.removeprefix("op."): v.unit
+             for v in VariableSpace.from_model(exp.model().spec, exp.config.operating).variables}
+    table = Table("quantity", scenario_a, scenario_b, "difference", "unit")
     for section in ("values", "operating", "metrics"):
         for k in sorted(set(a[section]) | set(b[section])):
             va, vb = a[section].get(k), b[section].get(k)
             if va is None or vb is None or va == vb:
                 continue
-            table.add_row(f"{section[:-1]}:{k}", f"{va:.6g}", f"{vb:.6g}", f"{vb - va:+.3g}")
+            factor, unit = metric_unit(k) if section == "metrics" else (
+                1.0, units.get(k, ""))
+            table.add_row(f"{section[:-1]}:{k}", f"{va * factor:.6g}", f"{vb * factor:.6g}",
+                          f"{(vb - va) * factor:+.3g}", unit)
     console.print(table)
     console.print(f"{scenario_a}: {'passed' if a['passed'] else 'FAILED'}   "
                   f"{scenario_b}: {'passed' if b['passed'] else 'FAILED'}")
@@ -899,8 +909,8 @@ def optimise(experiment: str, metric: str, direction: str = "maximise",
                                     f"{p['done']} evaluations, best {p['best']}"))
     worst_case.save(res, exp.directory / "worst_case.json")
     console.print(f"{res['algorithm']}: {res['evaluations']} evaluations")
-    console.print(f"{metric}: nominal {res['nominal_value']:.6g} -> worst found "
-                  f"{res['confirmed_value']:.6g} (confirmed by fresh simulation: "
+    console.print(f"{metric}: nominal {metric_text(metric, res['nominal_value'])} -> worst found "
+                  f"{metric_text(metric, res['confirmed_value'])} (confirmed by fresh simulation: "
                   f"{res['confirmation_matches']})")
     console.print(f"violates a constraint: [bold]{res['is_failure']}[/bold]")
     console.print(res["note"])

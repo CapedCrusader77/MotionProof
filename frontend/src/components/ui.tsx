@@ -164,7 +164,7 @@ const UNITS: Record<string, [number, string]> = {
   ee_error: [1e3, "mm"], ee_rotation_error: [1e3, "mrad"], direction_error_ee: [1e3, "mm"], repeatability: [1e3, "mm"], radial_play: [1e6, "µm"],
   angle_error: [1e3, "mrad"], lost_motion: [1e3, "mrad"], backlash: [1e3, "mrad"], tracking_error: [1e3, "mrad"],
   transmission_deflection: [1e3, "mrad"], torque_utilisation: [100, "%"], torque_rms: [100, "%"],
-  motor_speed_ratio: [100, "%"], saturated_fraction: [100, "%"], min_mesh_backlash_mm: [1e3, "µm"],
+  motor_speed_ratio: [100, "%"], saturated_fraction: [100, "%"], min_mesh_backlash_mm: [1, "mm"],
   min_fit_clearance: [1e3, "µm"], max_fit_interference: [1e3, "µm"], output_velocity: [1, "rad/s"],
   output_acceleration: [1, "rad/s²"], task_duration: [1, "s"], settling_speed: [1e3, "mrad/s"],
   stepper_load_angle: [100, "%"], steps_lost: [1, "full steps"], end_stop_hits: [1, "hits"],
@@ -188,6 +188,6 @@ export function MetricNum(props: { metric: string; value: number; onChange: (v: 
   const [k] = metricUnit(props.metric);
   return <Num ariaLabel={props.ariaLabel} value={Number.isFinite(props.value) ? Number((props.value * k).toPrecision(10)) : NaN} onChange={(v) => props.onChange(v / k)} />;
 }
-const LABEL_PREFIX: [RegExp, string][] = [[/^ee_/, "end-effector "], [/_ee$/, " (end effector)"], [/^frf_/, "FRF "], [/^travel_error/, "position_error"], [/^travel_(backlash|lost_motion|tracking_error|deflection)/, "$1"]];
+const LABEL_PREFIX: [RegExp, string][] = [[/_mm$/, ""], [/^ee_/, "end-effector "], [/_ee$/, " (end effector)"], [/^frf_/, "FRF "], [/^travel_error/, "position_error"], [/^travel_(backlash|lost_motion|tracking_error|deflection)/, "$1"]];
 /** Human-readable metric name: underscores to spaces, a few abbreviations spelled out. */
 export const metricLabel = (key: string) => LABEL_PREFIX.reduce((k, [re, rep]) => k.replace(re, rep), key).replace(/_/g, " ");

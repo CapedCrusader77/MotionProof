@@ -23,7 +23,7 @@ METRIC_UNITS: dict[str, tuple[float, str]] = {
     "transmission_deflection": (1e3, "mrad"), "torque_utilisation": (100, "%"),
     "torque_rms": (100, "%"),
     "motor_speed_ratio": (100, "%"), "saturated_fraction": (100, "%"),
-    "min_mesh_backlash_mm": (1e3, "µm"),
+    "min_mesh_backlash_mm": (1, "mm"),
     "min_fit_clearance": (1e3, "µm"), "max_fit_interference": (1e3, "µm"),
     "output_velocity": (1, "rad/s"),
     "output_acceleration": (1, "rad/s²"), "task_duration": (1, "s"),
@@ -45,4 +45,4 @@ def metric_unit(metric: str) -> tuple[float, str]:
 def metric_text(metric: str, value: float, digits: int = 5) -> str:
     """``metric_text("ee_error_final", 0.0015)`` is ``"1.5 mm"``."""
     factor, unit = metric_unit(metric)
-    return f"{value * factor:.{digits}g}" + (f" {unit}" if unit else "")
+    return f"{value * factor + 0.0:.{digits}g}" + (f" {unit}" if unit else "")

@@ -85,8 +85,8 @@
 * A task that sends a joint past the end of its travel says so.
 * Limits are typed in the unit they are shown in (mm, mrad, um) instead of SI.
 * The base link of a URDF and other fixed geometry is drawn.
-* Reports and the explanation of a failure give metrics with their units, the same as on the screens
-  (`ee_error_final <= 1.5 mm` instead of `<= 0.0015`). CSV and JSON files stay in SI units.
+* Reports, the command line and the explanation of a failure give metrics with their units, the same as
+  on the screens (`ee_error_final <= 1.5 mm` instead of `<= 0.0015`). CSV and JSON stay in SI units.
 * Failure investigation showed the travel of a sliding joint in degrees.
 * An experiment that was running when the server stopped is marked *interrupted* and can be resumed; it
   used to say "running" for ever, with a Cancel button that failed. `motionproof experiment resume`
