@@ -347,8 +347,8 @@ export function InvestigationScreen() {
             <Panel title="Explanation (assembled from the numbers below)"><p>{r.explanation}</p><p className="small faint" style={{ marginTop: 6 }}>{r.evidence_note} {r.simulations_run} simulations.</p></Panel>
             <Panel title="Contribution ranking" flush>
               <table className="grid"><thead><tr><th>Parameter</th><th className="num">Value</th><th className="num">Reference</th><th className="num">Local effect</th><th className="num">Rerun at reference</th><th>Fixes?</th><th className="num">Association (KS p)</th></tr></thead><tbody>
-                {r.contributions.map((c: AnyJson) => <tr key={c.parameter}><td>{c.parameter}</td><td className="num">{fmt(c.value, 6)}</td><td className="num">{fmt(c.reference, 6)}</td>
-                  <td className="num">{signed(c.local_first_order_effect, 3)}</td>
+                {r.contributions.map((c: AnyJson) => <tr key={c.parameter}><td>{c.parameter}</td><td className="num">{fmt(c.value, 6)} {c.unit}</td><td className="num">{fmt(c.reference, 6)} {c.unit}</td>
+                  <td className="num">{signed(c.local_first_order_effect * metricUnit(r.metric)[0], 3)} {metricUnit(r.metric)[1]}</td>
                   <td className="num">{c.counterfactual ? `${metricFmt(r.metric, c.counterfactual.metric_after)} (${pct(c.counterfactual.relative_improvement, 0)} better)` : "invalid"}</td>
                   <td>{c.counterfactual?.fixes_failure ? <Badge kind="ok">yes</Badge> : <Badge>no</Badge>}</td>
                   <td className="num">{c.association ? fmt(c.association.p_value, 2) : "-"}</td></tr>)}</tbody></table>

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* **Security: update servers that several people use.** An uploaded robot file can no longer refer to
+  files outside the upload. A file can be included once, as in MuJoCo, and the server goes on answering
+  while it imports.
 * **Fixed: wrong results for imported URDF and MJCF robots.** What such a file says about actuation and
   collision used to act on the simulation, next to the drives defined here. Collision shapes, which
   overlap around the joints of most robots, pushed the links apart with tens of kN: a two-joint robot
@@ -17,6 +20,18 @@
   gearboxes made the simulation unstable. Calibration and the simulated rig read the joint that is
   measured. Traces hold every joint. **Rerun experiments on models with two or more drives.** With one
   drive, results are bit-identical.
+* **Fixed: runs that fell apart half-way.** With two or more joints the time step was judged at the poses
+  where a move stops. An arm that passes through its straight pose swings much faster there; such runs
+  ended as invalid, and a few as valid with nonsense in them. The whole path counts now, and an energy
+  balance rejects any solution that gains energy no motor supplied. **Rerun experiments on models with
+  two or more drives.**
+* Counterbalance springs on imported joints count in the start position, in friction and in the
+  quasi-static model.
+* A servo above its top speed can brake. The model gave it no torque at all there, so an axis without
+  friction coasted on for ever.
+* **Fixed: lost edits.** Edits of one model at the same time kept only the last (2 of 8 in a test), and a
+  reader could meet a half-written model file. Edits are now serialised, and files are replaced in one
+  step.
 * **Robots import as they are published** ([docs](docs/cad-import.md)). A URDF or MJCF file only worked
   when every mesh lay right beside it. Now a whole folder can be dropped: subfolders, `package://`
   paths, includes, missing or unreadable meshes, floating bases, impossible inertias. Of 16 robot files
@@ -26,40 +41,10 @@
   only two have to be precise. *Use the example robot arm* and `motionproof reference arm` give the file.
 * **Mimic joints and closed linkages** of a model file (its equality constraints) take part: the joints
   that nothing drives are placed where the linkage wants them, the drives carry their share of the load,
-  and the coupling is as rigid as the links. A linkage keeps to its side when it could fit together in two
-  ways, and a pose it does not reach is refused. Before, such a machine started torn apart, and MuJoCo's soft
-  default coupling added more than a millimetre of false error. The joint table and the workbench mark
-  joints that follow.
-* **Security: update servers that several people use.** An uploaded robot file can no longer refer to
-  files outside the upload. A file can be included once, as in MuJoCo, and the server goes on answering
-  while it imports.
-* `motionproof experiment resume` of an experiment whose last scenario was already stored records it as
-  completed.
-* **What a task asks of every joint** ([docs](docs/drive-sizing.md)): torque or force, speed and inertia
-  by inverse dynamics, the share of the motor's torque, continuous torque and speed that takes, and the
-  gear ratios with which the motor could do it. On the Mechanical model screen and as
-  `motionproof model loads`.
-* A new drive starts with values that can move its joint, taken from the limits in the robot file or from
-  the weight it carries, and marked as assumed. It used to be 1 N·m without a gearbox for every joint.
-  All free joints can be driven or held with one click; `motionproof model drives` does it on the
-  command line.
-* Workspace, Degradation and Model fidelity screens: a pose has a box for every joint, in degrees or
-  millimetres. They used to set the first joint only, and a workspace map of a six-axis robot could not
-  be started. A progression can act on any joint.
-* Failure investigation showed the travel of a sliding joint in degrees.
-* A robot file without features is no longer "blocked".
-* Tolerances screen, *For several joints*: one size of backlash, stiffness, friction, tilt, ... for the
-  drives of all joints you tick. A six-axis robot needed six forms. Angles can be given in mrad, arcmin
-  and arcsec.
-* New metrics `ee_rotation_error_final` and `ee_rotation_error_max` for machines with several drives:
-  the angle by which the tool points elsewhere. In the quasi-static model as well.
-* A run names the joints that are neither driven nor held.
-* A task that sends a joint past the end of its travel says so.
-* **Fixed: runs that fell apart half-way.** With two or more joints the time step was judged at the poses
-  where a move stops. An arm that passes through its straight pose swings much faster there; such runs
-  ended as invalid, and a few as valid with nonsense in them. The whole path counts now, and an energy
-  balance rejects any solution that gains energy no motor supplied. **Rerun experiments on models with
-  two or more drives.**
+  and the coupling is as rigid as the links. A linkage that fits together in two ways keeps to its side,
+  and a pose it cannot reach is refused. Before, such a machine started torn apart, and the soft
+  coupling that MuJoCo uses by default added more than a millimetre of false error. The joint table and
+  the workbench mark joints that follow.
 * **Linear axes** ([docs](docs/linear-axes.md)). A joint can slide on a screw, a belt or a rack:
   `gearbox.travel_per_rev` gives the lead, and positions, loads and metrics are in metres and newtons
   under names of their own (`travel_error_max`, `travel_lost_motion`, ...). Lead error, periodic error,
@@ -70,32 +55,48 @@
   dowel pins help.
 * New operating condition `temperature_change` (K): screws and belts that state a thermal expansion
   grow with it.
-* Tolerances screen: a tolerance can act on a drive parameter (backlash, stiffness, friction, lead error,
-  tilt, ...). Until now the web app could only warn that a tolerance "cannot influence simulation
-  results". The unit is checked against the parameter.
+* **What a task asks of every joint** ([docs](docs/drive-sizing.md)): torque or force, speed and inertia
+  by inverse dynamics, the share of the motor's torque, continuous torque and speed that takes, and the
+  gear ratios with which the motor could do it. On the Mechanical model screen and as
+  `motionproof model loads`.
+* A new drive starts with values that can move its joint, taken from the limits in the robot file or from
+  the weight it carries, and marked as assumed. It used to be 1 N·m without a gearbox for every joint.
+  All free joints can be driven or held with one click; `motionproof model drives` does it on the
+  command line.
 * Mechanical model screen: a table of all joints, each driven, held at a position or free, and the point
   whose error is reported. A second drive could not be added before, and the reported point of an
   imported robot was silently the origin of its first link. Tasks have a field for every joint.
 * Readiness names joints that nothing drives or holds, and is blocked when no drive moves the reported
   point, whose error would always be zero.
+* A robot file without features is no longer "blocked".
+* Tolerances screen, *For several joints*: one size of backlash, stiffness, friction, tilt, ... for the
+  drives of all joints you tick. A six-axis robot needed six forms. Angles can be given in mrad, arcmin
+  and arcsec.
+* Tolerances screen: a tolerance can act on a drive parameter (backlash, stiffness, friction, lead error,
+  tilt, ...). Until now the web app could only warn that a tolerance "cannot influence simulation
+  results". The unit is checked against the parameter.
+* Workspace, Degradation and Model fidelity screens: a pose has a box for every joint, in degrees or
+  millimetres. They used to set the first joint only, and a workspace map of a six-axis robot could not
+  be started. A progression can act on any joint.
+* New metrics `ee_rotation_error_final` and `ee_rotation_error_max` for machines with several drives:
+  the angle by which the tool points elsewhere. In the quasi-static model as well.
+* A run names the joints that are neither driven nor held.
+* A task that sends a joint past the end of its travel says so.
 * Limits are typed in the unit they are shown in (mm, mrad, um) instead of SI.
 * The base link of a URDF and other fixed geometry is drawn.
-* **Fixed: lost edits.** Edits of one model at the same time kept only the last (2 of 8 in a test), and a
-  reader could meet a half-written model file. Edits are now serialised, and files are replaced in one
-  step.
+* Reports and the explanation of a failure give metrics with their units, the same as on the screens
+  (`ee_error_final <= 1.5 mm` instead of `<= 0.0015`). CSV and JSON files stay in SI units.
+* Failure investigation showed the travel of a sliding joint in degrees.
 * An experiment that was running when the server stopped is marked *interrupted* and can be resumed; it
   used to say "running" for ever, with a Cancel button that failed. `motionproof experiment resume`
   does the same on the command line. Results are no longer rewritten on every start.
+* `motionproof experiment resume` of an experiment whose last scenario was already stored records it as
+  completed.
 * Deleting a project also removes its scans, batches and runs, and is refused while a job of it runs.
 * The simulation loop is 1.6 times faster, with the same bits as before.
-* A servo above its top speed can brake. The model gave it no torque at all there, so an axis without
-  friction coasted on for ever.
-* Counterbalance springs on imported joints count in the start position, in friction and in the
-  quasi-static model.
 * An infinite metric in one scenario no longer makes the whole analysis fail. Histograms show a limit
   that lies outside the data. Deleting an unknown tolerance is an error. Several layout defects on
   phones and on the Virtual assemblies, Worst case, Parts choice and Calibration screens.
-
 * From a STEP file to a moving joint ([docs](docs/step-to-motion.md)). A STEP import used to be
   geometry only. Now the Mechanical model screen (or `motionproof model mechanism`) asks which
   parts move, finds the shafts that sit in bores, and builds the dynamics from the solids: joint

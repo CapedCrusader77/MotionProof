@@ -230,6 +230,10 @@ def test_root_cause_identifies_the_deliberately_dominant_variable(
     assert top["counterfactual"]["improvement"] > 0
     assert top["association"]["p_value"] < 0.01
     assert "backlash_tol" in rc["explanation"] and "controlled rerun" in rc["explanation"]
+    # every number carries its unit
+    assert "against a limit of 2.65 mm" in rc["explanation"]
+    assert f"backlash_tol from {top['value']:.6g} {top['unit']} to its nominal" in rc["explanation"]
+    assert {c["parameter"]: c["unit"] for c in rc["contributions"]}["op.payload_mass"] == "kg"
     assert rc["simulations_run"] == 1 + 2 * 2 + 2
     passed = next(r for r in exp.results() if r["passed"])
     with pytest.raises(ValueError, match="passed"):
