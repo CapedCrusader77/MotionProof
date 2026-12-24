@@ -21,10 +21,16 @@ As a last check the energy is balanced: links, rotors and springs may never hold
 with plus the work of the motors. A run that gains energy is reported as invalid.
 
 **Joints that follow others.** Mimic joints of a URDF and the equality constraints of an MJCF file (a
-coupled joint, a closed linkage) are solved with the drives: the passive joints are placed where the constraints want them,
-the coupling is as rigid as the links, and the drives carry the whole linkage. From the pose of the file
-the linkage is followed in small steps, so it keeps to the side on which it was drawn. A pose that it
-does not reach makes the run invalid.
+coupled joint, a closed linkage) are solved with the drives: the passive joints are placed where the
+constraints want them, the coupling is as rigid as the links, and the drives carry the whole linkage.
+From the pose of the file the linkage is followed in small steps, so it keeps to the side on which it was
+drawn. Where it could fold either way (a parallelogram lying flat) it goes straight on, and the run
+says so. A pose that it does not reach makes the run invalid.
+
+A planar loop of hinges is over-constrained: if one axis is tilted, or rounded in the file, a gap across
+the plane remains that no joint can close. In a machine, play and bending take it up. Here the pins give
+way in exactly those directions, up to 1 mm or 1 mrad; the drives feel nothing of it. How much force it
+takes to press such a linkage together is not computed.
 
 **Tasks:** point-to-point, joint reversal, static hold, repeated cycles, workspace sweep,
 frequency response. Motion between poses is a rest-to-rest quintic.

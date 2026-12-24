@@ -33,7 +33,7 @@ Progress = Callable[[dict[str, Any]], None] | None
 
 
 class _M(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 def _model_ref(model: MechanicalModel) -> dict[str, Any]:
@@ -410,7 +410,10 @@ def workspace_run(store: Store, req: WorkspaceRequest) -> dict[str, Any]:
     out["verification"] = []
     for c in picks:
         pose = {k: v for k, v in c["pose"].items() if k in driven}
-        v = verify_pose(model, pose, rows[: min(len(rows), 20)], req.payload_mass)
+        try:
+            v = verify_pose(model, pose, rows[: min(len(rows), 20)], req.payload_mass)
+        except ValueError as exc:  # the rest of the map stands
+            v = {"skipped": str(exc)}
         out["verification"].append(v | {"pose": c["pose"], "map_error_rms": c["error_rms"]})
     if req.verify_poses and not picks:
         out["verification_note"] = ("no pose can be checked at Level 2: every pose moves a held "

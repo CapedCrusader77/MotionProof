@@ -61,6 +61,14 @@ def test_openapi_lists_routes(client: TestClient) -> None:
     assert len(_routes(client)) > 50
 
 
+def test_infinity_is_refused(client: TestClient) -> None:
+    """JSON has no infinity, but Python reads and writes one."""
+    for number in ("Infinity", "NaN"):
+        r = client.post("/api/v1/models/none/pose", content=f'{{"pose": {{"j": {number}}}}}',
+                        headers={"content-type": "application/json"})
+        assert r.status_code == 422 and "not JSON compliant" in r.text
+
+
 def test_no_route_crashes_on_bad_input(client: TestClient) -> None:
     failures = []
     for method, path, _ in _routes(client):

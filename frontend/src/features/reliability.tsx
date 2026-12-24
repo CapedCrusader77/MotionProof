@@ -182,7 +182,7 @@ export function WorkspaceScreen() {
                 </ScatterChart>
               </ResponsiveContainer>
               <p className="small muted">Colour: {metricKey === "within_tolerance" ? "green = more likely within tolerance" : "green = smaller"} ({fmt(lo * (metricKey.startsWith("error") ? 1000 : 1), 3)} to {fmt(hi * (metricKey.startsWith("error") ? 1000 : 1), 3)}{metricKey.startsWith("error") ? " mm" : ""}).
-                Grey: outside the joint range. Black outline: near singular. {r.collision}. Click a pose.</p>
+                Grey: outside the joint range. Black outline: near singular. {r.collision}.{(r.beyond_linkage ?? 0) > 0 && ` ${r.beyond_linkage} poses that the linkage does not reach are left out.`} Click a pose.</p>
             </Panel>
             <div className="grid2">
               <Panel title="Selected pose">{!cell ? <Empty title="Click a pose on the map" /> : (
@@ -190,7 +190,7 @@ export function WorkspaceScreen() {
                   <dt>Reachable</dt><dd>{String(cell.reachable)}</dd>{cell.reachable && <><dt>Samples</dt><dd>{cell.samples}</dd><dt>Mean error</dt><dd>{fmt(cell.error_mean * 1000)} mm</dd>
                   <dt>RMS / max</dt><dd>{fmt(cell.error_rms * 1000)} / {fmt(cell.error_max * 1000)} mm</dd>
                   {cell.within_tolerance !== undefined && <><dt>Within tolerance</dt><dd>{pct(cell.within_tolerance)}{cell.interval ? ` (${pct(cell.interval[0])}–${pct(cell.interval[1])})` : " (no interval)"}</dd></>}
-                  <dt>Manipulability</dt><dd>{fmt(cell.manipulability, 3)}</dd></>}</dl>)}</Panel>
+                  <dt>Manipulability</dt><dd>{fmt(cell.manipulability, 3)}</dd></>}{cell.note && <><dt>Note</dt><dd>{cell.note as string}</dd></>}</dl>)}</Panel>
               <Panel title="Level 2 check of the worst poses" flush>{r.verification.length === 0 ? <Empty title="No poses verified">{r.verification_note}</Empty> : (
                 <table className="grid"><thead><tr><th>Pose</th><th className="num">Map RMS</th><th className="num">Level 2 RMS</th></tr></thead><tbody>
                   {r.verification.map((v: AnyJson, i: number) => <tr key={i}><td className="mono small wrap">{Object.entries(v.pose).map(([k, x]) => `${k} ${shownAt(k, x as number)}`).join(", ")}</td>

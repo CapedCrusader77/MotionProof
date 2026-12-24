@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from motionproof import services
 from motionproof.fidelity.static import static_pose
@@ -18,6 +19,7 @@ from motionproof.model import MechanicalModel
 from motionproof.simulation.couplings import CouplingError
 from motionproof.simulation.tasks import PointToPoint, StaticHold
 from motionproof.transmissions.sizing import requirements, suggest_drive, undriven
+from motionproof.workspace.maps import reliability_map, verify_pose
 from tests.physics.test_linear_axis import drive as slide_drive
 from tests.physics.test_two_joints import RATIO, STIFFNESS, G, _drive
 
@@ -256,3 +258,115 @@ def test_the_light_half_of_a_coupling_does_not_cut_the_step(tmp_path: Path) -> N
     r = m.simulate(StaticHold(pose={"j": 0.3, "o": 0.0}, duration=0.2))
     assert r.valid and r.message == ""
     assert r.metrics["angle_error_final"] == pytest.approx(2 * G * 0.2 / STIFFNESS, rel=0.02)
+
+
+def place(angle: float) -> list[float]:
+    """Of the reported point of the four-bar."""
+    return [0.3 - 0.2 * math.sin(angle), 0.0, 0.2 * math.cos(angle)]
+
+
+def test_a_linkage_goes_straight_on_through_a_change_point(tmp_path: Path) -> None:
+    """A parallelogram folds flat at 90 degrees and could go on crossed. The place of a pose must not
+    depend on which poses were asked for before: 0.7 rad came out 0.2 m off after 2 rad."""
+    m = cases(tmp_path)[1][0]
+    for q in (0.7, 2.0, 0.7, math.pi / 2, math.pi / 2 - 1e-4, 2.5, 0.7):
+        assert m.engine.reference_ee({"j": q}) == pytest.approx(place(q), abs=1e-7)
+    for grid in ([0.2, 0.7, 2.0], [2.0, 0.2, 0.7]):
+        for cell in reliability_map(m, {"j": grid}, [{}])["cells"]:
+            assert cell["position"] == pytest.approx(place(cell["pose"]["j"]), abs=1e-7)
+    r = m.simulate(PointToPoint(start={"j": 0.0}, target={"j": 2.5}, duration=0.6))
+    assert r.valid and r.metrics["ee_error_final"] < 3e-4
+    assert "passes a change point near j = 1.6" in r.message
+    assert m.simulate(StaticHold(pose={"j": 0.7}, duration=0.05)).message == ""
+
+
+@pytest.mark.parametrize("tilt", [1e-5, 1e-3, 5e-3])
+def test_a_tilted_axis_does_not_jam_a_planar_linkage(tmp_path: Path, tilt: float) -> None:
+    """No joint can close the gap that a tilt leaves across the plane; play and bending do. The
+    motor feels nothing of it, and the point moves aside by the tilt times its height: a rigid loop
+    needed six times the torque at 0.1 mrad, and gave no result at all at 1 mrad."""
+    m = cases(tmp_path)[1][0]
+    made = m.nominal_variant()
+    made.joints["j"].tilt_x = tilt
+    for task in (StaticHold(pose={"j": 0.7}, duration=0.3),
+                 PointToPoint(start={"j": -0.7}, target={"j": 0.9}, duration=0.5)):
+        right, r = m.simulate(task), m.engine.run(made, task)
+        assert r.valid and r.message == ""
+        assert r.metrics["torque_utilisation_peak"] == pytest.approx(
+            right.metrics["torque_utilisation_peak"], rel=0.01)
+        angle = 0.7 if isinstance(task, StaticHold) else 0.9
+        moved = math.hypot(right.metrics["ee_error_final"], tilt * 0.2 * math.cos(angle))
+        assert r.metrics["ee_error_final"] == pytest.approx(moved, rel=0.03)
+        level1 = static_pose(m, made, {"j": angle})["metrics"]["ee_error_final"]
+        assert r.metrics["ee_error_final"] == pytest.approx(level1, abs=5e-7)
+
+
+def test_axes_rounded_in_the_file(tmp_path: Path) -> None:
+    """They are not joints that work against each other."""
+    m = machine(tmp_path, FOUR_BAR.replace('name="q" axis="0 -1 0"', 'name="q" axis="1e-5 -1 0"'),
+                "coupler", [0.3, 0, 0])
+    r = m.simulate(StaticHold(pose={"j": 0.7}, duration=0.3))
+    assert r.valid and r.message == ""
+    assert r.metrics["ee_error_final"] == pytest.approx(
+        G * math.sin(0.7) * 0.2 / STIFFNESS * 0.2, rel=0.01)
+
+
+def test_a_linkage_drawn_flat_on_a_driven_arm(tmp_path: Path) -> None:
+    """At the pose of the file one motion more is free than everywhere else."""
+    xml = """<mujoco><compiler angle="radian"/><worldbody>
+<body name="arm"><joint name="s" axis="0 -1 0"/>
+ <inertial pos="0.2 0 0" mass="2" diaginertia="0.01 0.01 0.01"/>
+ <body name="crank" pos="0.4 0 0"><joint name="j" axis="0 -1 0"/>
+  <inertial pos="0.1 0 0" mass="0.4" diaginertia="1e-3 1e-3 1e-3"/>
+  <body name="coupler" pos="0.2 0 0"><joint name="p" axis="0 -1 0"/>
+   <inertial pos="0.15 0 0" mass="0.6" diaginertia="1e-3 1e-3 1e-3"/></body></body>
+ <body name="rocker" pos="0.7 0 0"><joint name="q" axis="0 -1 0"/>
+  <inertial pos="0.1 0 0" mass="0.4" diaginertia="1e-3 1e-3 1e-3"/></body></body></worldbody>
+<equality><connect body1="coupler" body2="rocker" anchor="0.3 0 0"/></equality></mujoco>"""
+    m = machine(tmp_path, xml, "coupler", [0.3, 0, 0]).with_drives({"s": _drive(), "j": _drive()})
+    pose = {"s": 0.1, "j": 0.5}
+    r = m.simulate(StaticHold(pose=pose, duration=0.3))
+    assert r.valid and r.message == ""
+    level1 = static_pose(m, m.nominal_variant(), pose)["metrics"]
+    assert r.metrics["ee_error_final"] == pytest.approx(level1["ee_error_final"], rel=0.01)
+
+
+def test_a_light_linkage_with_one_drive_gets_its_step_along_the_way(tmp_path: Path) -> None:
+    """At 0 the piston stands still for a moment and only a light crank and rod are left. A move that
+    starts elsewhere was given a time step for the heavy piston and fell apart on the way."""
+    xml = SLIDER_CRANK.replace('mass="0.2" diaginertia', 'mass="0.02" diaginertia').replace(
+        f'mass="{ROD}" diaginertia="2e-4 2e-4 2e-4"', 'mass="0.005" diaginertia="2e-6 2e-6 2e-6"')
+    m = machine(tmp_path, xml, "piston", [0, 0, 0])
+    r = m.simulate(PointToPoint(start={"j": 0.6}, target={"j": -0.6}, duration=0.2))
+    assert r.valid and "time step cut" in r.message
+    level1 = static_pose(m, m.nominal_variant(), {"j": -0.6})["metrics"]["ee_error_final"]
+    assert r.metrics["ee_error_final"] == pytest.approx(level1, rel=0.02)
+
+
+def test_far_and_impossible_poses(tmp_path: Path) -> None:
+    pair, bar = (m for m, *_ in cases(tmp_path))
+    # a mimic joint has one place only, however far away
+    joints = {j["name"]: j["value"] for j in pair.body_poses({"j": 1e7})["joints"]}
+    assert joints["k"] == pytest.approx(-1e7)
+    with pytest.raises(CouplingError, match="too many turns away"):
+        bar.engine.reference_ee({"j": 1e7})
+    with pytest.raises(ValidationError, match="finite"):
+        StaticHold(pose={"j": math.inf})
+
+
+def test_a_map_counts_the_variants_that_do_not_get_there(tmp_path: Path,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    m = cases(tmp_path)[1][0]
+    calls = iter([None, CouplingError("does not reach"), None])
+
+    def some(*args: object) -> dict[str, object]:
+        if error := next(calls):
+            raise error
+        return {"metrics": {"ee_error_final": 1e-4}}
+
+    monkeypatch.setattr("motionproof.workspace.maps.static_pose", some)
+    cell = reliability_map(m, {"j": [0.5]}, [{}, {}, {}], position_tolerance=1e-3)["cells"][0]
+    assert cell["samples"] == 2 and cell["not_reached"] == 1
+    assert cell["within_tolerance"] == pytest.approx(2 / 3)
+    with pytest.raises(ValueError, match="no variant gives a valid simulation.*too many turns"):
+        verify_pose(m, {"j": 1e7}, [{}])

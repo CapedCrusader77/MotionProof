@@ -13,7 +13,7 @@ Pose = dict[str, float]
 
 
 class _Task(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     payload_mass: float = Field(default=0.0, ge=0, description="kg at the end effector")
     pre_settle: float = Field(default=0.25, ge=0, description="s held at the start pose")
 

@@ -42,7 +42,8 @@
 * **Mimic joints and closed linkages** of a model file (its equality constraints) take part: the joints
   that nothing drives are placed where the linkage wants them, the drives carry their share of the load,
   and the coupling is as rigid as the links. A linkage that fits together in two ways keeps to its side,
-  and a pose it cannot reach is refused. Before, such a machine started torn apart, and the soft
+  and a pose it cannot reach is refused; at a change point it goes straight on, and the run says so. A
+  tilted axis does not jam a planar linkage: the pins give way across the plane. Before, such a machine started torn apart, and the soft
   coupling that MuJoCo uses by default added more than a millimetre of false error. The joint table and
   the workbench mark joints that follow.
 * **Linear axes** ([docs](docs/linear-axes.md)). A joint can slide on a screw, a belt or a rack:

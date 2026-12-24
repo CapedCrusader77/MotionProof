@@ -82,6 +82,9 @@ MAX_REFINEMENT = 100
 # Share of its energy that a run may gain without a motor. Of all runs of the test suite none gains
 # more than 0.001; a solution that came loose gains many times what it had.
 ENERGY_GAIN = 0.05
+# Impedance of the couplings of an over-constrained linkage (others: 0.999, see Couplings.give).
+# Costs 0.1 um; at 0.999 a linkage tilted by 5 mrad needed twice the torque it should.
+GIVING = 0.97
 PATH_POSES = 17  # poses per move at which the modes of several joints in series are worked out
 JOINT_TRACE = ("q_cmd", "q_motor", "q_out", "w_out", "acc_out", "tau_motor", "tau_out",
                "tau_available", "tracking_error")
@@ -454,8 +457,7 @@ class Engine:
         self._ref_data = mujoco.MjData(model)
         self.given = [int(model.jnt_dofadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j)])
                       for j in [*self.driven, *spec.held_joints]]
-        rigid = machine(model, spec)
-        self._ref_couplings = Couplings(rigid, self.given)
+        self._rigid = rigid = machine(model, spec)
         own = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j)
                for j in [*self.driven, *spec.held_joints]]
         self.loose, self.fighting = loose_joints(rigid, own), fighting(rigid, own)
@@ -471,14 +473,19 @@ class Engine:
         """End-effector position of the nominal design at a commanded pose."""
         return self.reference_tool(pose)[0]
 
-    def reference_tool(self, pose: dict[str, float]) -> tuple[np.ndarray, np.ndarray]:
-        """Position and rotation matrix of the nominal end effector at a commanded pose."""
+    def reference_tool(self, pose: dict[str, float], couplings: Couplings | None = None
+                       ) -> tuple[np.ndarray, np.ndarray]:
+        """Position and rotation matrix of the nominal end effector at a commanded pose.
+
+        ``couplings`` that are on their way somewhere go on from where they are; otherwise a
+        linkage gets there from the pose of the file.
+        """
         d = self._ref_data
         mujoco.mj_resetData(self.nominal, d)
         for name, value in {**self.spec.held_joints, **pose}.items():
             jid = mujoco.mj_name2id(self.nominal, mujoco.mjtObj.mjOBJ_JOINT, name)
             d.qpos[self.nominal.jnt_qposadr[jid]] = value
-        self._ref_couplings.close(d)
+        (couplings or Couplings(self._rigid, self.given)).close(d)
         mujoco.mj_kinematics(self.nominal, d)
         return self._ee(d).copy(), d.xmat[self.ee_body].reshape(3, 3).copy()
 
@@ -564,6 +571,27 @@ class Engine:
                                f"its travel at {end:.4g} {unit}, which holds it back")
         return out
 
+    def _along(self, model: mujoco.MjModel, plan: Plan) -> Couplings:
+        """The linkages of ``model`` after they went through the poses of ``plan``."""
+        couplings, data = Couplings(model, self.given), mujoco.MjData(model)
+        for pose in plan.poses:
+            for name, value in {**self.spec.held_joints,
+                                **dict(zip(self.driven, pose, strict=True))}.items():
+                jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+                data.qpos[model.jnt_qposadr[jid]] = value
+            couplings.close(data)
+        return couplings
+
+    def _change_points(self, plan: Plan) -> list[str]:
+        """Places on the way where a linkage can fold either way."""
+        passed = self._along(self._rigid, plan).passed
+        if not passed:
+            return []
+        where = ", ".join(f"{k} = {v:.3g}" for k, v in passed[0].items()
+                          if k not in self.spec.held_joints)
+        return [f"the linkage passes a change point near {where}, where it can fold either way: "
+                "the reference is the linkage that goes straight on"]
+
     # ------------------------------------------------------------------ simulation
 
     def run(self, variant: Variant, task: _Task, keep_trace: bool = False,
@@ -607,7 +635,7 @@ class Engine:
                 mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, n)])))
             for n in self.driven
         ]
-        if len(drives) > 1:
+        if len(drives) > 1 or couplings.active:
             self._couple(model, plan, drives)
         return model, data, drives
 
@@ -628,11 +656,7 @@ class Engine:
         dofs = [i for i in range(nv) if i not in held]
         size, at = n + len(dofs), [n + dofs.index(d.dadr) for d in drives]
         if couplings.active:  # independent motions: one per drive, and what is left to swing
-            probe = mujoco.MjData(model)
-            probe.qpos[:] = couplings.known
-            mujoco.mj_fwdPosition(model, probe)
-            swinging = couplings.swings(probe).shape[1]
-            size, at = 2 * n + swinging, [n + i for i in range(n)]
+            size, at = 2 * n + len(couplings.free), [n + i for i in range(n)]
         spring, damper = np.zeros((2, size, size))
         for i, d in enumerate(drives):
             pair = np.ix_((i, at[i]), (i, at[i]))
@@ -656,10 +680,12 @@ class Engine:
                 if not couplings.active:
                     out[k, n:, n:] = full[np.ix_(dofs, dofs)]
                     continue
-                ways = np.zeros((nv, size - n))
-                ways[:, :n] = np.stack([couplings.ride(data, d.dadr) for d in drives], axis=1)
-                ways[:, n:] = couplings.swings(data)[:, :swinging]
-                out[k, n:, n:] = ways.T @ full @ ways
+                ways = np.hstack([*(couplings.ride(data, d.dadr)[:, None] for d in drives),
+                                  couplings.swings(data)])
+                # how many swing depends on the pose; the places left over swing at no speed
+                used = n + ways.shape[1]
+                out[k, n:, n:] = np.eye(size - n)
+                out[k, n:used, n:used] = ways.T @ full @ ways
             return out
 
         def fastest(matrix: np.ndarray, masses: np.ndarray) -> np.ndarray:
@@ -714,6 +740,13 @@ class Engine:
         q0, _ = plan.command(0.0)
         couplings = Couplings(model, self.given)
         coupled = couplings.active
+        nominal = Couplings(self._rigid, self.given)
+        gives = False
+        if coupled:
+            notes += self._change_points(plan)
+            gives = not self.fighting and self._along(model, plan).strain > 1e-9
+        if gives:
+            model.eq_solimp[:, :2] = GIVING
         # start in static equilibrium: the load rests on one flank of the dead band
         for d, q in zip(drives, q0, strict=True):
             d.th_r = q
@@ -727,6 +760,9 @@ class Engine:
                 data.qpos[d.qadr] = d.th_r + d.te(d.th_r) + d.jv.zero_offset - gap
                 if coupled:
                     couplings.close(data)
+        if gives:
+            mujoco.mj_fwdPosition(model, data)
+            couplings.give(data)
 
         n_steps = int(math.ceil(plan.duration / dt))
         stride = max(1, n_steps // max(trace_points, 1))
@@ -934,7 +970,8 @@ class Engine:
                     if d.stepper:
                         col.setdefault("load_angle", []).append(d.last_load_angle)
             if keep_trace and step % stride == 0:
-                ref = self.reference_ee(dict(zip(self.driven, q_cmd, strict=True)))
+                ref = self.reference_tool(
+                    dict(zip(self.driven, q_cmd, strict=True)), nominal)[0]
                 trace["t"].append(t)
                 trace["ee_error"].append(float(np.linalg.norm(self._ee(data) - ref)))
 
@@ -942,7 +979,7 @@ class Engine:
                 label = marks[mark_idx][1]
                 pose = dict(zip(self.driven, q_cmd, strict=True))
                 ee = self._ee(data)
-                ref, straight = self.reference_tool(pose)
+                ref, straight = self.reference_tool(pose, nominal)
                 measurements.append({
                     "label": label, "time": t,
                     "commanded": pose,
@@ -964,6 +1001,8 @@ class Engine:
                 mark_idx += 1
 
             mj_step(model, data)
+            if gives:
+                couplings.give(data)
             if step % audit.every == 0:
                 audit.look()
             for d in drives:
