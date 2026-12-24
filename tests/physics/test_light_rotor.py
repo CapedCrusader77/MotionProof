@@ -8,6 +8,7 @@ there; so did the first drive added to a small imported mechanism.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -67,6 +68,35 @@ def test_the_step_is_cut_for_a_fast_rotor_and_said_so(tmp_path: Path) -> None:
     assert make(tmp_path).simulate(task, keep_trace=False).message == ""
     stiff = make(tmp_path, ratio=1.0, peak=40.0, stiffness=1e9).simulate(task, keep_trace=False)
     assert not stiff.valid and "Check the rotor inertia" in stiff.message
+
+
+@pytest.mark.parametrize("payload", [0.5, 1.0, 2.0])
+def test_a_solution_that_comes_loose_is_done_again_with_a_finer_step(
+        reference_model: MechanicalModel, payload: float) -> None:
+    """A stiff gearbox holding a heavy load: the spring step is below the limit, and the solution
+    came loose all the same. Done again, the torque in the spring (settled angle error times
+    stiffness) is the load, give or take what friction can hold: fc + (1 - eta) * load."""
+    joint = next(iter(reference_model.spec.drives))
+    task = StaticHold(pose={joint: 0.0}, duration=0.3, payload_mass=payload)
+
+    def held(factor: float, **changes: float) -> tuple[float, str]:
+        variant = reference_model.variant({})
+        jv = variant.joints[joint]
+        variant.joints[joint] = replace(jv, backlash=0.0, stiffness=jv.stiffness * factor,
+                                        **changes)
+        res = reference_model.engine.run(variant, task)
+        assert res.valid, res.message
+        return res.measurements[-1]["angle_error"][joint] * jv.stiffness * factor, res.message
+
+    load, _ = held(1.0, friction=0.0, efficiency=1.0)
+    assert load > payload * G * 0.3  # the tool is more than 0.3 m out
+    jv = reference_model.variant({}).joints[joint]
+    band = jv.friction + (1.0 - jv.efficiency) * load
+    for factor in (30.0, 100.0):
+        torque, said = held(factor)
+        assert "time step cut" in said
+        assert abs(torque - load) <= band * 1.01
+    assert "came loose" in held(30.0)[1]
 
 
 def test_ordinary_drives_are_integrated_as_before(tmp_path: Path,

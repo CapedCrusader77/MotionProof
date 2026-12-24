@@ -79,6 +79,11 @@ STEP_TARGET = 0.75
 SLIDE_SPRING_STEP = 0.7
 SLIDE_DAMPER_STEP = 1.3
 MAX_REFINEMENT = 100
+# These limits hold for the motion of rotor against link. Under a heavy load that friction holds
+# still, the solution comes loose from a spring step of 0.97 on (map of 896 runs: stiffness,
+# damping ratio 0.02 to 0.6, payload up to 1 kg on a 0.3 kg arm). Such a run is found out by its
+# energy or by MuJoCo, and is then done again with a step this many times finer.
+SECOND_TRY = 5
 # Share of its energy that a run may gain without a motor. Of all runs of the test suite none gains
 # more than 0.001; a solution that came loose gains many times what it had.
 ENERGY_GAIN = 0.05
@@ -118,6 +123,7 @@ class SimResult:
     message: str = ""
     joints: dict[str, str] = field(default_factory=dict)  # driven joints: revolute | prismatic
     focus: str = ""  # the joint whose columns the trace shows first
+    loose: bool = False  # the numerical solution diverged; a finer time step may hold it
 
     def to_dict(self, with_trace: bool = True) -> dict[str, Any]:
         d: dict[str, Any] = {"valid": self.valid, "metrics": self.metrics,
@@ -642,7 +648,12 @@ class Engine:
             trace_points = int(min(6000, max(MAX_TRACE, 25 * plan.sines[-1].freq
                                               * plan.duration)))
         try:
-            return self._run(variant, plan, task.payload_mass, keep_trace, trace_points)
+            res = self._run(variant, plan, task.payload_mass, keep_trace, trace_points)
+            if res.loose:
+                again = self._run(variant, plan, task.payload_mass, keep_trace, trace_points,
+                                  SECOND_TRY)
+                res = again if again.valid else res
+            return res
         except (FloatingPointError, mujoco.FatalError, CouplingError) as exc:
             return SimResult(False, {}, [], message="; ".join(
                 [*self._swinging(self.nominal), f"simulation aborted: {exc}"]))
@@ -762,23 +773,26 @@ class Engine:
                 worst.damper_step = max(worst.damper_step, top * dt)
 
     def _run(self, variant: Variant, plan: Plan, payload: float, keep_trace: bool,
-             trace_points: int = MAX_TRACE) -> SimResult:
+             trace_points: int = MAX_TRACE, finer: int = 1) -> SimResult:
         model, data, drives = self._start(variant, plan, payload, 1)
         notes = self._swinging(model) + self._beyond_travel(model, plan)
         fastest = max(drives, key=lambda d: d.refinement())
-        refine = fastest.refinement()
+        refine = fastest.refinement() * finer
         if refine > 1:
             step = self.spec.simulation.timestep / refine
             why = (f"the rotor and the link of {fastest.name!r} swing on the gearbox stiffness "
                    "faster than the time step can follow")
-            if refine > MAX_REFINEMENT:
+            if fastest.refinement() > MAX_REFINEMENT:
                 return SimResult(False, {}, [], message=(
                     f"{why}: it would take a step of {step:.2g} s. Check the rotor inertia, gear "
                     "ratio, stiffness and damping ratio, and the link: its inertia as this joint "
                     f"sees it is {fastest.link_inertia:.2g} "
                     f"{'kg' if fastest.slides else 'kg m2'}"))
             model, data, drives = self._start(variant, plan, payload, refine)
-            if fastest.mode_step > STEP_LIMIT:
+            if finer > 1:
+                notes.append(f"time step cut to {step:.3g} s: the solution came loose at "
+                             f"{step * finer:.3g} s")
+            elif fastest.mode_step > STEP_LIMIT:
                 notes.append(f"time step cut to {step:.3g} s: {why}")
         dt = float(model.opt.timestep)
         q0, _ = plan.command(0.0)
@@ -1055,16 +1069,17 @@ class Engine:
                     d.max_acc = size
                 if not (isfinite(float(qpos[d.qadr])) and isfinite(d.th_r)):
                     return SimResult(False, {}, measurements, _joined_trace(trace, drives, focus),
-                                     f"non-finite state of {d.name!r} at t = {t:.4f} s")
+                                     f"non-finite state of {d.name!r} at t = {t:.4f} s",
+                                     loose=True)
         trace = _joined_trace(trace, drives, focus)
         if data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number:
             return SimResult(False, {}, measurements, trace, "; ".join(
-                [*notes, "MuJoCo reported unstable qacc"]))
+                [*notes, "MuJoCo reported unstable qacc"]), loose=True)
 
         if audit.gained() > ENERGY_GAIN:
             return SimResult(False, {}, measurements, trace, "; ".join([*notes, (
                 "the numerical solution came loose: the machine gained energy that no motor "
-                "supplied. Reduce the time step or the stiffness of the gearboxes")]))
+                "supplied. Reduce the time step or the stiffness of the gearboxes")]), loose=True)
         steps = n_steps + 1
         metrics = self._metrics(variant, measurements, focus, drives)
         # with several motors these are the values of the one that is worst off
