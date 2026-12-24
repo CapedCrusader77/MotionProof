@@ -110,14 +110,17 @@ def main() -> None:
             f"{SAMPLES} virtual arms (Monte Carlo, seed 11), every backlash uniform between zero "
             f"and {1e3 * STANDARD:g} mrad in a standard gearbox, {1e3 * PRECISE:g} mrad in a "
             "precise one.", "",
-            "| Shopping list | Precise gearboxes | Passes | 95 % interval | Tool error, median | "
-            "95th percentile |", "|---|---:|---:|---:|---:|---:|"]
+            "| Shopping list | Precise gearboxes | Passes | 95 % interval | Tool position, median "
+            "| 95th percentile | Tool direction, 95th percentile |",
+            "|---|---:|---:|---:|---:|---:|---:|"]
     for name, precise in DESIGNS.items():
         s = found[name]["summary"]
         c, m = s["all_constraints"], s["metrics"]["ee_error_final"]
+        turned = s["metrics"]["ee_rotation_error_final"]["p95"]
         out.append(f"| {name} | {len(precise)} | {100 * c['pass_fraction']:.1f} % | "
                    f"{100 * c['interval'][0]:.1f} to {100 * c['interval'][1]:.1f} % | "
-                   f"{1e3 * m['p50']:.2f} mm | {1e3 * m['p95']:.2f} mm |")
+                   f"{1e3 * m['p50']:.2f} mm | {1e3 * m['p95']:.2f} mm | "
+                   f"{1e3 * turned:.2f} mrad |")
     out += ["", "What drives the tool error with six standard gearboxes (Spearman rank "
             "correlation):", "", "| Backlash of | rho |", "|---|---:|"]
     out += [f"| {d['parameter'].removesuffix('_backlash')} | {d['rho']:+.2f} |"
@@ -126,8 +129,9 @@ def main() -> None:
         "Shoulder and elbow carry the weight. Their teeth always rest on the same side of the gap, "
         "so half of their backlash adds straight to the sag. The base turns about a vertical axis: "
         "its backlash moves the tool sideways, at a right angle to the sag, and counts for little. "
-        "The three wrist gearboxes sit close to the tool and matter little for its position; they "
-        "would matter for its direction.")]
+        "The three wrist gearboxes sit close to the tool and matter little for its position. For "
+        "its direction they count as much as the others: where that matters, they are the next to "
+        "replace.")]
     (HERE / "results.md").write_text("\n".join([*out, ""]), encoding="utf-8")
     print("\n".join(out))
 

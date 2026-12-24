@@ -37,7 +37,8 @@ from motionproof.tolerances.sampling import SamplingMethod, VariableSpace
 RESULT_TOLERANCE = 1e-9
 
 FAILURE_CATEGORY = {
-    "ee_error": "positioning", "angle_error": "positioning", "repeatability": "positioning",
+    "ee_error": "positioning", "ee_rotation": "positioning", "angle_error": "positioning",
+    "repeatability": "positioning",
     "direction_error": "positioning", "tracking_error": "trajectory",
     "lost_motion": "backlash", "backlash": "backlash", "transmission": "transmission",
     "torque": "torque_overload", "saturated": "torque_overload", "motor_speed": "velocity",

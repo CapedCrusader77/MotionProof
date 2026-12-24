@@ -26,8 +26,12 @@
   only two have to be precise.
 * **Mimic joints and closed linkages** of a model file (its equality constraints) take part: the joints
   that nothing drives are placed where the linkage wants them, the drives carry their share of the load,
-  and the coupling is as rigid as the links. Before, such a machine started torn apart, and MuJoCo's soft
+  and the coupling is as rigid as the links. A linkage keeps to its side when it could fit together in two
+  ways, and a pose it does not reach is refused. Before, such a machine started torn apart, and MuJoCo's soft
   default coupling added more than a millimetre of false error.
+* **Security: update servers that several people use.** An uploaded robot file can no longer refer to
+  files outside the upload. A file can be included once, as in MuJoCo, and the server goes on answering
+  while it imports.
 * `motionproof experiment resume` of an experiment whose last scenario was already stored records it as
   completed.
 * **What a task asks of every joint** ([docs](docs/drive-sizing.md)): torque or force, speed and inertia
@@ -43,6 +47,8 @@
   be started. A progression can act on any joint.
 * Failure investigation showed the travel of a sliding joint in degrees.
 * A robot file without features is no longer "blocked".
+* New metrics `ee_rotation_error_final` and `ee_rotation_error_max` for machines with several drives:
+  the angle by which the tool points elsewhere. In the quasi-static model as well.
 * A run names the joints that are neither driven nor held.
 * A task that sends a joint past the end of its travel says so.
 * **Fixed: runs that fell apart half-way.** With two or more joints the time step was judged at the poses

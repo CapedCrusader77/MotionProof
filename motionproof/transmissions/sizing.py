@@ -15,7 +15,6 @@ as assumed and serve to get a first result before data sheets are at hand.
 
 from __future__ import annotations
 
-import copy
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -27,7 +26,12 @@ import numpy as np
 from motionproof.core.schema import JointDrive
 from motionproof.manufacturing.variants import JointVariant
 from motionproof.model import MechanicalModel, ModelError
-from motionproof.simulation.couplings import Couplings, followers
+from motionproof.simulation.couplings import (
+    CouplingError,
+    Couplings,
+    couplings_only,
+    independent_joints,
+)
 from motionproof.simulation.engine import apply_payload, machine
 from motionproof.simulation.tasks import Plan, _Task, build_plan
 from motionproof.transmissions.motor import stepper_torque_factor, torque_limit
@@ -118,10 +122,7 @@ def _machine(model: MechanicalModel, joints: dict[str, int], payload: float) -> 
 
 def _linked(m: mujoco.MjModel, given: Sequence[int]) -> tuple[Couplings, mujoco.MjData]:
     """The couplings of the file, on a copy of the machine that has no other constraints."""
-    tied = copy.copy(m)
-    tied.opt.disableflags = int(
-        mujoco.mjtDisableBit.mjDSBL_CONTACT | mujoco.mjtDisableBit.mjDSBL_ACTUATION
-        | mujoco.mjtDisableBit.mjDSBL_LIMIT | mujoco.mjtDisableBit.mjDSBL_FRICTIONLOSS)
+    tied = couplings_only(m)
     return Couplings(tied, given), mujoco.MjData(tied)
 
 
@@ -287,13 +288,16 @@ PAYLOAD = 0.2  # kg at the reported point, as in the tasks the web app starts wi
 DAMPING = 0.1
 
 
-def driveable(model: MechanicalModel) -> list[str]:
-    """Joints that turn about an axis or slide along one."""
-    m = model.mj_model
+def undriven(model: MechanicalModel) -> list[str]:
+    """Joints to drive or hold so that none is left loose. A joint that follows another one (a
+    mimic joint, the passive joints of a linkage) is not among them."""
+    m, names = model.mj_model, model.joint_names()
     if m is None:
         raise ModelError("this model is geometry only: it has no joints to drive")
-    return [str(name) for jid, name in enumerate(model.joint_names())
-            if name and int(m.jnt_type[jid]) in ONE_AXIS]
+    given = [i for i, name in enumerate(names)
+             if name in model.spec.drives or name in model.spec.held_joints]
+    return [str(names[j]) for j in independent_joints(m, given)
+            if names[j] and int(m.jnt_type[j]) in ONE_AXIS]
 
 
 def _worst(model: MechanicalModel, joint: str) -> tuple[float, float, float]:
@@ -303,6 +307,7 @@ def _worst(model: MechanicalModel, joint: str) -> tuple[float, float, float]:
     moving = {name: jid for jid, name in enumerate(model.joint_names())
               if int(m0.jnt_type[jid]) in ONE_AXIS
               and (name == joint or name not in model.spec.held_joints)}
+    held = [m0.joint(j).id for j in model.spec.held_joints if j != joint]
     m = _machine(model, moving, PAYLOAD)
     data = mujoco.MjData(m)
     _held(model, data, m)
@@ -313,19 +318,24 @@ def _worst(model: MechanicalModel, joint: str) -> tuple[float, float, float]:
         lo, hi = m.jnt_range[jid] if m.jnt_limited[jid] else wide
         low.append(lo)
         high.append(hi)
-    tied = followers(m)  # joints that others move along are not ours to place
-    placed = [jid for name, jid in moving.items() if name == joint or jid not in tied]
+    # joints that others move along are not ours to place
+    placed = [moving[joint], *(j for j in independent_joints(m, [moving[joint], *held])
+                               if j in moving.values())]
     picked = [list(moving.values()).index(jid) for jid in placed]
     low, high = [low[i] for i in picked], [high[i] for i in picked]
     qadr = m.jnt_qposadr[placed]
-    couplings, linked = _linked(m, [int(d) for d in m.jnt_dofadr[placed]])
+    couplings, linked = _linked(m, [int(d) for d in m.jnt_dofadr[[*placed, *held]]])
     linked.qpos[:] = data.qpos
     dof = int(m.jnt_dofadr[moving[joint]])
     full = np.zeros((m.nv, m.nv))
     load, light, heavy = 0.0, math.inf, 0.0
-    for _ in range(POSES):
+    # closing a linkage takes many small steps per pose
+    for _ in range(POSES // 4 if couplings.active else POSES):
         linked.qpos[qadr] = rng.uniform(low, high)
-        couplings.close(linked)
+        try:
+            couplings.close(linked)
+        except CouplingError:  # not every pose can be reached
+            continue
         data.qpos[:] = linked.qpos
         mujoco.mj_inverse(m, data)
         through = couplings.share(linked, data.qfrc_inverse)

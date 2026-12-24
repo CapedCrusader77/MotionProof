@@ -79,8 +79,8 @@ def static_pose(model: MechanicalModel, variant: Variant, pose: dict[str, float]
     ambiguous = bool(lower)
     couplings.close(data)
     mujoco.mj_kinematics(mj, data)
-    ref = engine.reference_ee(pose)
-    err = float(np.linalg.norm(engine._ee(data) - ref))
+    ref, straight = engine.reference_tool(pose)
+    err, turned = float(np.linalg.norm(engine._ee(data) - ref)), engine.turned(data, straight)
     if ambiguous:  # a joint may rest on either flank: report the largest error
         base = data.qpos.copy()
         sides = list(lower.items())
@@ -94,6 +94,7 @@ def static_pose(model: MechanicalModel, variant: Variant, pose: dict[str, float]
             couplings.close(data)
             mujoco.mj_kinematics(mj, data)
             err = max(err, float(np.linalg.norm(engine._ee(data) - ref)))
+            turned = max(turned, engine.turned(data, straight))
     for slides, value in errors.items():
         kind = "travel" if slides else "angle"
         metrics |= {f"{kind}_error_final": value, f"{kind}_error_max": value,
@@ -102,6 +103,8 @@ def static_pose(model: MechanicalModel, variant: Variant, pose: dict[str, float]
     metrics |= {"ee_error_final": err, "ee_error_max": err, "torque_utilisation_peak": util,
                 "radial_play": float(max((j.radial_play for j in variant.joints.values()),
                                          default=0.0))}
+    if len(joints) > 1:
+        metrics |= {"ee_rotation_error_final": turned, "ee_rotation_error_max": turned}
     if variant.stages:
         metrics["min_mesh_backlash_mm"] = min(s.min_mesh_backlash_mm for s in variant.stages)
     if variant.fits:

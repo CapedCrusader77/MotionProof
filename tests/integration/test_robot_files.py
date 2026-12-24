@@ -480,3 +480,66 @@ def test_the_example_arm(tmp_path: Path) -> None:
     row = requirements(model, straight, ["shoulder_pitch"])["joints"][0]
     held = 4 * 0.18 + 2.2 * (0.4 + 0.14) + 0.8 * 0.75 + 0.6 * 0.815 + 0.2 * 0.86
     assert row["load_hold"] == pytest.approx(G * held, rel=1e-9)
+
+
+@pytest.mark.parametrize("part", [
+    '<asset><model name="m" file="{file}"/></asset><worldbody><frame><attach model="m" body="arm" '
+    'prefix="x"/></frame></worldbody>',
+    '<worldbody><body name="b"><flexcomp name="f" type="mesh" file="{file}"/></body></worldbody>'])
+def test_an_upload_cannot_read_the_model_of_someone_else(tmp_path: Path, client: TestClient,
+                                                         part: str) -> None:
+    """MuJoCo opens the files of these elements itself, from anywhere on the disk."""
+    project = client.post(f"{A}/projects", json={"name": "victim"}).json()["id"]
+    source = (Path(__file__).parents[2] / "examples" / "robot_arm" / "arm.urdf").read_bytes()
+    row = client.post(f"{A}/models/import", data={"project_id": project},
+                      files=[("files", ("arm.urdf", source))]).json()
+    victim = Path(row["directory"]) / "geometry" / "arm.urdf"
+    assert victim.is_file()
+    for i, name in enumerate((victim, tmp_path / "no-such-file.xml", "own.xml")):
+        folder = tmp_path / f"up{i}"
+        folder.mkdir()
+        (folder / "own.xml").write_text("<mujoco/>", encoding="utf-8")
+        (folder / "a.xml").write_text(f"<mujoco>{part.format(file=name)}</mujoco>",
+                                      encoding="utf-8")
+        r = send(client, folder, main=f"up{i}/a.xml")
+        # the same answer whether the file exists or not
+        assert r.status_code == 422 and "in a way that is not supported" in r.text
+
+
+def test_a_file_is_included_once(tmp_path: Path) -> None:
+    """Ten small files that include each other ten times would keep a server busy for ever."""
+    for i in range(8):
+        (tmp_path / f"i{i}.xml").write_text(
+            "<mujocoinclude>" + f'<include file="i{i + 1}.xml"/>' * 10 + "</mujocoinclude>",
+            encoding="utf-8")
+    (tmp_path / "i8.xml").write_text("<mujocoinclude/>", encoding="utf-8")
+    (tmp_path / "m.xml").write_text('<mujoco><include file="i0.xml"/></mujoco>', encoding="utf-8")
+    with pytest.raises(ImportFailure, match="more than once"):
+        services.import_to_directory(tmp_path / "m.xml", tmp_path / "m")
+
+
+def test_long_names_and_names_that_look_alike(tmp_path: Path, client: TestClient) -> None:
+    project = client.post(f"{A}/projects", json={"name": "p"}).json()["id"]
+    name = "robot_arm_Сборка манипулятора с редуктором и двигателем"
+    box(tmp_path / "b.stl", (1, 1, 1), (0, 0, 0))
+    r = client.post(f"{A}/models/import", data={"project_id": project}, files=[
+        ("files", (f"{name}.stl", (tmp_path / "b.stl").read_bytes()))])
+    assert r.status_code == 201 and r.json()["name"] == name
+
+    shapes = "".join(
+        f'<link name="{n}"><inertial><mass value="1"/><inertia ixx="1" iyy="1" izz="1" ixy="0" '
+        f'ixz="0" iyz="0"/></inertial><collision><geometry><box size="{s} {s} {s}"/></geometry>'
+        f'</collision></link><joint name="j{i}" type="continuous"><parent link="base"/>'
+        f'<child link="{n}"/></joint>' for i, (n, s) in enumerate(
+            (("link 1", 0.1), ("link_1", 0.2), ("Звено", 0.3))))
+    (tmp_path / "r.urdf").write_text(f'<robot name="r"><link name="base"/>{shapes}</robot>',
+                                     encoding="utf-8")
+    model, _ = services.import_to_directory(tmp_path / "r.urdf", tmp_path / "m")
+    assert extent(model, "link 1") == [100.0] * 3 and extent(model, "link_1") == [200.0] * 3
+    assert extent(model, "Звено") == [300.0] * 3
+
+
+def test_text_where_a_number_belongs(tmp_path: Path) -> None:
+    text = urdf('<inertial><mass value="1 kg"/></inertial>')
+    with pytest.raises(ImportFailure, match="mass of link 'arm' has value='1 kg'"):
+        services.import_to_directory(package(tmp_path, text), tmp_path / "m")

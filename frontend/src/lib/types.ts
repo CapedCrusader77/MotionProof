@@ -114,7 +114,7 @@ export interface PairSide { component: string; name: string; diameter: number; l
 export interface ModelDetail extends ModelRow {
   format?: string | null;
   fingerprint: string; geometry_fingerprint: string; spec: Spec; components: Component[];
-  units: Dict<string>; import_warnings: string[]; joints: string[]; has_dynamics: boolean;
+  units: Dict<string>; import_warnings: string[]; joints: string[]; free_joints: string[]; has_dynamics: boolean;
   source_file?: string | null;
   dynamics?: { joints: { name: string; type: string; limited?: boolean; range: number[] }[] } | null;
 }

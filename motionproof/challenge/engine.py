@@ -265,6 +265,7 @@ class Challenge:
                 ok = res["passed"]
             else:
                 vals = {k: v for k, v in row.items() if not k.startswith("op.")}
+                vals.update(cfg.experiment.fixed)
                 payload = row.get("op.payload_mass", cfg.experiment.task.payload_mass)
                 variant = model.variant(vals)
                 apply_conditions(model.spec, variant,

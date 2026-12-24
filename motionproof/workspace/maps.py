@@ -16,6 +16,7 @@ import numpy as np
 
 from motionproof.fidelity.static import L1, L2, static_pose
 from motionproof.model import MechanicalModel
+from motionproof.simulation.couplings import CouplingError
 from motionproof.simulation.tasks import StaticHold
 from motionproof.statistics.robustness import wilson_interval
 
@@ -67,11 +68,16 @@ def reliability_map(model: MechanicalModel, grid: dict[str, list[float]],
         limits[j] = mj.jnt_range[jid] if mj.jnt_limited[jid] else None
     cells = []
     scale = None
+    apart = 0
     for pose in poses:
+        try:
+            position = model.engine.reference_ee(pose).tolist()
+        except CouplingError:  # a linkage that does not close there has no place on the map
+            apart += 1
+            continue
         reachable = all(limits[j] is None or limits[j][0] - 1e-9 <= q <= limits[j][1] + 1e-9
                         for j, q in pose.items())
-        cell: dict[str, Any] = {"pose": pose, "reachable": reachable,
-                                "position": model.engine.reference_ee(pose).tolist()}
+        cell: dict[str, Any] = {"pose": pose, "reachable": reachable, "position": position}
         if not reachable:
             cell["note"] = "outside the joint range"
             cells.append(cell)
@@ -96,8 +102,9 @@ def reliability_map(model: MechanicalModel, grid: dict[str, list[float]],
             "interval_method": "Wilson score, 95 %" if independent_draws else
             "none: the variant rows are not independent draws",
             "collision": "not evaluated: parts pass through each other",
-            "cells": cells,
-            "note": "Level 1 quasi-static errors; use verify_pose for a Level 2 check"}
+            "cells": cells, "beyond_linkage": apart,
+            "note": "Level 1 quasi-static errors; use verify_pose for a Level 2 check" + (
+                f". {apart} poses are left out: the linkage does not reach them" if apart else "")}
 
 
 def verify_pose(model: MechanicalModel, pose: dict[str, float], rows: list[dict[str, float]],

@@ -41,7 +41,13 @@ def safe_name(name: str) -> str:
 def quote_name(part: str) -> str:
     """One part of a path as uploads are stored: plain characters, nothing lost, never the same for
     two names (left arm.stl and left_arm.stl, or names in another script)."""
-    return part if part in ("", ".", "..") else quote(part, safe=" +,=@()[]{}")
+    if part in ("", ".", ".."):
+        return part
+    quoted = quote(part, safe=" +,=@()[]{}")
+    if len(quoted) > 200:  # other scripts take six to nine characters a letter, a disk allows 255
+        end = quote(Path(part).suffix[:6])
+        quoted = quoted[:120] + "~" + hashlib.sha256(part.encode()).hexdigest()[:16] + end
+    return quoted
 
 
 def stored_name(name: str) -> str:
@@ -228,6 +234,7 @@ def _import_mujoco(src: Path, given: str, original: Path, geo: Path, fmt: str, r
         if top != src.resolve().parent:
             (original / file_name).unlink()  # it is in its folder now
     components, warnings = [], list(robot.warnings)
+    drawn: set[str] = set()
     bare: list[str] = []  # frames without a shape
     # body 0 is the world: the frame of the machine, and for a URDF its base link
     for body in range(model.nbody):
@@ -242,7 +249,10 @@ def _import_mujoco(src: Path, given: str, original: Path, geo: Path, fmt: str, r
             parts.append(mesh)
         mesh_file = None
         if parts:
-            mesh_file = f"meshes/{safe_name(name)}.stl"
+            mesh_file = f"meshes/{stored_name(name)}.stl"
+            while mesh_file in drawn:  # "link 1" and "link_1"
+                mesh_file = f"{mesh_file.removesuffix('.stl')}_.stl"
+            drawn.add(mesh_file)
             merged: Any = trimesh.util.concatenate(parts)
             merged.apply_scale(1000.0)  # viewer meshes are stored in millimetres
             merged.export(str(geo / mesh_file))

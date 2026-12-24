@@ -199,3 +199,22 @@ def test_a_solution_that_gains_energy_is_not_valid(tmp_path: Path,
         assert not r.valid
         said.append(r.message)
     assert any("gained energy that no motor supplied" in s for s in said)
+
+
+def test_the_direction_of_the_tool(tmp_path: Path) -> None:
+    """In a plane the tool turns by the sum of what the joints are off: M g x / k each, with x the
+    distance of the mass from the joint. One joint alone reports its own angle and nothing more."""
+    m = _arm(tmp_path, _drive(), _drive())
+    pose = {"j1": 0.0, "j2": 0.5}
+    second = M2 * G * L2 * math.cos(0.5) / STIFFNESS
+    first = M2 * G * (L1 + L2 * math.cos(0.5)) / STIFFNESS
+    r = m.simulate(StaticHold(pose=pose, duration=0.4)).metrics
+    level1 = static_pose(m, m.nominal_variant(), pose)["metrics"]
+    for found in (r, level1):
+        assert found["ee_rotation_error_final"] == pytest.approx(first + second, rel=0.01)
+    assert r["ee_rotation_error_max"] >= r["ee_rotation_error_final"]
+    raw = m.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+    raw |= {"drives": {"j1": _drive()}, "held_joints": {"j2": 0.5}}
+    one = MechanicalModel.from_dict(raw, tmp_path).simulate(
+        StaticHold(pose={"j1": 0.0}, duration=0.2)).metrics
+    assert "ee_rotation_error_final" not in one

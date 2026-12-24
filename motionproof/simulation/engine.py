@@ -52,7 +52,12 @@ from motionproof.core.transforms import (
 )
 from motionproof.manufacturing.features import AxisShift, rotation_matrix
 from motionproof.manufacturing.variants import JointVariant, Variant
-from motionproof.simulation.couplings import Couplings, followers
+from motionproof.simulation.couplings import (
+    CouplingError,
+    Couplings,
+    fighting,
+    loose_joints,
+)
 from motionproof.simulation.tasks import Plan, _Task, build_plan
 from motionproof.transmissions.motor import (
     stepper_current_lag,
@@ -449,7 +454,11 @@ class Engine:
         self._ref_data = mujoco.MjData(model)
         self.given = [int(model.jnt_dofadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j)])
                       for j in [*self.driven, *spec.held_joints]]
-        self._ref_couplings = Couplings(machine(model, spec), self.given)
+        rigid = machine(model, spec)
+        self._ref_couplings = Couplings(rigid, self.given)
+        own = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j)
+               for j in [*self.driven, *spec.held_joints]]
+        self.loose, self.fighting = loose_joints(rigid, own), fighting(rigid, own)
 
     # ------------------------------------------------------------------ helpers
 
@@ -460,6 +469,10 @@ class Engine:
 
     def reference_ee(self, pose: dict[str, float]) -> np.ndarray:
         """End-effector position of the nominal design at a commanded pose."""
+        return self.reference_tool(pose)[0]
+
+    def reference_tool(self, pose: dict[str, float]) -> tuple[np.ndarray, np.ndarray]:
+        """Position and rotation matrix of the nominal end effector at a commanded pose."""
         d = self._ref_data
         mujoco.mj_resetData(self.nominal, d)
         for name, value in {**self.spec.held_joints, **pose}.items():
@@ -467,7 +480,12 @@ class Engine:
             d.qpos[self.nominal.jnt_qposadr[jid]] = value
         self._ref_couplings.close(d)
         mujoco.mj_kinematics(self.nominal, d)
-        return self._ee(d).copy()
+        return self._ee(d).copy(), d.xmat[self.ee_body].reshape(3, 3).copy()
+
+    def turned(self, data: mujoco.MjData, reference: np.ndarray) -> float:
+        """Angle between the end effector and its ``reference`` rotation, rad."""
+        off = data.xmat[self.ee_body].reshape(3, 3) - reference
+        return 2.0 * math.asin(min(float(np.linalg.norm(off)) / math.sqrt(8.0), 1.0))
 
     def focus(self, task: _Task) -> str:
         """The joint a task is about (the one it names, or the first that moves)."""
@@ -520,13 +538,13 @@ class Engine:
 
     def _swinging(self, model: mujoco.MjModel) -> list[str]:
         """Joints that nothing moves or holds: whatever they do is part of the result."""
-        tied = followers(model)
         loose = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j) or f"joint {j}"
-                 for j in range(model.njnt) if j not in tied]
-        loose = [j for j in loose if j not in self.driven and j not in self.spec.held_joints]
+                 for j in self.loose]
         what = "is neither driven nor held and moves" if len(loose) == 1 else \
             "are neither driven nor held and move"
-        return [f"{', '.join(loose)} {what} freely"] if loose else []
+        return [f"{', '.join(loose)} {what} freely"] * bool(loose) + [
+            "the file ties driven or held joints to each other: they work against the coupling"
+        ] * self.fighting
 
     def _beyond_travel(self, model: mujoco.MjModel, plan: Plan) -> list[str]:
         """Joints that the task sends past the end of their travel."""
@@ -557,8 +575,9 @@ class Engine:
                                               * plan.duration)))
         try:
             return self._run(variant, plan, task.payload_mass, keep_trace, trace_points)
-        except (FloatingPointError, mujoco.FatalError) as exc:
-            return SimResult(False, {}, [], message=f"simulation aborted: {exc}")
+        except (FloatingPointError, mujoco.FatalError, CouplingError) as exc:
+            return SimResult(False, {}, [], message="; ".join(
+                [*self._swinging(self.nominal), f"simulation aborted: {exc}"]))
 
     def _start(self, variant: Variant, plan: Plan, payload: float, refine: int
                ) -> tuple[mujoco.MjModel, mujoco.MjData, list[_Drive]]:
@@ -599,14 +618,22 @@ class Engine:
         gearbox, so a light link between two joints swings far faster than its joint's own
         inertia says. The modes of all rotors and links together tell. They change along the way:
         an arm that passes through its straight pose has next to no inertia against folding there,
-        so the whole path counts, not only the poses it stops at.
+        so the whole path counts, not only the poses it stops at. Joints that follow others by a
+        coupling of the file add their inertia to the ones they follow.
         """
         n, nv, dt = len(drives), model.nv, float(model.opt.timestep)
         held = {int(model.jnt_dofadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j)])
                 for j in self.spec.held_joints}
+        couplings = Couplings(model, self.given)
         dofs = [i for i in range(nv) if i not in held]
-        at = [n + dofs.index(d.dadr) for d in drives]
-        spring, damper = np.zeros((2, n + len(dofs), n + len(dofs)))
+        size, at = n + len(dofs), [n + dofs.index(d.dadr) for d in drives]
+        if couplings.active:  # independent motions: one per drive, and what is left to swing
+            probe = mujoco.MjData(model)
+            probe.qpos[:] = couplings.known
+            mujoco.mj_fwdPosition(model, probe)
+            swinging = couplings.swings(probe).shape[1]
+            size, at = 2 * n + swinging, [n + i for i in range(n)]
+        spring, damper = np.zeros((2, size, size))
         for i, d in enumerate(drives):
             pair = np.ix_((i, at[i]), (i, at[i]))
             spring[pair] += d.k * np.array([[1.0, -1.0], [-1.0, 1.0]])
@@ -623,9 +650,16 @@ class Engine:
             for k, pose in enumerate(poses):
                 for d, q in zip(drives, pose, strict=True):
                     data.qpos[d.qadr] = q
+                couplings.close(data)
                 mujoco.mj_forward(model, data)
                 mujoco.mj_fullM(model, data, full)
-                out[k, n:, n:] = full[np.ix_(dofs, dofs)]
+                if not couplings.active:
+                    out[k, n:, n:] = full[np.ix_(dofs, dofs)]
+                    continue
+                ways = np.zeros((nv, size - n))
+                ways[:, :n] = np.stack([couplings.ride(data, d.dadr) for d in drives], axis=1)
+                ways[:, n:] = couplings.swings(data)[:, :swinging]
+                out[k, n:, n:] = ways.T @ full @ ways
             return out
 
         def fastest(matrix: np.ndarray, masses: np.ndarray) -> np.ndarray:
@@ -908,7 +942,7 @@ class Engine:
                 label = marks[mark_idx][1]
                 pose = dict(zip(self.driven, q_cmd, strict=True))
                 ee = self._ee(data)
-                ref = self.reference_ee(pose)
+                ref, straight = self.reference_tool(pose)
                 measurements.append({
                     "label": label, "time": t,
                     "commanded": pose,
@@ -923,6 +957,9 @@ class Engine:
                                                      for d in drives if d.slides)}),
                     "ee": ee.tolist(), "ee_reference": ref.tolist(),
                     "ee_error": float(np.linalg.norm(ee - ref)),
+                    # with one joint this is that joint's own error
+                    **({"ee_rotation_error": self.turned(data, straight)} if len(drives) > 1
+                       else {}),
                 })
                 mark_idx += 1
 
@@ -1017,6 +1054,9 @@ class Engine:
             "radial_play": float(max((j.radial_play for j in variant.joints.values()),
                                      default=0.0)),
         }
+        if meas and "ee_rotation_error" in meas[0]:
+            turned = [m["ee_rotation_error"] for m in meas]
+            out |= {"ee_rotation_error_final": turned[-1], "ee_rotation_error_max": max(turned)}
         for group, name in _by_motion(drives):
             err = np.array([max(abs(m["angle_error"][d.name]) for d in group) for m in meas]
                            ) if meas else np.zeros(1)

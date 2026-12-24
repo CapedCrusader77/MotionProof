@@ -31,11 +31,12 @@ from motionproof.manufacturing.features import (
 from motionproof.manufacturing.variants import fit_range, nominal_values
 from motionproof.model import MechanicalModel, ModelError
 from motionproof.persistence.store import Store
-from motionproof.simulation.couplings import followers
+from motionproof.simulation.couplings import fighting, loose_joints
 from motionproof.statistics.robustness import summarise
 from motionproof.tolerances import distributions as D
 from motionproof.tolerances.capability import capability, review_tolerances
 from motionproof.tolerances.sampling import SamplingMethod, VariableSpace, design_value
+from motionproof.transmissions.sizing import undriven
 
 
 def create_reference_model(store: Store, project_id: str) -> dict[str, Any]:
@@ -117,7 +118,7 @@ def import_to_directory(file: Path, directory: Path, name: str | None = None,
         "schema": "motionproof.model/1",
         "name": name or (inventory.get("dynamics") or {}).get("model")
         or Path(inventory["source_file"]).stem,
-        "description": f"Imported from {file.name}",
+        "description": f"Imported from {inventory['source_file']}",
         "synthetic": False,
         "source": {"kind": "geometry"},
         "fidelity": "F1_geometry_kinematics",
@@ -270,6 +271,7 @@ def model_detail(store: Store, model_id: str) -> dict[str, Any]:
         "import_warnings": inv.get("warnings", []),
         "dynamics": inv.get("dynamics"),
         "joints": model.joint_names(),
+        "free_joints": undriven(model) if model.mj_model is not None else [],
         "has_dynamics": model.mj_model is not None,
         "source_file": inv.get("source_file"),
         "format": inv.get("format"),
@@ -356,9 +358,12 @@ def _chain_findings(model: MechanicalModel) -> list[tuple[str, str]]:
     assert m is not None
     out: list[tuple[str, str]] = []
     names = model.joint_names()
-    tied = followers(m)
-    free = [str(j) for i, j in enumerate(names) if i not in tied
-            and j not in spec.drives and j not in spec.held_joints]
+    given = [i for i, j in enumerate(names) if j in spec.drives or j in spec.held_joints]
+    free = [str(names[i]) for i in loose_joints(m, given)]
+    if fighting(m, given):
+        out.append(("warning", "the file ties driven or held joints to each other (a mimic joint "
+                               "or a closed linkage): they work against the coupling. Drive or "
+                               "hold only one joint of each coupling"))
     if model.floating:
         out.append(("info", f"{', '.join(model.floating)} can float in the file: held in place "
                             "here, because contacts with the ground are not simulated"))

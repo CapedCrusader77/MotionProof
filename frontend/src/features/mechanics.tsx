@@ -148,8 +148,8 @@ function JointsPanel({ md, active, onPick, onAdd, onChange, busy }: { md: ModelD
   const bodies = [...new Set(md.components.map((c) => c.body))].filter((b) => b !== "world");
   const used = (j: string) => [...md.spec.effects, ...md.spec.gear_stages, ...md.spec.radial_supports].some((e) => e.joint === j);
   const moved = JSON.stringify(tip) !== JSON.stringify(ee ?? null);
-  const kind = (j: string) => md.dynamics?.joints.find((q) => q.name === j)?.type;
-  const free = md.joints.filter((j) => !(j in drives) && !(j in held) && kind(j) !== "free" && kind(j) !== "ball");
+  // the others follow a driven one: a mimic joint, the passive joints of a linkage
+  const free = md.free_joints;
   const rest = (j: string) => { const r = jointOf(md, j).range; return Math.min(Math.max(0, r?.[0] ?? 0), r?.[1] ?? 0); };
   return (
     <Panel title="Joints and the reported point" flush actions={free.length > 1 && <>
@@ -162,12 +162,13 @@ function JointsPanel({ md, active, onPick, onAdd, onChange, busy }: { md: ModelD
             <td>{j in drives ? <Badge kind="ok">driven</Badge> : j in held ? <span className="row center" style={{ gap: 6 }}><Badge kind="info">held at</Badge>
               <span style={{ width: 90 }}><input className="input num" type="number" step="any" key={held[j]} aria-label={`${j} held at`} defaultValue={shown(held[j], k)}
                 onBlur={(e) => { const v = Number(e.target.value) / k; if (e.target.value !== "" && Math.abs(v - held[j]) > 1e-12) void onChange((now) => ({ held_joints: { ...now.held_joints, [j]: v } }), `${j} is held at ${e.target.value}${u === "°" ? "" : " "}${u}`); }} /></span>{u}</span>
-              : <Badge kind="warn" title="Nothing drives or holds this joint: it swings or slides freely in every simulation">free</Badge>}</td>
+              : free.includes(j) ? <Badge kind="warn" title="Nothing drives or holds this joint: it swings or slides freely in every simulation">free</Badge>
+                : <Badge title="The model file ties this joint to others: it moves with them, and their drives carry it">follows</Badge>}</td>
             <td><div className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
               {j in drives ? <>
                 {j !== active && <button className="btn small" onClick={() => onPick(j)}>Show drive</button>}
                 <button className="btn ghost small" disabled={busy || used(j)} title={used(j) ? "Tolerances or gear stages act on this drive" : undefined} aria-label={`Remove the drive of ${j}`} onClick={() => void onChange((now) => ({ drives: without(now.drives, j) }), `Drive of ${j} removed`)}><Trash2 /></button></>
-                : <><button className="btn small" disabled={busy} onClick={() => onAdd([j])}>Add drive to {j}</button>
+                : (j in held || free.includes(j)) && <><button className="btn small" disabled={busy} onClick={() => onAdd([j])}>Add drive to {j}</button>
                   {j in held ? <button className="btn ghost small" disabled={busy} onClick={() => void onChange((now) => ({ held_joints: without(now.held_joints, j) }), `${j} is free`)}>Release {j}</button>
                     : <button className="btn ghost small" disabled={busy} onClick={() => void onChange((now) => ({ held_joints: { ...now.held_joints, [j]: rest(j) } }), `${j} is held in place`)}>Hold {j}</button>}</>}
             </div></td></tr>); })}
@@ -403,7 +404,7 @@ export function MechanicsScreen() {
                     : !result.valid ? <Alert kind="bad">The simulation is invalid: {result.message}</Alert> : (<>
                       {result.message && <Alert kind="info">{cap(result.message) as string}.</Alert>}
                       <div className="grid4" style={{ marginBottom: 8 }}>
-                        {["backlash", "travel_backlash", "ee_error_max", "lost_motion", "travel_lost_motion", "frf_bandwidth", "frf_peak_frequency", "frf_gain_peak", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits", "current_peak", "copper_loss_mean", "winding_temperature_rise", "bearing_radial_load_max"].filter((k) => k in result.metrics).map((k) => (
+                        {["backlash", "travel_backlash", "ee_error_max", "ee_rotation_error_max", "lost_motion", "travel_lost_motion", "frf_bandwidth", "frf_peak_frequency", "frf_gain_peak", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits", "current_peak", "copper_loss_mean", "winding_temperature_rise", "bearing_radial_load_max"].filter((k) => k in result.metrics).map((k) => (
                           <Stat key={k} label={metricLabel(k)} value={metricFmt(k, result.metrics[k])}
                             sub={prev && k in prev.result.metrics ? `previous ${metricFmt(k, prev.result.metrics[k])}` : undefined} />))}
                       </div>

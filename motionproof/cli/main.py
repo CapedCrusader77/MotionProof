@@ -454,11 +454,10 @@ def model_drives(
     They are sized from the limits in the model file, or from the weight and inertia the joint
     carries, and serve for a first run until data sheets are at hand.
     """
-    from motionproof.transmissions.sizing import driveable, suggest_drive
+    from motionproof.transmissions.sizing import suggest_drive, undriven
 
     model = _model(model_file)
-    names = joints or [j for j in driveable(model)
-                       if j not in model.spec.drives and j not in model.spec.held_joints]
+    names = joints or undriven(model)
     if not names:
         fail("every joint is driven or held")
     known = [j for j in names if j in model.spec.drives]

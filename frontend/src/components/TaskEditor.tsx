@@ -19,7 +19,8 @@ const TASK_METRICS: Record<Task["type"], string[]> = {
 export function taskMetrics(task: Task, joints: Joint[]): string[] {
   const about = "joint" in task ? joints.filter((j) => j.name === task.joint) : joints;
   const slides = about.some((j) => j.slides), turns = about.some((j) => !j.slides) || about.length === 0;
-  return TASK_METRICS[task.type].flatMap((m) => (!["angle_error_final", "tracking_error_max", "lost_motion"].includes(m) ? [m]
+  const turned = joints.length > 1; // the direction of the tool; with one joint that is the joint's own error
+  return TASK_METRICS[task.type].flatMap((m) => (m === "ee_error_final" && turned ? [m, "ee_rotation_error_final"] : m === "ee_error_max" && turned && task.type !== "static_hold" ? [m, "ee_rotation_error_max"] : !["angle_error_final", "tracking_error_max", "lost_motion"].includes(m) ? [m]
     : [...(turns ? [m] : []), ...(slides ? [m.startsWith("angle_") ? "travel_error_final" : `travel_${m}`] : [])]));
 }
 

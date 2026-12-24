@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -302,8 +303,13 @@ def create_app(home: str | Path | None = None) -> FastAPI:
                 saved[sent] = target
             if main and main not in saved:
                 raise HTTPException(422, f"{main!r} is not among the uploaded files")
-            return services.import_model(store, project_id, saved[main or next(iter(saved))],
-                                         name, mesh_units or None, Path(tmp))
+            title = (main or next(iter(saved))).replace("\\", "/").rsplit("/", 1)[-1]
+            if name is None and "~" in quote_name(title) and "~" not in title:
+                name = Path(title).stem[:120]  # stored under a shortened name
+            # a large file takes seconds: the server goes on answering meanwhile
+            return await run_in_threadpool(
+                services.import_model, store, project_id, saved[main or next(iter(saved))], name,
+                mesh_units or None, Path(tmp))
 
     @app.get(f"{API}/reference/{{name}}.step")
     def reference_step(name: Literal["hinge", "slide"]) -> Response:

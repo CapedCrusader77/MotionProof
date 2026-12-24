@@ -158,6 +158,8 @@ export function TolerancesScreen() {
   const [draft, setDraft] = useState<Tolerance | null>(null);
   const [isNew, setIsNew] = useState(false);
   const made = useRef<string | null>(null);  // a new tolerance that is stored although saving it all failed
+  // a form that was filled in for one model is not saved into another
+  useEffect(() => { made.current = null; setIsNew(false); setSelected(null); setDraft(null); }, [modelId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [geo, setGeo] = useState<GeometryParameter | "">("");

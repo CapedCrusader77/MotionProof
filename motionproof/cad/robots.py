@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import math
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -208,7 +209,7 @@ def _tidy(files: _Files, urdf: ET.Element) -> list[str]:
         name = link.get("name", "")
         inertial = link.find("inertial")
         stated = None if inertial is None else inertial.find("mass")
-        mass = float(stated.get("value", "0")) if stated is not None else 0.0
+        mass = _number(files, name, stated, "value") if stated is not None else 0.0
         if mass <= 0:
             if name in moving and (inertial is not None or link.find("collision") is None):
                 if inertial is not None:
@@ -223,7 +224,8 @@ def _tidy(files: _Files, urdf: ET.Element) -> list[str]:
         if given is None:
             values, axes_ = np.zeros(3), np.eye(3)
         else:
-            i = {k: float(given.get(k, "0")) for k in ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")}
+            i = {k: _number(files, name, given, k)
+                 for k in ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")}
             values, axes_ = np.linalg.eigh(np.array([
                 [i["ixx"], i["ixy"], i["ixz"]], [i["ixy"], i["iyy"], i["iyz"]],
                 [i["ixz"], i["iyz"], i["izz"]]]))
@@ -247,6 +249,18 @@ def _tidy(files: _Files, urdf: ET.Element) -> list[str]:
     return said
 
 
+def _number(files: _Files, link: str, element: ET.Element, key: str) -> float:
+    text = element.get(key, "0")
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value):
+        raise ImportFailure(f"{files.name}: the {element.tag} of link {link!r} has {key}={text!r}, "
+                            "which is no number") from None
+    return value
+
+
 def _set_inertia(inertial: ET.Element, tensor: Array) -> None:
     for old in inertial.findall("inertia"):
         inertial.remove(old)
@@ -260,10 +274,27 @@ def _some(names: list[str]) -> str:
     return ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
 
 
-def _inline(files: _Files, element: ET.Element, depth: int = 0) -> bool:
-    """Puts the contents of included files where the <include> stands; True when there was one."""
-    if depth > 20:
-        raise ImportFailure(f"{files.name} includes itself")
+# elements whose files are looked up here, before MuJoCo sees them; it opens those of any other
+# element by itself, wherever they are on the disk
+LOOKED_UP = {"mesh", "texture", "hfield", "skin"}
+
+
+def _only_own_files(files: _Files, tree: ET.Element) -> None:
+    for element in tree.iter():
+        if element.tag in LOOKED_UP:
+            continue
+        if element.tag in ("include", "extension") or any(k.startswith("file")
+                                                          for k in element.attrib):
+            raise ImportFailure(
+                f"{files.name}: <{element.tag}> refers to another file in a way that is not "
+                "supported. Load the model in MuJoCo and save it as one file "
+                "(mj_saveLastXML), then import that.")
+
+
+def _inline(files: _Files, element: ET.Element, seen: set[Path] | None = None) -> bool:
+    """Puts the contents of included files where the <include> stands; True when there was one.
+    As in MuJoCo, a file can be included once."""
+    seen = {files.main} if seen is None else seen
     found = False
     for parent in list(element.iter()):
         for at, inc in reversed([(i, e) for i, e in enumerate(parent) if e.tag == "include"]):
@@ -272,8 +303,11 @@ def _inline(files: _Files, element: ET.Element, depth: int = 0) -> bool:
             if path is None:
                 raise ImportFailure(f"{files.name} includes {name!r}, which was not found. Import "
                                     "the whole folder of the model.")
+            if path in seen:
+                raise ImportFailure(f"{files.name} includes {name!r} more than once")
+            seen.add(path)
             content = _parse(path)
-            _inline(files, content, depth + 1)
+            _inline(files, content, seen)
             parent.remove(inc)
             for child in reversed(list(content)):
                 parent.insert(at, child)
@@ -578,6 +612,7 @@ def assemble(main: Path, root: Path | None = None) -> Assembled:
         renamed = _unique_meshes(tree)
     else:
         includes = _inline(files, tree)
+    _only_own_files(files, tree)
     spec, dynamics, left_out, floating, named = _compile(
         files, ET.tostring(tree, encoding="unicode"), renamed)
     limits = _stated_limits(tree) if urdf else _actuator_limits(dynamics)
