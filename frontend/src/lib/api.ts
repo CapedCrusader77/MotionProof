@@ -80,11 +80,13 @@ export const api = {
   models: (projectId?: string) => request<T.ModelRow[]>(`/models${qs({ project_id: projectId })}`),
   model: (id: string) => request<T.ModelDetail>(`/models/${id}`),
   createReference: (projectId: string) => request<T.ModelRow>("/models/reference", json("POST", { project_id: projectId })),
-  importModel: (projectId: string, files: File[], meshUnits: string) => {
+  /** ``files`` with their paths inside the chosen folder; ``main`` is the path of the model file. */
+  importModel: (projectId: string, files: { path: string; file: File }[], main: string, meshUnits: string) => {
     const form = new FormData();
     form.set("project_id", projectId);
+    form.set("main", main);
     if (meshUnits) form.set("mesh_units", meshUnits);
-    for (const f of files) form.append("files", f);
+    for (const f of files) form.append("files", f.file, f.path);
     return request<T.ModelRow & { inventory: { warnings: string[]; components: T.Component[]; units: T.Dict<string>; format: string } }>(
       "/models/import", { method: "POST", body: form });
   },
@@ -97,10 +99,10 @@ export const api = {
     axis_start: number[]; axis_direction: number[]; suggested_type: string; faces: number[];
     segments?: { axis_start: number[]; length: number; faces: number[] }[] }[]>>(`/models/${id}/feature-suggestions`),
   /** The synthetic example assembly, as a file ready to import. */
-  exampleStep: async () => {
-    const res = await fetch(`${BASE}/reference/hinge.step`);
+  exampleFile: async (name: "hinge.step" | "slide.step" | "arm.urdf") => {
+    const res = await fetch(`${BASE}/reference/${name}`);
     if (!res.ok) throw new ApiError(res.status, `The example file is not available (${res.status}).`);
-    return new File([await res.blob()], "hinge.step");
+    return new File([await res.blob()], name);
   },
   pairs: (id: string) => request<T.ShaftBorePair[]>(`/models/${id}/shaft-bore-pairs`),
   buildMechanism: (id: string, body: T.MechanismRequest) => request<T.ModelDetail>(`/models/${id}/mechanism`, json("POST", body)),
@@ -116,6 +118,9 @@ export const api = {
 
   tolerances: (modelId: string) => request<T.ToleranceList>(`/tolerances${qs({ model_id: modelId })}`),
   createTolerance: (modelId: string, t: T.Tolerance) => request<T.ToleranceList>(`/tolerances${qs({ model_id: modelId })}`, json("POST", t)),
+  /** The same tolerance on a drive parameter of several joints, with its effects: all of them or none. */
+  createJointTolerances: (modelId: string, body: { joints: string[]; target: string; nominal: number; lower: number; upper: number; unit: string; distribution: string; source: string; confidence: string }) =>
+    request<T.ToleranceList>(`/tolerances/joints${qs({ model_id: modelId })}`, json("POST", body)),
   updateTolerance: (modelId: string, t: T.Tolerance) =>
     request<T.ToleranceList>(`/tolerances/${encodeURIComponent(t.id)}${qs({ model_id: modelId })}`, json("PUT", t)),
   deleteTolerance: (modelId: string, id: string) =>
@@ -128,6 +133,11 @@ export const api = {
   /** One task on one variant. ``drives`` runs other drive trains without saving them (what-if). */
   runTask: (modelId: string, task: T.Task, values: T.Dict = {}, drives?: Record<string, T.Drive>) =>
     request<T.SimResult>("/tasks", json("POST", { model_id: modelId, task, values, ...(drives ? { drives } : {}) })),
+
+  taskLoads: (modelId: string, task: T.Task, drives?: Record<string, T.Drive>) =>
+    request<{ joints: T.JointLoad[]; payload_mass: number; assumptions: string[] }>("/tasks/loads", json("POST", { model_id: modelId, task, ...(drives ? { drives } : {}) })),
+  suggestDrives: (modelId: string, joints: string[]) =>
+    request<Record<string, T.Drive>>("/mechanics/suggest", json("POST", { model_id: modelId, joints })),
 
   experiments: (projectId?: string) => request<T.ExperimentRow[]>(`/experiments${qs({ project_id: projectId })}`),
   experiment: (id: string) => request<T.ExperimentDetail>(`/experiments/${id}`),

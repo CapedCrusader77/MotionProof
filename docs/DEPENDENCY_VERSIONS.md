@@ -120,7 +120,7 @@ motionproof-frontend@0.1.0 E:\Projects\MotionProof\frontend
 +-- @types/react@19.3.0
 +-- @types/three@0.187.0
 +-- @vitejs/plugin-react@6.3.0
-+-- axios@1.21.1
++-- axios@1.22.0
 +-- lucide-react@1.73.0
 +-- react-dom@19.3.1
 +-- react@19.3.1

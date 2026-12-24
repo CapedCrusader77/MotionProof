@@ -422,11 +422,12 @@ def test_cli_workflow(tmp_path: Path) -> None:
     r = runner.invoke(app, ["experiment", "analyse", "EXP_001", "lost_motion", *home])
     assert r.exit_code == 0 and "Spearman" in r.output
     r = runner.invoke(app, ["experiment", "compare", "EXP_001", "S000001", "S000002", *home])
-    assert r.exit_code == 0
+    assert r.exit_code == 0 and "mrad" in r.output  # numbers have units
     r = runner.invoke(app, ["optimise", "EXP_001", "lost_motion", "--algorithm", "corners",
                             "--budget", "12", *home])
     assert r.exit_code in (0, 1)
-    assert "confirmed by fresh simulation: True" in " ".join(r.output.split())
+    found = " ".join(r.output.split())
+    assert "confirmed by fresh simulation: True" in found and "mrad -> worst found" in found
     r = runner.invoke(app, ["report", "EXP_001", "-o", str(tmp_path / "rep"), *home])
     assert r.exit_code == 0
     assert (tmp_path / "rep" / "report.pdf").read_bytes()[:4] == b"%PDF"

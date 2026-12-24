@@ -5,7 +5,7 @@ cylinders carry each joint and what the parts are made of; everything else is co
 solids: masses, centres of mass, inertias and the joint axes.
 
 ``find_pairs`` helps with the second point. It lists the shafts that sit in bores of other
-parts, which is where revolute joints are.
+parts, which is where joints are: a shaft turns in its bearings, a bushing slides on its rod.
 """
 
 from __future__ import annotations
@@ -306,7 +306,8 @@ def _mjcf(name: str, bodies: list[MovingBody], inertials: dict[str, tuple[float,
         limits = "" if b.range is None else f' range="{_num(b.range)}"'
         full = [i[0, 0], i[1, 1], i[2, 2], i[0, 1], i[0, 2], i[1, 2]]
         out = [f"{indent}<body name={quoteattr(b.id)}>",
-               f'{indent}  <joint name={quoteattr(b.joint)} type="hinge" '
+               f'{indent}  <joint name={quoteattr(b.joint)} '
+               f'type="{"slide" if b.motion == "prismatic" else "hinge"}" '
                f'pos="{_num(anchor * 1e-3)}" axis="{_num(axis)}"{limits}/>',
                f'{indent}  <inertial pos="{_num(com)}" mass="{_num(mass)}" '
                f'fullinertia="{_num(full)}"/>']
@@ -341,6 +342,12 @@ def build(model: MechanicalModel, features: list[Feature], mechanism: Mechanism,
     bodies = _ordered(mechanism.bodies)
     _check_parts(spec, mechanism, bodies, known)
     joints = [b.joint for b in bodies]
+    for b in bodies:
+        drive = spec.drives.get(b.joint)
+        if drive is not None and drive.slides != (b.motion == "prismatic"):
+            raise MechanismError(f"joint {b.joint!r} is to {'turn' if drive.slides else 'slide'}, "
+                                 f"but its drive is for a joint that "
+                                 f"{'slides' if drive.slides else 'turns'}; remove the drive first")
     left = sorted((set(spec.drives) | set(spec.held_joints)) - set(joints))
     if left:
         raise MechanismError(f"joint {left[0]!r} has a drive or is held, but is not in the "
@@ -399,7 +406,7 @@ def build(model: MechanicalModel, features: list[Feature], mechanism: Mechanism,
     file = f"geometry/mechanism-{hashlib.sha256(xml.encode()).hexdigest()[:8]}.xml"
     inventory["dynamics"] = {
         "file": file, "bodies": len(bodies), "total_mass_kg": total,
-        "joints": [{"name": b.joint, "type": "revolute", "body": b.id,
+        "joints": [{"name": b.joint, "type": b.motion, "body": b.id,
                     "axis": axes[b.id][1].tolist(), "pos": (axes[b.id][0] * 1e-3).tolist(),
                     "limited": b.range is not None,
                     "range": list(b.range) if b.range is not None else [0.0, 0.0]}

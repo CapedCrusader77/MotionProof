@@ -27,7 +27,9 @@ import scipy
 from pydantic import BaseModel, ConfigDict, Field
 
 import motionproof
+from motionproof.core.files import write_atomic
 from motionproof.core.schema import Distribution, MechanicalModelSpec
+from motionproof.manufacturing.variants import Variant
 from motionproof.model import MechanicalModel
 from motionproof.simulation.tasks import Task, _Task
 from motionproof.tolerances.sampling import SamplingMethod, VariableSpace
@@ -35,7 +37,8 @@ from motionproof.tolerances.sampling import SamplingMethod, VariableSpace
 RESULT_TOLERANCE = 1e-9
 
 FAILURE_CATEGORY = {
-    "ee_error": "positioning", "angle_error": "positioning", "repeatability": "positioning",
+    "ee_error": "positioning", "ee_rotation": "positioning", "angle_error": "positioning",
+    "repeatability": "positioning",
     "direction_error": "positioning", "tracking_error": "trajectory",
     "lost_motion": "backlash", "backlash": "backlash", "transmission": "transmission",
     "torque": "torque_overload", "saturated": "torque_overload", "motor_speed": "velocity",
@@ -45,6 +48,10 @@ FAILURE_CATEGORY = {
     "steps_lost": "step_loss", "stepper_load_angle": "step_loss", "end_stop": "end_stop",
     "current": "thermal", "copper_loss": "thermal", "winding_temperature": "thermal",
     "frf_": "dynamics", "axis_": "alignment", "min_running_gap": "alignment",
+    "travel_error": "positioning", "travel_tracking": "trajectory", "travel_lost": "backlash",
+    "travel_backlash": "backlash", "travel_deflection": "transmission",
+    "travel_speed": "velocity", "travel_acceleration": "acceleration",
+    "travel_settling": "trajectory", "travel_impact": "end_stop",
 }
 
 
@@ -77,7 +84,7 @@ class Sampling(BaseModel):
     model_config = ConfigDict(extra="forbid")
     method: SamplingMethod = "monte_carlo"
     samples: int = Field(default=100, ge=1, le=100_000)
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
     replicates: int = Field(default=1, ge=1, le=64,
                             description="independent randomised repeats of the design")
 
@@ -94,8 +101,9 @@ class ExperimentConfig(BaseModel):
 
 
 # supply_voltage_scale scales the motors' supply voltage; it acts through the back-EMF limit,
-# so only on motors with an electrical model (see apply_supply_voltage)
-OPERATING_VARIABLES = {"payload_mass", "speed_scale", "supply_voltage_scale"}
+# so only on motors with an electrical model. temperature_change (K) lengthens the screws and belts
+# that state a thermal expansion (see apply_conditions)
+OPERATING_VARIABLES = {"payload_mass", "speed_scale", "supply_voltage_scale", "temperature_change"}
 
 
 def apply_operating(task: _Task, operating: dict[str, float]) -> _Task:
@@ -116,15 +124,20 @@ def apply_operating(task: _Task, operating: dict[str, float]) -> _Task:
     return task.model_copy(update=update)
 
 
-def apply_supply_voltage(variant: Any, operating: dict[str, float]) -> None:
-    """Scale every drive's supply voltage (operating condition ``supply_voltage_scale``)."""
-    if "supply_voltage_scale" not in operating:
-        return
-    scale = float(operating["supply_voltage_scale"])
-    if scale <= 0:
-        raise ExperimentError("supply_voltage_scale must be positive")
-    for jv in variant.joints.values():
-        jv.voltage_scale = scale
+def apply_conditions(spec: MechanicalModelSpec, variant: Variant, operating: dict[str, float]
+                     ) -> None:
+    """The operating conditions that act on the drives: supply voltage and temperature."""
+    if "supply_voltage_scale" in operating:
+        scale = float(operating["supply_voltage_scale"])
+        if scale <= 0:
+            raise ExperimentError("supply_voltage_scale must be positive")
+        for jv in variant.joints.values():
+            jv.voltage_scale = scale
+    if "temperature_change" in operating:
+        for name, jv in variant.joints.items():
+            growth = spec.drives[name].gearbox.thermal_expansion
+            if growth is not None:
+                jv.lead_error += growth * float(operating["temperature_change"])
 
 
 def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
@@ -134,7 +147,7 @@ def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
     values.update(config.fixed)
     operating = {k[3:]: v for k, v in row.items() if k.startswith("op.")}
     variant = model.variant(values)
-    apply_supply_voltage(variant, operating)
+    apply_conditions(model.spec, variant, operating)
     result = model.engine.run(variant, apply_operating(config.task, operating), keep_trace)
     checks: dict[str, dict[str, Any]] = {}
     failures: list[dict[str, Any]] = []
@@ -168,6 +181,7 @@ def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
     }
     if keep_trace:
         out["trace"] = result.trace
+        out |= {"trace_joints": result.joints, "trace_focus": result.focus}
         out["measurements"] = result.measurements
         out["variant"] = variant.to_dict()
     return out
@@ -260,7 +274,7 @@ class Experiment:
             "versions": versions(),
         }
         out.mkdir(parents=True, exist_ok=True)
-        (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+        write_atomic(out / "manifest.json", json.dumps(manifest, indent=1))
         return cls(out, manifest)
 
     @classmethod
@@ -284,18 +298,23 @@ class Experiment:
         return dict(zip(self.names, self.manifest["design"]["values"][index], strict=True))
 
     def results(self) -> list[dict[str, Any]]:
+        return self._read()[0]
+
+    def _read(self) -> tuple[list[dict[str, Any]], bool]:
+        """(stored results, whether the file ends cleanly after them)."""
         if not self.results_path.exists():
-            return []
+            return [], True
         out = []
         with self.results_path.open(encoding="utf-8") as f:
             for line in f:
-                line = line.strip()
-                if line:
+                if line.strip():
                     try:
                         out.append(json.loads(line))
                     except json.JSONDecodeError:
-                        break  # truncated final line from an interrupted run
-        return out
+                        return out, False  # truncated final line from an interrupted run
+                    if not line.endswith("\n"):
+                        return out, False  # complete, but the next record would join it
+        return out, True
 
     def model(self) -> MechanicalModel:
         """Rebuild the model exactly as snapshotted (not as the model file is today)."""
@@ -318,12 +337,9 @@ class Experiment:
             raise ExperimentError(
                 "the model differs from the one this experiment was created with; results of "
                 "different model revisions must not be mixed - create a new experiment")
-        done = self.results()
-        # drop a possibly truncated tail so the file only holds complete records
-        if self.results_path.exists():
-            with self.results_path.open("w", encoding="utf-8") as f:
-                for r in done:
-                    f.write(json.dumps(r) + "\n")
+        done, clean = self._read()
+        if not clean:  # drop the truncated tail so the file only holds complete records
+            write_atomic(self.results_path, "".join(json.dumps(r) + "\n" for r in done))
         counts = {"passed": sum(r["passed"] for r in done),
                   "failed": sum((not r["passed"]) and r["valid"] for r in done),
                   "invalid": sum(not r["valid"] for r in done)}

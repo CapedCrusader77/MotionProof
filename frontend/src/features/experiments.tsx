@@ -4,9 +4,10 @@ import { api } from "../lib/api";
 import { useAsync } from "../hooks/useAsync";
 import { useExperiment, useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
-import type { Constraint, Distribution, ExperimentConfig, Progress, Task } from "../lib/types";
-import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Stat, fmt, metricLabel, metricUnit, pct } from "../components/ui";
-import { TASK_LABEL, TASK_METRICS, TaskEditor, defaultTask } from "../components/TaskEditor";
+import type { Constraint, Distribution, ExperimentConfig, Progress } from "../lib/types";
+import { Alert, Badge, Empty, Field, Load, MetricNum, NeedSelection, Num, Panel, Stat, fmt, metricLabel, metricUnit, pct } from "../components/ui";
+import { TASK_LABEL, TaskEditor, taskMetrics } from "../components/TaskEditor";
+import { useTask } from "../hooks/useTask";
 import { statusBadge } from "./projects";
 
 const STEPS = ["Model", "Manufacturing", "Operating", "Sampling", "Task", "Constraints", "Review", "Launch"];
@@ -26,7 +27,7 @@ export function BuilderScreen() {
   const tols = useAsync(modelId ? () => api.tolerances(modelId) : null, [modelId]);
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
-  const [task, setTask] = useState<Task | null>(null);
+  const { joints, task, setTask } = useTask(model.data);
   const [method, setMethod] = useState("monte_carlo");
   const [samples, setSamples] = useState(200);
   const [seed, setSeed] = useState(42);
@@ -37,11 +38,12 @@ export function BuilderScreen() {
   const [speed, setSpeed] = useState<[number, number]>([0.8, 1.2]);
   const [voltVar, setVoltVar] = useState(false);
   const [volt, setVolt] = useState<[number, number]>([0.85, 1.0]);
+  const [warmVar, setWarmVar] = useState(false);
+  const [warm, setWarm] = useState<[number, number]>([0, 10]);
   const [constraints, setConstraints] = useState<Constraint[]>([]);
   const [probe, setProbe] = useState<{ metrics: Record<string, number>; seconds: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const driven = Object.keys(model.data?.spec.drives ?? {});
-  useEffect(() => { if (driven.length && !task) setTask(defaultTask("reversal", driven[0])); }, [driven, task]);
   // one nominal run supplies the available metrics, their nominal values and a time estimate
   useEffect(() => {
     if (!modelId || !task) return;
@@ -58,6 +60,7 @@ export function BuilderScreen() {
   if (payloadVar) operating.payload_mass = { type: "uniform", low: payload[0], high: payload[1] };
   if (speedVar) operating.speed_scale = { type: "uniform", low: speed[0], high: speed[1] };
   if (voltVar) operating.supply_voltage_scale = { type: "uniform", low: volt[0], high: volt[1] };
+  if (warmVar) operating.temperature_change = { type: "uniform", low: warm[0], high: warm[1] };
   const nTol = tols.data?.tolerances.length ?? 0;
   const dims = nTol + Object.keys(operating).length;
   const scenarios = method === "boundary" ? 2 * dims + 1 : samples * (["latin_hypercube", "sobol"].includes(method) ? replicates : 1);
@@ -70,6 +73,7 @@ export function BuilderScreen() {
   if (payloadVar && !(payload[1] > payload[0] && payload[0] >= 0)) problems.push("Payload range must satisfy 0 ≤ low < high.");
   if (speedVar && !(speed[1] > speed[0] && speed[0] > 0)) problems.push("Speed range must satisfy 0 < low < high.");
   if (voltVar && !(volt[1] > volt[0] && volt[0] > 0)) problems.push("Supply voltage range must satisfy 0 < low < high.");
+  if (warmVar && !(warm[1] > warm[0])) problems.push("Temperature range must satisfy low < high.");
   if (constraints.some((c) => !c.name.trim() || !Number.isFinite(c.limit))) problems.push("Every constraint needs a name and a numeric limit.");
   if (new Set(constraints.map((c) => c.name)).size !== constraints.length) problems.push("Constraint names must be unique.");
   if (constraints.length === 0) problems.push("Add at least one performance constraint.");
@@ -89,12 +93,10 @@ export function BuilderScreen() {
     } catch (e) { notify("error", (e as Error).message); } finally { setBusy(false); }
   };
   const addConstraint = (metric: string) => {
-    const [k] = metricUnit(metric);
     const base = probe?.metrics[metric] ?? 0;
     const lower = metric.startsWith("min_");
     // the limit starts at the nominal result so the engineer consciously sets the requirement
     setConstraints([...constraints, { name: metric, metric, op: lower ? ">=" : "<=", limit: Number((base).toPrecision(4)) }]);
-    void k;
   };
 
   return (
@@ -135,26 +137,30 @@ export function BuilderScreen() {
               {voltVar && <>{m && !Object.values(m.spec.drives).some((d) => d.motor.torque_constant && d.motor.winding_resistance && d.motor.supply_voltage) &&
                 <Alert kind="warn">No drive has a torque constant, winding resistance and supply voltage, so the voltage has no effect. Set them on the Mechanical model screen.</Alert>}
                 <div className="form"><Field label="Low"><Num value={volt[0]} min={0.01} onChange={(v) => setVolt([v, volt[1]])} /></Field>
-                <Field label="High"><Num value={volt[1]} min={0.01} onChange={(v) => setVolt([volt[0], v])} /></Field></div></>}</div>}
+                <Field label="High"><Num value={volt[1]} min={0.01} onChange={(v) => setVolt([volt[0], v])} /></Field></div></>}
+              {joints.some((j) => j.slides) && <><label className="check"><input type="checkbox" checked={warmVar} onChange={(e) => setWarmVar(e.target.checked)} />Vary the temperature of screws and belts (K above the reference temperature, uniform)</label>
+              {warmVar && <>{!Object.values(m.spec.drives).some((d) => d.gearbox.thermal_expansion) && <Alert kind="warn">No screw or belt states its thermal expansion, so the temperature has no effect. Set it on the Mechanical model screen.</Alert>}
+                <div className="form"><Field label="Low (K)"><Num value={warm[0]} onChange={(v) => setWarm([v, warm[1]])} /></Field>
+                <Field label="High (K)"><Num value={warm[1]} onChange={(v) => setWarm([warm[0], v])} /></Field></div></>}</>}</div>}
             {step === 3 && <div className="col"><div className="form three">
               <Field label="Method"><select value={method} onChange={(e) => setMethod(e.target.value)}>{Object.keys(SAMPLING).map((k) => <option key={k} value={k}>{k.replace(/_/g, " ")}</option>)}</select></Field>
               <Field label="Samples" hint={method === "boundary" ? "Fixed by the design: 2 × variables + 1" : undefined}><Num value={samples} min={1} max={100000} step={1} disabled={method === "boundary"} onChange={setSamples} /></Field>
               <Field label="Random seed"><Num value={seed} step={1} onChange={setSeed} /></Field>
               {["latin_hypercube", "sobol"].includes(method) && <Field label="Randomised replicates" hint="≥ 2 gives a confidence interval"><Num value={replicates} min={1} max={64} step={1} onChange={setReplicates} /></Field>}
             </div><Alert kind="info">{SAMPLING[method]}</Alert></div>}
-            {step === 4 && task && <div className="col"><TaskEditor task={task} joints={driven} onChange={(t) => { setTask(t); setConstraints([]); }} />
+            {step === 4 && task && <div className="col"><TaskEditor task={task} joints={joints} onChange={(t) => { setTask(t); setConstraints([]); }} />
               <p className="small muted">Changing the task clears the constraints, because the available metrics differ per task.</p></div>}
             {step === 5 && <div className="col">
               <div className="row center wrap"><span className="muted">Add a constraint on:</span>
-                {(task ? [...TASK_METRICS[task.type], "steps_lost", "end_stop_hits", "winding_temperature_rise"] : []).filter((k) => metrics.includes(k)).map((k) => <button key={k} className="btn small" onClick={() => addConstraint(k)}><Plus />{metricLabel(k)}</button>)}
+                {(task ? [...taskMetrics(task, joints), "steps_lost", "end_stop_hits", "winding_temperature_rise"] : []).filter((k) => metrics.includes(k)).map((k) => <button key={k} className="btn small" onClick={() => addConstraint(k)}><Plus />{metricLabel(k)}</button>)}
                 <select style={{ width: 210 }} value="" onChange={(e) => { if (e.target.value) addConstraint(e.target.value); }} aria-label="Other metric">
                   <option value="">Other metric…</option>{metrics.map((k) => <option key={k} value={k}>{metricLabel(k)}</option>)}</select></div>
               {constraints.length === 0 ? <Empty title="No constraints">A constraint turns a measured quantity into a pass/fail requirement. Each new limit starts at the nominal result; set it to your actual requirement.</Empty> : (
-                <table className="grid"><thead><tr><th>Name</th><th>Metric</th><th /><th className="num">Limit (SI)</th><th className="num">Displayed as</th><th className="num">Nominal result</th><th /></tr></thead><tbody>
+                <table className="grid"><thead><tr><th>Name</th><th>Metric</th><th /><th className="num">Limit</th><th>Unit</th><th className="num">Nominal result</th><th /></tr></thead><tbody>
                   {constraints.map((c, i) => { const [k, u] = metricUnit(c.metric); const upd = (p: Partial<Constraint>) => setConstraints(constraints.map((x, j) => (j === i ? { ...x, ...p } : x)));
                     return (<tr key={i}><td><input className="input" value={c.name} onChange={(e) => upd({ name: e.target.value })} aria-label="Constraint name" /></td><td>{metricLabel(c.metric)}</td>
                       <td><select value={c.op} onChange={(e) => upd({ op: e.target.value as Constraint["op"] })} aria-label="Operator" style={{ width: 60 }}><option>{"<="}</option><option>{">="}</option></select></td>
-                      <td style={{ width: 130 }}><Num value={c.limit} onChange={(v) => upd({ limit: v })} ariaLabel="Limit" /></td><td className="num">{fmt(c.limit * k)} {u}</td>
+                      <td style={{ width: 130 }}><MetricNum metric={c.metric} value={c.limit} onChange={(v) => upd({ limit: v })} ariaLabel="Limit" /></td><td className="muted">{u}</td>
                       <td className="num">{fmt((probe?.metrics[c.metric] ?? NaN) * k)} {u}</td>
                       <td><button className="btn ghost small" onClick={() => setConstraints(constraints.filter((_, j) => j !== i))} aria-label="Remove constraint"><Trash2 /></button></td></tr>); })}
                 </tbody></table>)}</div>}
@@ -240,6 +246,7 @@ export function MonitorScreen() {
               </div>
               {p?.job?.error && <Alert kind="bad">The run failed: {p.job.error}</Alert>}
               {p?.status === "cancelled" && <Alert kind="info">Cancelled after {done} scenarios. Completed scenarios are stored; Resume continues from scenario {done + 1}.</Alert>}
+              {p?.status === "interrupted" && <Alert kind="warn">The server stopped while this experiment was running. {done} of {total} scenarios are stored; {done < total ? `Resume continues from scenario ${done + 1}.` : "all of them finished."}</Alert>}
               <p className="small faint" style={{ marginTop: 8 }}>Progress is read from the backend job and the stored results file. One worker runs at a time.</p>
             </Panel>
             <Load state={exp}>{(e) => (

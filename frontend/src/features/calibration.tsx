@@ -1,23 +1,36 @@
 import { useEffect, useRef, useState } from "react";
-import { Play, Upload } from "lucide-react";
+import { Play, Trash2, Upload } from "lucide-react";
 import { api } from "../lib/api";
 import { isActive, useAsync, useJob } from "../hooks/useAsync";
 import { useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
-import type { Series, Task } from "../lib/types";
+import type { Series } from "../lib/types";
 import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Spinner, fmt } from "../components/ui";
 import { Lines } from "../components/charts";
-import { TaskEditor, defaultTask } from "../components/TaskEditor";
+import { TaskEditor } from "../components/TaskEditor";
+import { useTask } from "../hooks/useTask";
 
-const SIGNALS: Record<string, { label: string; units: string[] }> = {
+const TORQUE = { motor_torque: { label: "Motor torque", units: ["N*m", "mN*m"] } };
+const TURNING: Record<string, { label: string; units: string[] }> = {
   output_angle: { label: "Output angle", units: ["rad", "deg"] },
   motor_angle: { label: "Motor angle (referred to output)", units: ["rad", "deg"] },
-  motor_torque: { label: "Motor torque", units: ["N*m", "mN*m"] },
+  ...TORQUE,
   output_velocity: { label: "Output velocity", units: ["rad/s", "deg/s"] },
 };
-const PARAMS: Record<string, [number, number, string]> = {
+const SLIDING: Record<string, { label: string; units: string[] }> = {
+  output_position: { label: "Carriage position", units: ["mm", "m", "um", "in"] },
+  motor_position: { label: "Motor position (as travel)", units: ["mm", "m", "um", "in"] },
+  ...TORQUE,
+  output_speed: { label: "Carriage speed", units: ["mm/s", "m/s"] },
+};
+const SIGNALS = { ...TURNING, ...SLIDING };
+const TURNING_PARAMS: Record<string, [number, number, string]> = {
   backlash: [0, 0.03, "rad"], stiffness: [100, 20000, "N·m/rad"], friction: [0, 1, "N·m"], efficiency: [0.4, 1, "–"],
   damping: [0, 1, "N·m·s/rad"], zero_offset: [-0.05, 0.05, "rad"],
+};
+const SLIDING_PARAMS: Record<string, [number, number, string]> = {
+  backlash: [0, 1e-4, "m"], lead_error: [-5e-4, 5e-4, "m/m"], periodic_error: [0, 2e-5, "m"], stiffness: [1e6, 1e8, "N/m"],
+  friction: [0, 100, "N"], efficiency: [0.4, 1, "–"], damping: [0, 1000, "N·s/m"], zero_offset: [-1e-3, 1e-3, "m"],
 };
 interface Param { name: string; lower: number; upper: number }
 
@@ -32,12 +45,18 @@ export function CalibrationScreen() {
   const [timeColumn, setTimeColumn] = useState("");
   const [timeUnit, setTimeUnit] = useState("s");
   const [mapping, setMapping] = useState<Record<string, { column: string; unit: string }>>({});
-  const [params, setParams] = useState<Param[]>([{ name: "backlash", lower: 0, upper: 0.03 }]);
-  const [task, setTask] = useState<Task | null>(null);
+  const { joints, task, setTask } = useTask(model.data);
+  const [recorded, setRecorded] = useState<string | null>(null);
+  const joint = joints.find((j) => j.name === recorded) ?? joints.find((j) => task && "joint" in task && j.name === task.joint) ?? joints[0];
+  const signals = joint?.slides ? SLIDING : TURNING, PARAMS = joint?.slides ? SLIDING_PARAMS : TURNING_PARAMS;
+  const [edited, setEdited] = useState<{ slides: boolean; list: Param[] } | null>(null);
+  // bounds in radians say nothing about a joint that slides
+  const params = edited?.slides === !!joint?.slides ? edited.list : [{ name: "backlash", lower: 0, upper: PARAMS.backlash[1] }];
+  const setParams = (list: Param[]) => setEdited({ slides: !!joint?.slides, list });
+  const used = Object.fromEntries(Object.entries(mapping).filter(([k]) => k in signals));
   const [jobId, setJobId] = useState<string | null>(null);
   const job = useJob(jobId, (j) => { if (j.status === "failed") notify("error", j.error ?? "Calibration failed"); stored.reload(); });
   const driven = Object.keys(model.data?.spec.drives ?? {});
-  useEffect(() => { if (driven.length && !task) setTask(defaultTask("reversal", driven[0])); }, [driven, task]);
   const preview = files.data?.find((f) => f.file === calFile) ?? null;
   useEffect(() => { if (preview && !preview.columns.includes(timeColumn)) setTimeColumn(preview.columns[0] ?? ""); }, [preview, timeColumn]);
   if (!projectId || !modelId) return <NeedSelection what="model" action={<button className="btn primary" onClick={() => go("projects")}>Open projects</button>} />;
@@ -47,13 +66,13 @@ export function CalibrationScreen() {
     try { for (const f of Array.from(list)) await api.importMeasurement(projectId, f); notify("ok", "Measurement file imported"); files.reload(); }
     catch (e) { notify("error", (e as Error).message); }
   };
-  const ready = calFile && timeColumn && Object.keys(mapping).length > 0 && params.length > 0 && task && driven.length > 0
+  const ready = calFile && timeColumn && Object.keys(used).length > 0 && params.length > 0 && task && driven.length > 0
     && params.every((p) => p.upper > p.lower) && holdFile !== calFile;
   const run = async () => {
     if (!task) return;
     try {
       const j = await api.calibrate({ model_id: modelId, calibration_file: calFile, holdout_file: holdFile || null,
-        config: { task, time_column: timeColumn, time_unit: timeUnit, signals: mapping, parameters: params.map((p) => ({ joint: driven[0], ...p })) } });
+        config: { task, time_column: timeColumn, time_unit: timeUnit, signals: used, joint: joint?.name ?? null, parameters: params.map((p) => ({ joint: joint?.name ?? driven[0], ...p })) } });
       setJobId(j.id);
     } catch (e) { notify("error", (e as Error).message); }
   };
@@ -87,21 +106,22 @@ export function CalibrationScreen() {
               <Field label="Time unit"><select value={timeUnit} onChange={(e) => setTimeUnit(e.target.value)}><option>s</option><option>ms</option></select></Field>
             </div>
             <table className="grid" style={{ marginTop: 6 }}><thead><tr><th>Signal</th><th>Column</th><th>Unit</th></tr></thead><tbody>
-              {Object.entries(SIGNALS).map(([key, s]) => { const m = mapping[key]; return (<tr key={key}><td>{s.label}</td>
+              {Object.entries(signals).map(([key, s]) => { const m = mapping[key]; return (<tr key={key}><td>{s.label}</td>
                 <td><select value={m?.column ?? ""} aria-label={`${s.label} column`} onChange={(e) => { const next = { ...mapping }; if (e.target.value) next[key] = { column: e.target.value, unit: m?.unit ?? s.units[0] }; else delete next[key]; setMapping(next); }}>
                   <option value="">Not recorded</option>{preview.columns.filter((c) => c !== timeColumn).map((c) => <option key={c}>{c}</option>)}</select></td>
                 <td><select value={m?.unit ?? s.units[0]} disabled={!m} aria-label={`${s.label} unit`} onChange={(e) => m && setMapping({ ...mapping, [key]: { ...m, unit: e.target.value } })}>{s.units.map((x) => <option key={x}>{x}</option>)}</select></td></tr>); })}
             </tbody></table>
           </Panel>}
-          <Panel title="3 · Recorded task">{task && driven.length > 0 ? <TaskEditor task={task} joints={driven} onChange={setTask} /> : <Empty title="No driven joint">Configure the mechanical model first.</Empty>}
+          <Panel title="3 · Recorded task">{task && driven.length > 0 ? <><TaskEditor task={task} joints={joints} onChange={setTask} />
+            {joints.length > 1 && <Field label="Joint the signals were recorded on"><select value={joint?.name ?? ""} onChange={(e) => setRecorded(e.target.value)}>{joints.map((j) => <option key={j.name}>{j.name}</option>)}</select></Field>}</> : <Empty title="No driven joint">Configure the mechanical model first.</Empty>}
             <p className="small muted" style={{ marginTop: 6 }}>The simulated task must be the motion that was recorded, with the same timing.</p></Panel>
           <Panel title="4 · Parameters to estimate" actions={<>{isActive(job) && <Spinner label="Fitting" />}
             <button className="btn primary small" disabled={!ready || isActive(job)} onClick={run}><Play />Calibrate</button></>}>
             <table className="grid"><thead><tr><th>Parameter</th><th className="num">Lower bound</th><th className="num">Upper bound</th><th>Unit</th><th /></tr></thead><tbody>
               {params.map((p, i) => { const upd = (x: Partial<Param>) => setParams(params.map((q, j) => (j === i ? { ...q, ...x } : q))); return (<tr key={i}>
-                <td><select value={p.name} aria-label="Parameter" onChange={(e) => upd({ name: e.target.value, lower: PARAMS[e.target.value][0], upper: PARAMS[e.target.value][1] })}>{Object.keys(PARAMS).map((k) => <option key={k} value={k}>{k.replace(/_/g, " ")}</option>)}</select></td>
+                <td><select value={p.name} style={{ minWidth: 118 }} aria-label="Parameter" onChange={(e) => upd({ name: e.target.value, lower: PARAMS[e.target.value][0], upper: PARAMS[e.target.value][1] })}>{Object.keys(PARAMS).map((k) => <option key={k} value={k}>{k.replace(/_/g, " ")}</option>)}</select></td>
                 <td><Num value={p.lower} onChange={(v) => upd({ lower: v })} ariaLabel="Lower bound" /></td><td><Num value={p.upper} onChange={(v) => upd({ upper: v })} ariaLabel="Upper bound" /></td>
-                <td className="muted">{PARAMS[p.name][2]}</td><td><button className="btn ghost small" disabled={params.length === 1} onClick={() => setParams(params.filter((_, j) => j !== i))}>Remove</button></td></tr>); })}
+                <td className="muted">{PARAMS[p.name][2]}</td><td><button className="btn ghost small" aria-label={`Remove ${p.name.replace(/_/g, " ")}`} disabled={params.length === 1} onClick={() => setParams(params.filter((_, j) => j !== i))}><Trash2 /></button></td></tr>); })}
             </tbody></table>
             <button className="btn small" style={{ marginTop: 6 }} disabled={params.length >= Object.keys(PARAMS).length}
               onClick={() => { const free = Object.keys(PARAMS).find((k) => !params.some((p) => p.name === k)); if (free) setParams([...params, { name: free, lower: PARAMS[free][0], upper: PARAMS[free][1] }]); }}>Add parameter</button>

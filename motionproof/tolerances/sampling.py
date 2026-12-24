@@ -21,6 +21,7 @@ from motionproof.tolerances import distributions as D
 Arr = NDArray[np.float64]
 SamplingMethod = Literal["monte_carlo", "latin_hypercube", "sobol", "boundary", "corners"]
 MAX_CORNER_DIMS = 12
+OPERATING_UNITS = {"payload_mass": "kg", "temperature_change": "K"}  # the others are factors
 
 
 def design_value(tol: Tolerance) -> float:
@@ -80,7 +81,8 @@ class VariableSpace:
             for t in spec.tolerances
         ]
         for name, dist in (operating or {}).items():
-            variables.append(Variable(f"op.{name}", dist, D.mean_std(dist)[0], "operating"))
+            variables.append(Variable(f"op.{name}", dist, D.mean_std(dist)[0], "operating",
+                                      OPERATING_UNITS.get(name, "")))
         return cls(variables, spec.correlations)
 
     def _matrix(self, correlations: list[Correlation]) -> Arr | None:

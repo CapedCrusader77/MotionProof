@@ -140,6 +140,7 @@ def test_adaptive_workspace_rootcause_degradation_fidelity(client: TestClient, i
     j = wait(client, client.post(f"{API}/rootcause", json={
         "experiment_id": exp["id"], "scenario": failed[0]["id"]}).json())
     rc = client.get(f"{API}/artifacts/{j['result']}/rootcause").json()
+    assert set(rc["trace_joints"].values()) == {"revolute"} and rc["trace_focus"] in rc["trace_joints"]
     assert rc["contributions"] and rc["explanation"] and rc["trace"]["t"]
 
     j = wait(client, client.post(f"{API}/degradation/experiments", json={

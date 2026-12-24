@@ -13,13 +13,14 @@ that produced it:
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import numpy as np
 
 from motionproof.core.schema import Fit, MechanicalModelSpec
-from motionproof.core.units import angle_factor, length_factor
+from motionproof.core.units import angle_factor, length_factor, ratio_factor
 from motionproof.manufacturing.features import (
     AxisShift,
     RunningGap,
@@ -32,6 +33,22 @@ from motionproof.transmissions.gears import StageResult, evaluate_stage
 
 LENGTH_TARGETS = {"radial_play", "offset_x", "offset_y", "offset_z", "bearing_friction_arm"}
 ANGLE_TARGETS = {"backlash", "tilt_x", "tilt_y", "zero_offset"}
+
+
+def _target_factor(target: str, unit: str, slides: bool) -> float:
+    """Converts a tolerance's unit to the SI unit of the joint parameter it acts on."""
+    if slides:
+        if target in ("backlash", "zero_offset", "periodic_error"):
+            return length_factor(unit)
+        if target == "lead_error":
+            return ratio_factor(unit)
+        if target == "bearing_friction_arm":  # a friction coefficient here
+            return 1.0
+    if target in LENGTH_TARGETS:
+        return length_factor(unit)
+    if target in ANGLE_TARGETS:
+        return angle_factor(unit)
+    return 1.0
 
 
 @dataclass
@@ -50,7 +67,11 @@ class FitResult:
 
 @dataclass
 class JointVariant:
-    """Physical parameters of one driven joint for one manufactured variant (SI)."""
+    """Physical parameters of one driven joint for one manufactured variant (SI).
+
+    A joint that slides has metres and newtons where one that turns has rad and N*m, and its
+    ``ratio`` is motor rad per metre.
+    """
 
     joint: str
     ratio: float
@@ -74,7 +95,20 @@ class JointVariant:
     bearing_friction_arm: float = 0.0
     # operating condition: supply voltage as a share of the motor's rated supply voltage
     voltage_scale: float = 1.0
+    # sliding joints
+    slides: bool = False
+    lead_error: float = 0.0  # travel gained per travel, m/m
+    periodic_error: float = 0.0  # amplitude, once per turn of the screw or pulley, m
+    pitch: float = 0.0  # turns of the screw or pulley per travel, rad/m
+    carriage_tilt: float = 0.0  # the carriage leaning in its play, about the tilt_x direction, rad
 
+    def distortion(self, q: float) -> float:
+        """What the transmission adds at motor position ``q`` (output units) to the ideal motion:
+        transmission error, and for a joint that slides the errors of the screw or belt."""
+        wave = sum(a * math.sin(c * q + ph) for a, c, ph in self.te)
+        if not self.slides:
+            return wave
+        return wave + self.lead_error * q + self.periodic_error * math.sin(self.pitch * q)
 
 @dataclass
 class Variant:
@@ -114,6 +148,9 @@ def _joint_dict(jv: JointVariant) -> dict[str, Any]:
         del d["bearing_friction_arm"]
     if d["voltage_scale"] == 1.0:
         del d["voltage_scale"]
+    if not d["slides"]:
+        for key in ("slides", "lead_error", "periodic_error", "pitch", "carriage_tilt"):
+            del d[key]
     return d
 
 
@@ -162,10 +199,11 @@ def resolve_variant(spec: MechanicalModelSpec, values: dict[str, float]) -> Vari
     for name, drive in spec.drives.items():
         g = drive.gearbox
         joints[name] = JointVariant(
-            joint=name, ratio=g.ratio, backlash=g.backlash, efficiency=g.efficiency,
+            joint=name, ratio=g.output_ratio, backlash=g.backlash, efficiency=g.efficiency,
             stiffness=g.stiffness, damping_ratio=g.damping_ratio, friction=drive.friction,
             damping=drive.damping, static_friction=drive.static_friction,
-            bearing_friction_arm=drive.bearing_friction_arm,
+            bearing_friction_arm=drive.bearing_friction_arm, slides=drive.slides,
+            pitch=0.0 if g.travel_per_rev is None else 2.0 * math.pi / g.travel_per_rev,
         )
 
     # --- specification conformance ------------------------------------------------
@@ -198,12 +236,15 @@ def resolve_variant(spec: MechanicalModelSpec, values: dict[str, float]) -> Vari
             (s for s in spec.gear_stages if s.joint == name), key=lambda s: s.order
         )
         res = {r.stage: r for r in stages}
+        # a screw or pulley behind the last stage turns its output angle into travel
+        travel = spec.drives[name].gearbox.travel_per_rev
+        per_rad = 1.0 if travel is None else travel / (2.0 * math.pi)
         for i, st in enumerate(mine):
             downstream = float(np.prod([s.ratio for s in mine[i + 1:]])) if mine[i + 1:] else 1.0
             r = res[st.id]
-            jv.backlash += r.backlash_angle / downstream
+            jv.backlash += r.backlash_angle / downstream * per_rad
             if r.te_amplitude_input > 0:
-                to_output = st.ratio * downstream
+                to_output = st.ratio * downstream / per_rad
                 jv.te.append((r.te_amplitude_input / to_output, to_output, r.te_phase))
             levels[f"stage.{st.id}"] = "C"
             if r.binding:
@@ -218,14 +259,9 @@ def resolve_variant(spec: MechanicalModelSpec, values: dict[str, float]) -> Vari
         if e.joint not in joints:
             raise KeyError(f"effect targets joint {e.joint!r}, which has no drive defined")
         tol = spec.tolerance(e.tolerance)
-        if e.target in LENGTH_TARGETS:
-            k = length_factor(tol.unit)
-        elif e.target in ANGLE_TARGETS:
-            k = angle_factor(tol.unit)
-        else:
-            k = 1.0
-        actual, dev = values[tol.id] * k, (values[tol.id] - tol.nominal) * k
         jv = joints[e.joint]
+        k = _target_factor(e.target, tol.unit, jv.slides)
+        actual, dev = values[tol.id] * k, (values[tol.id] - tol.nominal) * k
         levels[f"{e.joint}.{e.target}"] = "C"
         if e.target.startswith("offset_"):
             idx = "xyz".index(e.target[-1])
@@ -254,7 +290,10 @@ def resolve_variant(spec: MechanicalModelSpec, values: dict[str, float]) -> Vari
         # worst-case seating: the shaft drops by half the play and the two bearing rows sit at
         # opposite extremes, tilting the axis by play / span.
         jv.offset = (jv.offset[0], jv.offset[1], jv.offset[2] - play / 2.0)
-        jv.tilt_y += play / rs.bearing_span
+        if jv.slides:  # the carriage leans, but still travels along its guide
+            jv.carriage_tilt += play / rs.bearing_span
+        else:
+            jv.tilt_y += play / rs.bearing_span
         levels[f"{rs.joint}.radial_play"] = "C"
 
     for jv in joints.values():

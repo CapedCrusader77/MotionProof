@@ -127,7 +127,7 @@ export function ScenarioReplay({ experimentId, scenario }: { experimentId: strin
           : <Alert kind="bad">Not reproduced. Differing metrics: {Object.keys(d.differences).join(", ") || "pass/fail status"}.</Alert>}
         <div className="row wrap">{d.replayed.failures.map((f, i) => <Badge key={i} kind="bad" title={f.constraint}>{f.category.replace(/_/g, " ")}: {f.name}</Badge>)}
           {d.replayed.out_of_spec.map((o) => <Badge key={o} kind="warn">out of spec: {o}</Badge>)}</div>
-        {d.replayed.trace && <TraceCharts r={{ valid: true, metrics: d.replayed.metrics, message: "", trace: d.replayed.trace, measurements: [] }} />}
+        {d.replayed.trace && <TraceCharts r={{ valid: true, metrics: d.replayed.metrics, message: "", trace: d.replayed.trace, measurements: [], joints: d.replayed.trace_joints, focus: d.replayed.trace_focus }} />}
       </div>)}</Load>
     </Panel>
   );
@@ -237,7 +237,7 @@ export function WorstCaseScreen() {
       <div className="page-head"><h1>Worst-case explorer</h1><span className="sub">{exp.data?.name}</span></div>
       <Panel title="Search" actions={<><JobLine job={wc.job} onCancel={wc.cancel} />
         <button className="btn primary small" disabled={wc.busy || !metric || !(budget >= 10)} onClick={() => wc.start({ metric, direction, algorithm, budget, seed })}><Play />Search</button></>}>
-        <div className="form three" style={{ gridTemplateColumns: "repeat(5, minmax(0, 1fr))" }}>
+        <div className="form auto">
           <Field label="Objective metric">{base.data ? <MetricSelect metrics={base.data.metrics} value={metric} onChange={setMetric} /> : <Spinner />}</Field>
           <Field label="Direction"><select value={direction} onChange={(e) => setDirection(e.target.value)}><option value="maximise">maximise</option><option value="minimise">minimise</option></select></Field>
           <Field label="Algorithm"><select value={algorithm} onChange={(e) => setAlgorithm(e.target.value)}><option value="differential_evolution">differential evolution</option><option value="random">random search</option><option value="corners">boundary corners</option></select></Field>
@@ -278,7 +278,7 @@ export function WorstCaseScreen() {
                   <td className="num">{pos < 0.02 ? "lower bound" : pos > 0.98 ? "upper bound" : pct(pos, 0)}</td></tr>; })}
             </tbody></table>
           </Panel>
-          <Panel title="Confirmation simulation traces">{r.confirmation.trace ? <TraceCharts r={{ valid: true, metrics: r.confirmation.metrics, message: "", trace: r.confirmation.trace, measurements: [] }} /> : <Empty title="No trace" />}</Panel>
+          <Panel title="Confirmation simulation traces">{r.confirmation.trace ? <TraceCharts r={{ valid: true, metrics: r.confirmation.metrics, message: "", trace: r.confirmation.trace, measurements: [], joints: r.confirmation.trace_joints, focus: r.confirmation.trace_focus }} /> : <Empty title="No trace" />}</Panel>
         </div>
       </>)}
     </div>

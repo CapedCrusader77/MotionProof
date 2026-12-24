@@ -21,6 +21,7 @@ from rich.table import Table
 
 import motionproof
 from motionproof import services
+from motionproof.core.display import metric_text, metric_unit
 from motionproof.core.units import length_factor
 from motionproof.persistence.store import NotFound, Store
 
@@ -218,9 +219,10 @@ def serve(host: str = "127.0.0.1", port: int = 8000, home: HomeOpt = None,
             console.print("[bold yellow]Registration is open: anyone who can reach this server "
                           "can create an account. Use --production or "
                           "MOTIONPROOF_REGISTRATION=closed.[/]")
+    server = create_app(home)  # before the demo starts: it marks what a crash left running
     if cfg.local:
         _seed_demo_in_background(home)
-    uvicorn.run(create_app(home), host=host, port=port, log_level="info",
+    uvicorn.run(server, host=host, port=port, log_level="info",
                 server_header=False, proxy_headers=production,
                 forwarded_allow_ips=trusted_proxies if production else None)
 
@@ -310,6 +312,25 @@ def reference_hinge(output: Path) -> None:
     console.print(f"synthetic STEP assembly written to {write_hinge_step(output)}")
 
 
+@reference_app.command("slide")
+@guard
+def reference_slide(output: Path) -> None:
+    """Write a small synthetic STEP assembly of a linear axis (a ram in two bushings)."""
+    from motionproof.reference.slide import write_slide_step
+
+    console.print(f"synthetic STEP assembly written to {write_slide_step(output)}")
+
+
+@reference_app.command("arm")
+@guard
+def reference_arm(output: Path) -> None:
+    """Write the URDF file of a synthetic six-axis arm to try the import of robots with."""
+    from motionproof.reference import EXAMPLE_ARM
+
+    output.write_bytes(EXAMPLE_ARM.read_bytes())
+    console.print(f"synthetic robot arm written to {output}")
+
+
 @model_app.command("validate")
 @guard
 def model_validate(model_file: Path,
@@ -371,9 +392,12 @@ def model_simulate(
     else:
         if not res.valid:
             console.print(f"[red]invalid simulation:[/red] {res.message}")
-        table = Table("metric", "value")
+        elif res.message:
+            console.print(f"[yellow]note:[/yellow] {res.message}")
+        table = Table("metric", "value", "unit")
         for k, v in sorted(res.metrics.items()):
-            table.add_row(k, f"{v:.6g}")
+            factor, unit = metric_unit(k)
+            table.add_row(k, f"{v * factor + 0.0:.6g}", unit)  # + 0.0: no "-0"
         console.print(table)
         if frf:
             bode = Table("frequency Hz", "gain", "gain dB", "phase deg", "distortion")
@@ -384,6 +408,85 @@ def model_simulate(
                              f"{100 * dist:.1f}%")
             console.print(bode)
     raise typer.Exit(0 if res.valid else 1)
+
+
+@model_app.command("loads")
+@guard
+def model_loads(
+        model_file: Path,
+        task_file: Annotated[Path, typer.Argument(help="JSON or YAML file with one task")],
+        joint: Annotated[list[str] | None, typer.Option(
+            help="A joint the task moves; repeat for more (default: the driven joints).")] = None,
+        as_json: Annotated[bool, typer.Option("--json")] = False) -> None:
+    """What a task asks of every joint, and how well its drive covers that.
+
+    Torque (or force), speed and inertia by inverse dynamics, without a simulation. With a drive:
+    its share of the motor's torque, continuous torque and speed, and the gear ratios that would do.
+    """
+    from pydantic import TypeAdapter
+
+    from motionproof.simulation.tasks import Task
+    from motionproof.transmissions.sizing import requirements
+
+    raw = yaml.safe_load(task_file.read_text(encoding="utf-8"))
+    task = TypeAdapter(Task).validate_python(raw.get("task", raw))
+    found = requirements(_model(model_file), task, joint or None)
+    if as_json:
+        console.print_json(json.dumps(found))
+        return
+    table = Table("joint", "peak load", "RMS", "at rest", "peak speed", "inertia")
+    share = Table("joint", "peak torque", "continuous", "speed", "ratio", "ratios that do")
+    for r in found["joints"]:
+        load, speed, mass = ("N", "m/s", "kg") if r["slides"] else ("N*m", "rad/s", "kg*m2")
+        table.add_row(r["joint"], f"{r['load_peak']:.4g} {load}", f"{r['load_rms']:.4g}",
+                      f"{r['load_hold']:.4g}", f"{r['speed_peak']:.4g} {speed}",
+                      f"{r['inertia_max']:.3g} {mass}")
+        if d := r.get("drive"):
+            ends = ["any" if v is None else f"{v:.3g}" for v in d["ratio_range"] or ()]
+            fits = " to ".join(ends) or "none"
+            shares = [
+                "too fast" if v is None else f"[{'red' if v > 1 else 'green'}]{100 * v:.0f}%[/]"
+                for v in (d["torque_share"], d["continuous_share"], d["speed_share"])]
+            share.add_row(r["joint"], *shares, f"{d['ratio']:g}", fits)
+    console.print(table)
+    if share.row_count:
+        console.print("share of what the motor can do:")
+        console.print(share)
+
+
+@model_app.command("drives")
+@guard
+def model_drives(
+        model_file: Path,
+        joints: Annotated[list[str] | None, typer.Argument(
+            help="Joints to drive (default: all that are neither driven nor held).")] = None,
+        save: Annotated[bool, typer.Option(help="Add the drives to the model.")] = False) -> None:
+    """Suggest a drive for joints that have none: invented values, marked as assumed.
+
+    They are sized from the limits in the model file, or from the weight and inertia the joint
+    carries, and serve for a first run until data sheets are at hand.
+    """
+    from motionproof.transmissions.sizing import suggest_drive, undriven
+
+    model = _model(model_file)
+    names = joints or undriven(model)
+    if not names:
+        fail("every joint is driven or held")
+    known = [j for j in names if j in model.spec.drives]
+    if save and known:
+        fail(f"{', '.join(known)}: already driven. Remove the drive from the model first, or leave "
+             "out --save to see the suggestion only")
+    found = {j: suggest_drive(model, j) for j in names}
+    console.print(yaml.safe_dump({"drives": found}, sort_keys=False), markup=False)
+    if save:
+        raw = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+        raw["drives"] = {**raw.get("drives", {}), **found}
+        raw["held_joints"] = {k: v for k, v in raw.get("held_joints", {}).items() if k not in found}
+        if not raw.get("end_effector"):
+            last = [c for c in model.inventory.get("components", []) if c["body"] != "world"][-1]
+            raw["end_effector"] = {"body": last["body"], "offset": [0.0, 0.0, 0.0]}
+        saved = type(model).from_dict(raw, model.directory).save()
+        console.print(f"{len(found)} drives added to {saved}")
 
 
 @model_app.command("import")
@@ -399,6 +502,9 @@ def model_import(file: Path, directory: Path,
     console.print(f"{len(inv['components'])} components imported to {directory / 'model.yaml'}")
     for w in inv["warnings"]:
         console.print(f"[yellow]warning:[/yellow] {w}", markup=True)
+    if model.mj_model is not None and not model.spec.drives:
+        console.print(f"next: motionproof model drives {directory} --save gives every joint a "
+                      "drive to start with; motionproof model loads tells what a task asks of it")
     if inv["format"] == "step" and model.mj_model is None:
         console.print(f"next: motionproof model pairs {directory} lists the shafts that sit in "
                       "bores; motionproof model mechanism builds the moving model")
@@ -588,7 +694,6 @@ def experiment_run(experiment_file: Path, home: HomeOpt = None,
                             "cores, at most 4; small runs always use one)")] = None) -> None:
     """Run an experiment defined in YAML (keys: model, plus the experiment configuration)."""
     from motionproof.experiments.runner import Experiment, ExperimentConfig
-    from motionproof.statistics.robustness import summarise
 
     raw = yaml.safe_load(experiment_file.read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or "model" not in raw:
@@ -609,17 +714,57 @@ def experiment_run(experiment_file: Path, home: HomeOpt = None,
     store.register_experiment(eid, pid, mid, config.name, directory)
     console.print(f"experiment [bold]{eid}[/bold]: {exp.total} scenarios "
                   f"({config.sampling.method}, seed {config.sampling.seed})")
-    with console.status("running") as status:
-        out = exp.run(model, workers=workers, progress=lambda p: status.update(
-            f"{p['done']}/{p['total']}  passed {p['passed']}  failed {p['failed']}  "
-            f"invalid {p['invalid']}"))
+    _run_and_record(store, eid, exp, workers)
+
+
+def _run_and_record(store: Any, eid: str, exp: Any, workers: int | None) -> None:
+    """Run (or finish) an experiment with a progress line, then store and print its result."""
+    try:
+        with console.status("running") as status:
+            out = exp.run(workers=workers, progress=lambda p: status.update(
+                f"{p['done']}/{p['total']}  passed {p['passed']}  failed {p['failed']}  "
+                f"invalid {p['invalid']}"))
+    except KeyboardInterrupt:
+        store.update_experiment(eid, "interrupted")
+        console.print(f"stopped after {len(exp.results())} of {exp.total} scenarios; continue with "
+                      f"[bold]motionproof experiment resume {eid}[/bold]")
+        raise typer.Exit(130) from None
+    from motionproof.statistics.robustness import summarise
+
     summary = summarise(exp.manifest, exp.results())
-    store.update_experiment(eid, out["status"], {
-        "scenarios": summary["scenarios"], "all_constraints": summary["all_constraints"],
-        "failure_categories": summary["failure_categories"]})
+    _record(store, eid, out["status"], summary)
     _print_summary(summary)
-    console.print(f"stored in {directory}  ({out['elapsed']:.1f} s)")
+    console.print(f"stored in {exp.directory}  ({out['elapsed']:.1f} s)")
     raise typer.Exit(1 if summary["scenarios"]["failed"] else 0)
+
+
+def _record(store: Store, eid: str, status: str, summary: dict[str, Any]) -> None:
+    store.update_experiment(eid, status, {k: summary[k] for k in (
+        "scenarios", "all_constraints", "failure_categories")})
+
+
+@experiment_app.command("resume")
+@guard
+def experiment_resume(experiment: str, home: HomeOpt = None,
+                      workers: Annotated[int | None, typer.Option(
+                          min=1, help="Worker processes (default: half the CPU cores, at most 4)"
+                          )] = None) -> None:
+    """Continue an experiment that was stopped, from its last stored scenario."""
+    from motionproof.experiments.runner import Experiment
+    from motionproof.statistics.robustness import summarise
+
+    store = Store(home)
+    exp = Experiment.open(store.experiment(experiment)["directory"])
+    done = len(exp.results())
+    if done >= exp.total:
+        console.print(f"{experiment} is complete: {done} scenarios")
+        summary = summarise(exp.manifest, exp.results())
+        _record(store, experiment, "completed", summary)  # the stop may have come before this
+        _print_summary(summary)
+        raise typer.Exit(1 if summary["scenarios"]["failed"] else 0)
+    console.print(f"{experiment}: {done} of {exp.total} scenarios stored, "
+                  f"{exp.total - done} to run")
+    _run_and_record(store, experiment, exp, workers)
 
 
 def _print_summary(summary: dict[str, Any]) -> None:
@@ -631,7 +776,8 @@ def _print_summary(summary: dict[str, Any]) -> None:
         iv = c.get("interval")
         frac = c.get("pass_fraction")
         table.add_row(
-            name, f"{c['metric']} {c['op']} {c['limit']:g}" if "metric" in c else "all",
+            name, f"{c['metric']} {c['op']} {metric_text(c['metric'], c['limit'])}"
+            if "metric" in c else "all",
             "-" if frac is None else f"{100 * frac:.1f}%",
             f"{100 * iv[0]:.1f}-{100 * iv[1]:.1f}% ({c['interval_method']})" if iv
             else c.get("note", "-"),
@@ -706,19 +852,26 @@ def experiment_analyse(experiment: str, metric: str, home: HomeOpt = None) -> No
 def experiment_compare(experiment: str, scenario_a: str, scenario_b: str,
                        home: HomeOpt = None) -> None:
     """Compare the inputs and metrics of two stored scenarios."""
+    from motionproof.tolerances.sampling import VariableSpace
+
     exp = _experiment(home, experiment)
     res = {r["id"]: r for r in exp.results()}
     for s in (scenario_a, scenario_b):
         if s not in res:
             fail(f"scenario {s!r} not found")
     a, b = res[scenario_a], res[scenario_b]
-    table = Table("quantity", scenario_a, scenario_b, "difference")
+    units = {v.name.removeprefix("op."): v.unit
+             for v in VariableSpace.from_model(exp.model().spec, exp.config.operating).variables}
+    table = Table("quantity", scenario_a, scenario_b, "difference", "unit")
     for section in ("values", "operating", "metrics"):
         for k in sorted(set(a[section]) | set(b[section])):
             va, vb = a[section].get(k), b[section].get(k)
             if va is None or vb is None or va == vb:
                 continue
-            table.add_row(f"{section[:-1]}:{k}", f"{va:.6g}", f"{vb:.6g}", f"{vb - va:+.3g}")
+            factor, unit = metric_unit(k) if section == "metrics" else (
+                1.0, units.get(k, ""))
+            table.add_row(f"{section[:-1]}:{k}", f"{va * factor:.6g}", f"{vb * factor:.6g}",
+                          f"{(vb - va) * factor:+.3g}", unit)
     console.print(table)
     console.print(f"{scenario_a}: {'passed' if a['passed'] else 'FAILED'}   "
                   f"{scenario_b}: {'passed' if b['passed'] else 'FAILED'}")
@@ -756,8 +909,8 @@ def optimise(experiment: str, metric: str, direction: str = "maximise",
                                     f"{p['done']} evaluations, best {p['best']}"))
     worst_case.save(res, exp.directory / "worst_case.json")
     console.print(f"{res['algorithm']}: {res['evaluations']} evaluations")
-    console.print(f"{metric}: nominal {res['nominal_value']:.6g} -> worst found "
-                  f"{res['confirmed_value']:.6g} (confirmed by fresh simulation: "
+    console.print(f"{metric}: nominal {metric_text(metric, res['nominal_value'])} -> worst found "
+                  f"{metric_text(metric, res['confirmed_value'])} (confirmed by fresh simulation: "
                   f"{res['confirmation_matches']})")
     console.print(f"violates a constraint: [bold]{res['is_failure']}[/bold]")
     console.print(res["note"])
@@ -1200,12 +1353,14 @@ def hardware_test(config_file: Path,
         SerialDevice,
         SimulatedDevice,
         compare_with_simulation,
+        require_turning,
         run_test,
     )
 
     model, raw = _yaml_with_model(config_file)
     test, limits = HardwareTest.model_validate(raw["test"]), SafetyLimits.model_validate(
         raw["limits"])
+    require_turning(model, test.joint)
     dev: Any = SimulatedDevice(model, raw.get("simulated_truth")) if device == "simulated" \
         else SerialDevice(device)
     s = run_test(dev, test, limits, confirm_actuation=confirm)

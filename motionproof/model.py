@@ -9,13 +9,18 @@ from pathlib import Path
 from typing import Any
 
 import mujoco
+import numpy as np
 import yaml
 from pydantic import ValidationError
 
+from motionproof.core.files import write_atomic
 from motionproof.core.schema import MechanicalModelSpec
 from motionproof.manufacturing.variants import Variant, nominal_values, resolve_variant
+from motionproof.simulation.couplings import CouplingError, Couplings, loose_joints
 from motionproof.simulation.engine import Engine, SimResult, apply_axes
 from motionproof.simulation.tasks import _Task
+
+JOINT_TYPES = {0: "free", 1: "ball", 2: "prismatic", 3: "revolute"}  # mujoco.mjtJoint
 
 
 class ModelError(ValueError):
@@ -39,6 +44,7 @@ class MechanicalModel:
         src = spec.source
         self.xml_path: Path | None = None
         self.mj_model: mujoco.MjModel | None = None
+        self.floating: list[str] = []  # bodies with a free joint in the file, which are held here
         self.geometry_dir = directory / "geometry"
         if src.kind == "reference_design":
             from motionproof.reference import nema17_arm
@@ -60,6 +66,12 @@ class MechanicalModel:
                 raise ModelError(f"dynamics model file not found: {self.xml_path}")
             try:
                 self.mj_model = mujoco.MjModel.from_xml_path(str(self.xml_path))
+                if np.any(self.mj_model.jnt_type == mujoco.mjtJoint.mjJNT_FREE):
+                    from motionproof.cad.robots import fix_floating
+
+                    parsed = mujoco.MjSpec.from_file(str(self.xml_path))
+                    self.floating = fix_floating(parsed)
+                    self.mj_model = parsed.compile()
             except ValueError as exc:
                 raise ModelError(
                     f"MuJoCo could not compile {self.xml_path.name}: {exc}") from exc
@@ -109,8 +121,7 @@ class MechanicalModel:
     def save(self) -> Path:
         path = self.directory / "model.yaml"
         data = self.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
-        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-        return path
+        return write_atomic(path, yaml.safe_dump(data, sort_keys=False))
 
     # ------------------------------------------------------------------ identity
 
@@ -122,6 +133,13 @@ class MechanicalModel:
         for key in ("geometry_effects", "joint_axes", "mechanism"):
             if not data[key]:  # unused: the fingerprint of an existing model does not change
                 del data[key]
+        for drive in data["drives"].values():
+            for key in ("travel_per_rev", "thermal_expansion"):
+                if drive["gearbox"][key] is None:
+                    del drive["gearbox"][key]
+        for body in data.get("mechanism", {}).get("bodies", []):
+            if body["motion"] == "revolute":
+                del body["motion"]
         h.update(json.dumps(data, sort_keys=True).encode())
         if self.xml_path is not None:
             h.update(self.xml_path.read_bytes())
@@ -152,6 +170,9 @@ class MechanicalModel:
         return resolve_variant(self.spec, nominal_values(self.spec))
 
     def variant(self, values: dict[str, float]) -> Variant:
+        unknown = sorted(set(values) - {t.id for t in self.spec.tolerances})
+        if unknown:
+            raise ModelError(f"no tolerance is named {', '.join(map(repr, unknown[:5]))}")
         return resolve_variant(self.spec, {**nominal_values(self.spec), **values})
 
     def simulate(self, task: _Task, values: dict[str, float] | None = None,
@@ -185,6 +206,16 @@ class MechanicalModel:
             if jid < 0:
                 raise ModelError(f"unknown joint {name!r}")
             data.qpos[model.jnt_qposadr[jid]] = value
+        follow: set[int] = set()
+        if model.neq and self.spec.drives:  # the joints of a linkage follow the driven ones
+            own = [j for j, name in enumerate(self.joint_names())
+                   if name in self.spec.drives or name in self.spec.held_joints]
+            place, loose = np.array(data.qpos), loose_joints(model, own)
+            follow = set(range(model.njnt)) - set(own) - set(loose)
+            try:
+                Couplings(model, [int(model.jnt_dofadr[j]) for j in [*own, *loose]]).close(data)
+            except CouplingError:  # shown torn apart, as the sliders put it
+                data.qpos[:] = place
         mujoco.mj_kinematics(model, data)
         bodies = {}
         for b in range(model.nbody):
@@ -194,8 +225,10 @@ class MechanicalModel:
         for j in range(model.njnt):
             joints.append({
                 "name": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j),
+                "type": JOINT_TYPES[int(model.jnt_type[j])],
                 "anchor": data.xanchor[j].tolist(), "axis": data.xaxis[j].tolist(),
                 "range": model.jnt_range[j].tolist() if model.jnt_limited[j] else None,
                 "driven": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j)
-                in self.spec.drives})
+                in self.spec.drives, "follows": j in follow,
+                "value": float(data.qpos[model.jnt_qposadr[j]])})
         return {"bodies": bodies, "joints": joints}

@@ -13,7 +13,7 @@ Pose = dict[str, float]
 
 
 class _Task(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     payload_mass: float = Field(default=0.0, ge=0, description="kg at the end effector")
     pre_settle: float = Field(default=0.25, ge=0, description="s held at the start pose")
 
@@ -112,6 +112,7 @@ class Plan:
     sines: list[Sine] = field(default_factory=list)
     sine_joint: int = 0
     sine_amplitude: float = 0.0
+    focus: int = 0  # the joint the task is about: traced first, and whose lost motion is reported
 
     def add(self, dt: float, pose: Pose, label: str | None = None) -> None:
         t = (self.times[-1] if self.times else 0.0) + (dt if self.times else 0.0)
@@ -139,15 +140,16 @@ class Plan:
         if t >= times[-1]:
             return self.poses[-1], [0.0] * len(self.joints)
         i = bisect.bisect_right(times, t) - 1
+        q0, q1 = self.poses[i], self.poses[i + 1]
+        if q0 == q1:  # holding
+            return q0, [0.0] * len(q0)
         t0, t1 = times[i], times[i + 1]
         s = (t - t0) / (t1 - t0)
         blend = s**3 * (10 - 15 * s + 6 * s**2)
         rate = 30 * s**2 * (1 - s) ** 2 / (t1 - t0)
-        q0, q1 = self.poses[i], self.poses[i + 1]
         q = [a + (b - a) * blend for a, b in zip(q0, q1, strict=True)]
         qd = [(b - a) * rate for a, b in zip(q0, q1, strict=True)]
         return q, qd
-
 
     def _sine(self, t: float) -> tuple[list[float], list[float]]:
         seg = self.sines[bisect.bisect_right([s.t0 for s in self.sines], t) - 1]
@@ -180,6 +182,7 @@ def build_plan(task: _Task, joints: list[str]) -> Plan:
     elif isinstance(task, Reversal):
         if task.joint not in joints:
             raise KeyError(f"reversal joint {task.joint!r} is not a driven joint")
+        plan.focus = joints.index(task.joint)
         centre = task.target.get(task.joint, 0.0)
         below = {**task.target, task.joint: centre - task.excursion}
         above = {**task.target, task.joint: centre + task.excursion}
@@ -222,8 +225,12 @@ def build_plan(task: _Task, joints: list[str]) -> Plan:
             t = plan.sines[-1].t1
         plan.add(t - task.pre_settle, task.pose)
         plan.add(0.2, task.pose, "end")
-        plan.sine_joint = joints.index(task.joint)
+        plan.sine_joint = plan.focus = joints.index(task.joint)
         plan.sine_amplitude = task.amplitude
     else:
         raise TypeError(f"unsupported task {type(task).__name__}")
+    if not isinstance(task, Reversal | FrequencyResponse):
+        # no joint named: the first one that moves
+        plan.focus = next((i for i in range(len(joints))
+                           if len({pose[i] for pose in plan.poses}) > 1), 0)
     return plan

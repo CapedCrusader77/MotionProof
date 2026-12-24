@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 
 from motionproof.experiments.runner import versions
-from motionproof.hardware.device import HardwareTest
+from motionproof.hardware.device import HardwareTest, require_turning
 from motionproof.model import MechanicalModel
 from motionproof.tolerances.sampling import VariableSpace
 
@@ -50,6 +50,7 @@ def predict(model: MechanicalModel, test: HardwareTest, samples: int = 64, seed:
         raise PredictionError("use at least 20 samples for a 5 to 95 % range")
     if margin < 0:
         raise PredictionError("the margin cannot be negative")
+    require_turning(model, test.joint)
     space = VariableSpace.from_model(model.spec)
     design = space.design("monte_carlo", samples, seed)
     task = test.task()

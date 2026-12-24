@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 from scipy import stats
 
+from motionproof.core.display import metric_text
 from motionproof.experiments.runner import Experiment, evaluate_scenario
 from motionproof.model import MechanicalModel
 from motionproof.tolerances.sampling import VariableSpace
@@ -40,6 +41,10 @@ def investigate(experiment: Experiment, scenario_id: str,
     space = VariableSpace.from_model(model.spec, config.operating)
     nominal = dict(zip(space.names, space.nominal().tolist(), strict=True))
     bounds = dict(zip(space.names, space.bounds().tolist(), strict=True))
+    units = {v.name: "" if v.unit in ("1", "-") else v.unit for v in space.variables}
+
+    def with_unit(parameter: str, value: float) -> str:
+        return f"{value:.6g} {units[parameter]}".rstrip()
 
     violated = [c for c in config.constraints
                 if not stored["constraints"].get(c.name, {}).get("passed", True)]
@@ -102,7 +107,7 @@ def investigate(experiment: Experiment, scenario_id: str,
         res = evaluate_scenario(model, config, {**row, n: nominal[n]})
         bad = badness(res)
         entry: dict[str, Any] = {
-            "parameter": n, "value": row[n], "reference": nominal[n],
+            "parameter": n, "unit": units[n], "value": row[n], "reference": nominal[n],
             "local_first_order_effect": local[n],
             "association": association.get(n),
             "counterfactual": None if bad is None else {
@@ -118,8 +123,9 @@ def investigate(experiment: Experiment, scenario_id: str,
     lines = []
     name = target.name if target else "gear mesh clearance"
     unit_val = base["metrics"][metric]
-    lines.append(f"Scenario {scenario_id} violates '{name}': {metric} = {unit_val:.6g}"
-                 + (f" against a limit of {target.limit:g}." if target else
+    lines.append(f"Scenario {scenario_id} violates '{name}': {metric} = "
+                 + metric_text(metric, unit_val)
+                 + (f" against a limit of {metric_text(metric, target.limit)}." if target else
                     " (negative means the teeth bind)."))
     helped = [c for c in contributions if c["counterfactual"]
               and c["counterfactual"]["improvement"] > 0]
@@ -127,9 +133,10 @@ def investigate(experiment: Experiment, scenario_id: str,
         top = helped[0]
         cf = top["counterfactual"]
         lines.append(
-            f"Returning {top['parameter']} from {top['value']:.6g} to its nominal "
-            f"{top['reference']:.6g} in a controlled rerun changed {metric} to "
-            f"{cf['metric_after']:.6g} ({100 * cf['relative_improvement']:.0f} % better)"
+            f"Returning {top['parameter']} from {with_unit(top['parameter'], top['value'])} to its "
+            f"nominal {with_unit(top['parameter'], top['reference'])} in a controlled rerun "
+            f"changed {metric} to {metric_text(metric, cf['metric_after'])} "
+            f"({100 * cf['relative_improvement']:.0f} % better)"
             + (" and removed the failure." if cf["fixes_failure"] else
                "; the failure remained."))
         fixers = [c["parameter"] for c in helped if c["counterfactual"]["fixes_failure"]]

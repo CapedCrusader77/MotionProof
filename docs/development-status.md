@@ -2,6 +2,21 @@
 
 Updated 2026-11-15. Version 0.3.0 (advanced upgrade).
 
+## Linear axes, several joints and imported robots (unreleased)
+
+| Item | State | Evidence | Limits |
+|---|---|---|---|
+| Joints that slide: screw, belt or rack, lead and periodic error, linear scale, guide play and friction, steppers, end stops | Done | tests/physics/test_linear_axis.py, by hand calculation: holding torque and sag, lost motion, motor speed, lead error in three units, stepper lag, Abbe error of a leaning carriage | friction windup of single reversals up to 21 % of `2 fc / k` off (median 2 %); rigid nut and guide |
+| Linear axis from STEP to report | Done | tests/integration/test_linear_axis_workflow.py: tool error of 25 scenarios from the geometry; calibration recovers a lead error within 2 %; E2E from STEP file to pass rate | one guiding rod; engagement does not follow the stroke |
+| Several drives: metrics, traces, static loads, step size | Fixed | tests/physics/test_two_joints.py against statics by hand; all tests fail on the old code. 39 recorded single-drive runs bit-identical | |
+| Imported URDF and MJCF: contacts, actuators, gravity compensation, armature and solver switches of the file | Fixed | tests/integration/test_imported_machines.py against `m g L cos(q)` | |
+| Import of robots as they are published: folders, `package://`, includes, missing meshes | Done | tests/integration/test_robot_files.py; by hand, all robots of robosuite and gymnasium-robotics (2 of 16 before) and 108 of 121 files of PyBullet; holding torques of 52 machines within 0.5 % of a separate calculation | `.dae` shapes are not drawn; those files are not part of the repository |
+| Mimic joints and closed linkages of an imported file | Done | tests/physics/test_couplings.py: a level arm and a four-bar linkage against virtual work, at rest and in motion, through a change point and with tilted axes | through a change point it goes straight on, and the run says so; gaps of misaligned axes up to 1 mm are taken up without force |
+| Loads of the joints and drive sizing | Done | tests/physics/test_sizing.py: textbook two-link arm, agreement with the simulation within 3 %, ratio limits confirmed by simulated saturation | rigid links; RMS torque instead of a thermal model |
+| Several joints: time step along the whole path, energy balance | Fixed | tests/physics/test_two_joints.py; agreement with a step ten times finer | the balance rejects a run, it does not repair it |
+| Workspace integrity: concurrent edits, crashes, restarts, deletion | Fixed | tests/integration/test_workspace_integrity.py | the lock is per server process |
+| Web app: joints table, effects of tolerances, units | Done | 18 E2E tests; all 30 screens opened with three kinds of model at 1440 and 390 px without errors or overflow | |
+
 ## From STEP to motion (unreleased)
 
 | Item | State | Evidence | Limits |
@@ -218,9 +233,9 @@ assembly, the two poses and the design README from `out.zip`.
   screens are cramped below roughly 1100 px.
 * **NSGA-II** is not implemented; allocation is a Latin-hypercube screen with Pareto filtering.
 * **Fidelity 3 and 4** (tooth contact, bearing contact, FEA, thermal) are not implemented.
-* Planar, pin-slot and ball joints cannot be driven; only revolute joints.
-* Only `payload_mass`, `speed_scale` and `supply_voltage_scale` can be varied as operating
-  conditions.
+* Planar, pin-slot and ball joints cannot be driven; only revolute and prismatic joints.
+* Only `payload_mass`, `speed_scale`, `supply_voltage_scale` and `temperature_change` can be varied as
+  operating conditions.
 * Pushed to GitHub. Licence: MIT.
 * CI workflow (Windows and Linux, E2E with bundled Chromium): results on GitHub are not
   recorded here. Locally the E2E tests ran with the installed Chrome (`MP_E2E_CHANNEL=chrome`) because the
@@ -246,6 +261,6 @@ assembly, the two poses and the design README from `out.zip`.
 
 1. Import a real Fusion-exported MJCF and a real STEP assembly; fix what breaks.
 2. Record a reversal test on physical hardware and run calibration with a separate holdout.
-3. Drive each screen's launch actions in the E2E suite.
+3. Drive the remaining launch actions in the E2E suite: Engineering Challenge, Tolerance optimisation, Parts choice, Sobol indices, scans.
 4. Check the first CI run on GitHub.
-5. Level B for planar faces: lengths and face runout, and stack-ups over several parts.
+5. Level B for planar faces: lengths and face runout.

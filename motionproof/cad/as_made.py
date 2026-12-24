@@ -18,7 +18,7 @@ import cadquery as cq
 import numpy as np
 
 from motionproof.cad.features import solids_of
-from motionproof.cad.importers import safe_name
+from motionproof.cad.importers import stored_name
 from motionproof.cad.modify import (
     Arr,
     ModifyError,
@@ -65,7 +65,7 @@ def load_solids(model: MechanicalModel, components: Iterable[str]) -> dict[str, 
         raise GeometryUnavailable(f"the import has no component {unknown[0]!r}")
     folder = model.geometry_dir / BREP_DIR
     if any(not (folder / f"{c}.brep").is_file() for c in wanted):
-        original = model.directory / "original" / safe_name(str(model.inventory["source_file"]))
+        original = model.directory / "original" / stored_name(str(model.inventory["source_file"]))
         if not original.is_file():
             raise GeometryUnavailable(f"the original file {original.name} is missing from the "
                                       "model, so its solids cannot be rebuilt")

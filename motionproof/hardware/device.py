@@ -50,6 +50,17 @@ class ProtocolError(ValueError):
     pass
 
 
+def require_turning(model: MechanicalModel, joint: str) -> None:
+    """The rig protocol carries encoder angles; it has no message for a length."""
+    drive = model.spec.drives.get(joint)
+    if drive is None:
+        raise HardwareError(f"joint {joint!r} has no drive; driven joints: "
+                            f"{sorted(model.spec.drives)}")
+    if drive.slides:
+        raise HardwareError(f"joint {joint!r} slides, and the rig protocol measures angles; record "
+                            "the axis with your own equipment and use calibration instead")
+
+
 def with_parameters(jv: Any, values: dict[str, float]) -> Any:
     """Copy of a JointVariant with some float parameters replaced."""
     out = dataclasses.replace(jv)
@@ -198,8 +209,10 @@ class SimulatedDevice(Device):
             self._generate(HardwareTest.model_validate(command["test"]))
 
     def _generate(self, test: HardwareTest) -> None:
+        require_turning(self.model, test.joint)
         variant = self.model.nominal_variant()
         jv = variant.joints[test.joint]
+        self.ratio = self.model.spec.drives[test.joint].gearbox.ratio
         variant.joints[test.joint] = with_parameters(jv, self.truth)
         res = self.model.engine.run(variant, test.task(), keep_trace=True, trace_points=100_000)
         if not res.valid:
@@ -497,6 +510,7 @@ def compare_with_simulation(session: Session, model: MechanicalModel,
                             values: dict[str, float] | None = None) -> dict[str, Any]:
     """Overlay the session on a simulation of the same test with the model's parameters."""
     test = HardwareTest.model_validate(session.test)
+    require_turning(model, test.joint)
     res = model.engine.run(model.variant(values or {}), test.task(), keep_trace=True,
                            trace_points=20_000)
     if not res.valid:

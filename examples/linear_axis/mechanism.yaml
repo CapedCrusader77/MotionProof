@@ -1,0 +1,22 @@
+# The moving part of the example linear axis, for:
+#   motionproof reference slide slide.step
+#   motionproof model import slide.step slide/
+#   motionproof model pairs slide/                      (lists the pair ids used below)
+#   motionproof model mechanism slide/ mechanism.yaml
+bodies:
+  - id: ram
+    joint: x
+    motion: prismatic          # slides along the axis of its bushings instead of turning about it
+    components: [ram]          # every other part stays fixed
+    pairs:                     # the ram in the bushings of block A and block B
+      - solid_001/11-solid_003/5
+      - solid_002/5-solid_003/5
+    range: [0, 0.1]            # m
+materials:
+  ram:
+    density: 7850              # kg/m^3
+    source: steel, handbook density
+    confidence: estimated
+tip:                           # the point whose position error is reported: the tool, 55 mm below
+  body: ram
+  point_mm: [82, 0, 15]

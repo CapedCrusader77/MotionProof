@@ -314,7 +314,7 @@ def test_supply_voltage_scale_limits_a_fast_move(drive) -> None:  # type: ignore
     """kt 0.1 N*m/A, R 1 ohm, 12 V: no-load motor speed 120 rad/s (6 rad/s at the output). A
     1 rad move in 0.4 s peaks near 4.7 rad/s at the output; at half the voltage the no-load
     speed (3 rad/s) is below that, so the drive saturates and falls behind."""
-    from motionproof.experiments.runner import ExperimentError, apply_supply_voltage
+    from motionproof.experiments.runner import ExperimentError, apply_conditions
 
     motor = {"continuous_torque": 1.0, "peak_torque": 2.0, "max_speed": 300.0,
              "rotor_inertia": 1e-5, "torque_constant": 0.1, "winding_resistance": 1.0,
@@ -324,12 +324,12 @@ def test_supply_voltage_scale_limits_a_fast_move(drive) -> None:  # type: ignore
     results = {}
     for scale in (1.0, 0.5):
         variant = model.variant({})
-        apply_supply_voltage(variant, {"supply_voltage_scale": scale})
+        apply_conditions(model.spec, variant, {"supply_voltage_scale": scale})
         results[scale] = model.engine.run(variant, task, keep_trace=False).metrics
     assert results[0.5]["saturated_fraction"] > results[1.0]["saturated_fraction"]
     assert results[0.5]["tracking_error_max"] > 3 * results[1.0]["tracking_error_max"]
     with pytest.raises(ExperimentError, match="positive"):
-        apply_supply_voltage(model.variant({}), {"supply_voltage_scale": 0.0})
+        apply_conditions(model.spec, model.variant({}), {"supply_voltage_scale": 0.0})
 
 
 def test_stepper_rotor_trails_by_the_current_lag_at_speed(drive) -> None:  # type: ignore[no-untyped-def]

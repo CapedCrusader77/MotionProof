@@ -26,5 +26,10 @@ have no propagation model, and the validation panel says so.
 for assumed data, fewer than 30 measurements and Cpk below 1.0 or 1.33. The indices assume a
 stable normal process.
 
+**Drives:** a tolerance can act on a parameter of a drive: backlash, stiffness, friction, lead error,
+axis tilt and others. *For several joints* on the Tolerances screen gives the drives of a robot the same
+tolerance in one step, each joint its own. Backlash is usually quoted in arcmin; rad, mrad, deg and
+arcsec work too.
+
 A tolerance only affects results if it is bound to a fit, a gear stage or an effect; unbound
 tolerances are flagged.

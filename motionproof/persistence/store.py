@@ -20,6 +20,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from motionproof.core.files import write_atomic
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, demo INTEGER NOT NULL DEFAULT 0,
@@ -73,6 +75,16 @@ class Store:
         finally:
             conn.close()
 
+    def recover(self) -> int:
+        """Call when a server starts: whatever was running when the last one stopped is not
+        running any more. Results so far are on disk, so an experiment resumes from there."""
+        with self._conn() as c:
+            # rows of projects deleted before this was cleaned up on deletion
+            c.execute("DELETE FROM artifacts WHERE project_id NOT IN (SELECT id FROM projects)")
+            return sum(c.execute(f"UPDATE {table} SET status = 'interrupted' "
+                                 "WHERE status = 'running'").rowcount
+                       for table in ("experiments", "artifacts"))
+
     def _next_id(self, prefix: str) -> str:
         with self._lock, self._conn() as c:
             c.execute("INSERT INTO counters(name, value) VALUES(?, 0) "
@@ -112,8 +124,8 @@ class Store:
     def delete_project(self, pid: str) -> None:
         self.project(pid)
         with self._conn() as c:
-            c.execute("DELETE FROM experiments WHERE project_id = ?", (pid,))
-            c.execute("DELETE FROM models WHERE project_id = ?", (pid,))
+            for table in ("artifacts", "experiments", "models"):
+                c.execute(f"DELETE FROM {table} WHERE project_id = ?", (pid,))
             c.execute("DELETE FROM projects WHERE id = ?", (pid,))
         target = (self.home / "projects" / pid).resolve()
         if target.parent == (self.home / "projects").resolve() and target.is_dir():
@@ -244,8 +256,7 @@ class Store:
 
     def save_json(self, aid: str, name: str, data: Any) -> Path:
         path = Path(self.artifact(aid)["directory"]) / f"{name}.json"
-        path.write_text(json.dumps(data, default=_json_default), encoding="utf-8")
-        return path
+        return write_atomic(path, json.dumps(data, default=_json_default))
 
     def load_json(self, aid: str, name: str) -> Any:
         path = Path(self.artifact(aid)["directory"]) / f"{name}.json"

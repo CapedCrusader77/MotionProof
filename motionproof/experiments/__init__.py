@@ -63,7 +63,8 @@ class ManufacturingExperiment:
 
     def add_operating_variation(self, parameter: str, distribution: Distribution) -> None:
         """Vary an operating condition (``payload_mass``, ``speed_scale`` or
-        ``supply_voltage_scale``, which acts on motors with an electrical model)."""
+        ``supply_voltage_scale``, which acts on motors with an electrical model, or
+        ``temperature_change`` in K, which acts on screws and belts with a thermal expansion)."""
         self._operating[parameter] = distribution
 
     def fix(self, tolerance: str, value: float) -> None:

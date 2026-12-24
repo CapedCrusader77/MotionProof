@@ -31,7 +31,11 @@ from scipy.optimize import differential_evolution
 from scipy.stats import qmc
 
 from motionproof.core.schema import MechanicalModelSpec
-from motionproof.experiments.runner import ExperimentConfig, evaluate_scenario
+from motionproof.experiments.runner import (
+    ExperimentConfig,
+    apply_conditions,
+    evaluate_scenario,
+)
 from motionproof.fidelity.static import L1, L2, static_pose
 from motionproof.model import MechanicalModel
 from motionproof.optimisation.allocation import CostTerm, scaled_spec
@@ -39,7 +43,7 @@ from motionproof.tolerances.sampling import VariableSpace
 
 
 class _M(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 class Variable(_M):
@@ -82,7 +86,7 @@ class ChallengeConfig(_M):
     refine_generations: int = Field(default=4, ge=0, le=100)
     search_fidelity: Literal["L1", "L2"] = "L2"
     l1_pose: dict[str, float] | None = None
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def _check(self) -> ChallengeConfig:
@@ -261,8 +265,11 @@ class Challenge:
                 ok = res["passed"]
             else:
                 vals = {k: v for k, v in row.items() if not k.startswith("op.")}
+                vals.update(cfg.experiment.fixed)
                 payload = row.get("op.payload_mass", cfg.experiment.task.payload_mass)
                 variant = model.variant(vals)
+                apply_conditions(model.spec, variant,
+                                 {k[3:]: v for k, v in row.items() if k.startswith("op.")})
                 m = static_pose(model, variant, cfg.l1_pose or {}, payload)["metrics"]
                 ok_valid = True
                 fails = [{"category": v["category"]} for v in variant.violations]

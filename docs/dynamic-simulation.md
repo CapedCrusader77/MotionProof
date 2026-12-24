@@ -1,13 +1,36 @@
 # Dynamic simulation
 
+Joints turn or slide; for a joint that slides read m, N and N/m where this page says rad, N·m and
+N·m/rad ([linear axes](linear-axes.md)).
+
 Engine: MuJoCo 3.14 for the rigid bodies, `implicitfast` integrator, default time step 0.5 ms.
 The drive train is integrated beside it, explicitly, which is only stable while
 `gain × step / rotor inertia` and `frequency × step` stay below 2. A rotor that is light for its
 joint (a low gear ratio, or a heavy payload) passes that limit. From 1.5 on, the position loop is
 therefore evaluated at the end of the step, which is stable at any gain, and the step is cut until
 the rotor-on-gearbox oscillation is resolved; the result says so. Below 1.5 nothing changes.
+Joints in series are judged by the modes of all rotors and links together, since a light link between
+two gearboxes swings much faster than its own joint suggests, and along the whole path: an arm that
+passes through its straight pose is lightest there. The torque-speed curve limits driving;
+braking is limited by the peak torque alone, so a motor above its top speed still slows its load
+down.
 Payload is added as a point mass at the end effector. Joint misalignment (tilt, offset) is
 applied to the model geometry of the variant.
+
+As a last check the energy is balanced: links, rotors and springs may never hold more than they started
+with plus the work of the motors. A run that gains energy is reported as invalid.
+
+**Joints that follow others.** Mimic joints of a URDF and the equality constraints of an MJCF file (a
+coupled joint, a closed linkage) are solved with the drives: the passive joints are placed where the
+constraints want them, the coupling is as rigid as the links, and the drives carry the whole linkage.
+From the pose of the file the linkage is followed in small steps, so it keeps to the side on which it was
+drawn. Where it could fold either way (a parallelogram lying flat) it goes straight on, and the run
+says so. A pose that it does not reach makes the run invalid.
+
+A planar loop of hinges is over-constrained: if one axis is tilted, or rounded in the file, a gap across
+the plane remains that no joint can close. In a machine, play and bending take it up. Here the pins give
+way in exactly those directions, up to 1 mm or 1 mrad; the drives feel nothing of it. How much force it
+takes to press such a linkage together is not computed.
 
 **Tasks:** point-to-point, joint reversal, static hold, repeated cycles, workspace sweep,
 frequency response. Motion between poses is a rest-to-rest quintic.
@@ -28,7 +51,8 @@ friction and torque saturation make the response amplitude dependent; the screen
 the motor saturated.
 
 **Metrics:** end-effector error (final, max, mean, RMS) against the nominal design at the
-commanded pose; angle error; tracking error; lost motion and direction-dependent error
+commanded pose; with several drives, the angle by which the tool points elsewhere (final, max);
+angle error; tracking error; lost motion and direction-dependent error
 (reversal); repeatability (cycles); backlash; radial play; torque utilisation (peak demand over
 peak torque), RMS torque over continuous torque, speed ratio, saturated fraction; minimum mesh
 backlash; fit clearance.
@@ -36,7 +60,8 @@ backlash; fit clearance.
 **Traces:** time, command, motor and output angle, velocity, acceleration, motor torque,
 available torque, tracking error, end-effector error (about 400 points per run).
 
-A run is `invalid` when the state is non-finite or MuJoCo reports unstable acceleration;
+A run is `invalid` when the state is non-finite, MuJoCo reports unstable acceleration, the energy
+balance does not hold or a linkage does not reach a pose;
 invalid runs are counted separately and never as passes.
 
 Typical cost on the development laptop: about 0.05–0.1 s per reversal scenario.

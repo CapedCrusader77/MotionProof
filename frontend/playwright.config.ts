@@ -24,9 +24,10 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   // CI installs the bundled Chromium; locally MP_E2E_CHANNEL=chrome (or msedge) uses an installed
-  // browser instead of downloading one.
+  // browser instead of downloading one, and MP_E2E_BROWSER=/path/to/chromium any Chromium.
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"],
-    ...(process.env.MP_E2E_CHANNEL ? { channel: process.env.MP_E2E_CHANNEL } : {}) } }],
+    ...(process.env.MP_E2E_CHANNEL ? { channel: process.env.MP_E2E_CHANNEL } : {}),
+    ...(process.env.MP_E2E_BROWSER ? { launchOptions: { executablePath: process.env.MP_E2E_BROWSER } } : {}) } }],
   webServer: {
     command: `"${PYTHON}" -m motionproof.cli.main serve --require-sign-in --port ${PORT} --home "${HOME}"`,
     url: `http://127.0.0.1:${PORT}/api/v1/health`,

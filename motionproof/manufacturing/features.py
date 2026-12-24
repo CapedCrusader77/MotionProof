@@ -279,7 +279,7 @@ def joint_shifts(spec: MechanicalModelSpec, states: dict[str, CylinderState]
 
 @dataclass(frozen=True)
 class RunningGap:
-    """Room left for a journal to turn in its seat, once both are where they really are (mm)."""
+    """Room left for a journal to move in its seat, once both are where they really are (mm)."""
 
     fit: str
     joint: str
@@ -289,7 +289,7 @@ class RunningGap:
 
     @property
     def gap(self) -> float:
-        """Smallest radial gap during a full turn; negative: the journal binds."""
+        """Smallest radial gap (of a joint that turns: during a full turn); negative: it binds."""
         return self.clearance / 2 - self.misalignment
 
     def to_dict(self) -> dict[str, Any]:
@@ -311,8 +311,9 @@ def running_gaps(spec: MechanicalModelSpec, states: dict[str, CylinderState],
 
     A seat that is off the common axis of all seats takes up part of the clearance, and so does
     a journal that is off the common axis of all journals. The journal's share turns with the
-    joint, so over a full turn the two add up. Only fits that put a journal directly into a
-    seat are considered; rolling bearings in between accept some misalignment.
+    joint, so over a full turn the two add up; on a joint that slides both keep their direction
+    and only their difference counts. Only fits that put a journal directly into a seat are
+    considered; rolling bearings in between accept some misalignment.
     """
     out = []
     owner = {t.id: t.feature for t in spec.tolerances}
@@ -334,9 +335,13 @@ def running_gaps(spec: MechanicalModelSpec, states: dict[str, CylinderState],
             hi = min(float(s.centre @ axis) + s.length / 2 for s in two)
             if hi <= lo:
                 continue
-            worst = max(sum(float(np.linalg.norm(
-                _lateral(s.centre, s.offset, s.rotation, axis, z)
-                - _lateral(m.point, m.offset, m.rotation, axis, z)))
-                for s, m in zip(two, lines, strict=True)) for z in (lo, hi))
+            slides = spec.slides(ja.joint)
+            worst = 0.0
+            for z in (lo, hi):
+                off = [_lateral(s.centre, s.offset, s.rotation, axis, z)
+                       - _lateral(m.point, m.offset, m.rotation, axis, z)
+                       for s, m in zip(two, lines, strict=True)]
+                worst = max(worst, float(np.linalg.norm(off[0] - off[1])) if slides else
+                            sum(float(np.linalg.norm(o)) for o in off))
             out.append(RunningGap(fit.id, ja.joint, clearances[fit.id], worst, hi - lo))
     return out

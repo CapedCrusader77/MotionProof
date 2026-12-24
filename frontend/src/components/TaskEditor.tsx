@@ -1,4 +1,5 @@
-import type { Task } from "../lib/types";
+import { shown, sweepRange, unitsOf, type Joint } from "../lib/joints";
+import type { Dict, Task } from "../lib/types";
 import { Field, Num, fmt } from "./ui";
 
 export const TASK_LABEL: Record<Task["type"], string> = {
@@ -6,7 +7,7 @@ export const TASK_LABEL: Record<Task["type"], string> = {
   repeat_cycles: "Repeated cycles (repeatability)", workspace_sweep: "Workspace sweep",
   frequency_response: "Frequency response (stepped sine)",
 };
-export const TASK_METRICS: Record<Task["type"], string[]> = {
+const TASK_METRICS: Record<Task["type"], string[]> = {
   point_to_point: ["ee_error_final", "angle_error_final", "tracking_error_max", "torque_utilisation_peak"],
   reversal: ["direction_error_ee", "lost_motion", "ee_error_max", "torque_utilisation_peak"],
   static_hold: ["ee_error_final", "angle_error_final", "torque_utilisation_peak", "torque_rms_ratio"],
@@ -14,60 +15,109 @@ export const TASK_METRICS: Record<Task["type"], string[]> = {
   workspace_sweep: ["ee_error_max", "ee_error_rms", "torque_utilisation_peak"],
   frequency_response: ["frf_bandwidth", "frf_gain_peak", "frf_peak_frequency", "frf_distortion_max", "torque_utilisation_peak"],
 };
+/** The usual metrics of a task. A joint that slides reports lengths under names of their own. */
+export function taskMetrics(task: Task, joints: Joint[]): string[] {
+  const about = "joint" in task ? joints.filter((j) => j.name === task.joint) : joints;
+  const slides = about.some((j) => j.slides), turns = about.some((j) => !j.slides) || about.length === 0;
+  const turned = joints.length > 1; // the direction of the tool; with one joint that is the joint's own error
+  return TASK_METRICS[task.type].flatMap((m) => (m === "ee_error_final" && turned ? [m, "ee_rotation_error_final"] : m === "ee_error_max" && turned && task.type !== "static_hold" ? [m, "ee_rotation_error_max"] : !["angle_error_final", "tracking_error_max", "lost_motion"].includes(m) ? [m]
+    : [...(turns ? [m] : []), ...(slides ? [m.startsWith("angle_") ? "travel_error_final" : `travel_${m}`] : [])]));
+}
 
-export function defaultTask(type: Task["type"], joint: string): Task {
+/** Somewhere sensible for a joint to be: within its travel, and in its own unit. */
+function spots(j: Joint | undefined): { rest: number; work: number; swing: number; fine: number } {
+  const slides = j?.slides ?? false;
+  const [lo, hi] = j?.range ?? (slides ? [0, 0.2] : [-Math.PI, Math.PI]);
+  const inside = (v: number, room = 0) => (hi - lo <= 2 * room ? (lo + hi) / 2 : Math.min(Math.max(v, lo + room), hi - room));
+  const swing = Math.min(slides ? 0.02 : 0.2, (hi - lo) / 4);
+  const tidy = (v: number) => (slides ? Number(v.toFixed(4)) : v);
+  return { rest: tidy(inside(0)), work: tidy(slides ? lo + (hi - lo) / 2 : inside(Math.PI / 2, swing)), swing: tidy(swing), fine: slides ? 2e-4 : 0.002 };
+}
+
+/** Where every joint may rest: zero, or the end of its travel nearest to it. */
+export const restPose = (joints: Joint[]): Dict => Object.fromEntries(joints.map((q) => [q.name, spots(q).rest]));
+
+/** One box per joint, in degrees or millimetres; the values are SI. */
+export function PoseFields({ joints, value, onChange }: { joints: Joint[]; value: Dict; onChange: (v: Dict) => void }) {
+  return <>{joints.map((j) => { const [k, u] = unitsOf(j.slides).position; return (
+    <Field key={j.name} label={`Pose · ${j.name} (${u === "°" ? "deg" : u})`}><Num value={shown(value[j.name] ?? 0, k)} onChange={(v) => onChange({ ...value, [j.name]: v / k })} /></Field>); })}</>;
+}
+
+export function defaultTask(type: Task["type"], joints: Joint[], joint?: string): Task {
+  const j = joints.find((q) => q.name === joint) ?? joints[0];
+  const n = j?.name ?? "";
+  const s = spots(j);
+  const [lo, hi] = sweepRange(j);
+  // the other joints rest where they may be, so that every pose is one the machine can take
+  const rest: Dict = Object.fromEntries(joints.filter((q) => q.name !== n).map((q) => [q.name, spots(q).rest]));
+  const at = (v: number): Dict => ({ ...rest, [n]: v });
+  const far = j?.slides || j?.range ? s.work : 1.0;
   switch (type) {
-    case "point_to_point": return { type, start: { [joint]: 0 }, target: { [joint]: 1.0 }, duration: 1.0, settle: 0.4, payload_mass: 0.2 };
-    case "reversal": return { type, target: { [joint]: 1.5708 }, joint, excursion: 0.2, move_time: 0.6, settle: 0.4, payload_mass: 0.2 };
-    case "static_hold": return { type, pose: { [joint]: 0 }, duration: 0.6, payload_mass: 0.2 };
-    case "repeat_cycles": return { type, a: { [joint]: 0 }, b: { [joint]: 1.0 }, cycles: 3, move_time: 0.8, settle: 0.3, payload_mass: 0.2 };
-    case "frequency_response": return { type, pose: { [joint]: 0 }, joint, amplitude: 0.002, frequencies: [1, 2, 4, 8, 16, 32], cycles: 12, payload_mass: 0.2 };
-    case "workspace_sweep": return { type, poses: [{ [joint]: -0.8 }, { [joint]: 0 }, { [joint]: 0.8 }, { [joint]: 1.5708 }], move_time: 0.8, settle: 0.3, payload_mass: 0.2 };
+    case "point_to_point": return { type, start: at(s.rest), target: at(far), duration: 1.0, settle: 0.4, payload_mass: 0.2 };
+    case "reversal": return { type, target: at(j?.range || j?.slides ? s.work : 1.5708), joint: n, excursion: s.swing, move_time: 0.6, settle: 0.4, payload_mass: 0.2 };
+    case "static_hold": return { type, pose: at(s.rest), duration: 0.6, payload_mass: 0.2 };
+    case "repeat_cycles": return { type, a: at(s.rest), b: at(far), cycles: 3, move_time: 0.8, settle: 0.3, payload_mass: 0.2 };
+    case "frequency_response": return { type, pose: at(j?.slides ? s.work : s.rest), joint: n, amplitude: s.fine, frequencies: [1, 2, 4, 8, 16, 32], cycles: 12, payload_mass: 0.2 };
+    case "workspace_sweep": return { type, poses: (j?.slides || j?.range ? [0.1, 0.4, 0.7, 0.9].map((q) => Number((lo + q * (hi - lo)).toFixed(4))) : [-0.8, 0, 0.8, 1.5708]).map(at),
+      move_time: 0.8, settle: 0.3, payload_mass: 0.2 };
   }
 }
 
-const deg = (rad: number) => Number(((rad * 180) / Math.PI).toFixed(4));
-const rad = (d: number) => (d * Math.PI) / 180;
-
-export function TaskEditor({ task, joints, onChange }: { task: Task; joints: string[]; onChange: (t: Task) => void }) {
-  const joint = joints[0] ?? "";
-  const angle = (label: string, value: number, set: (v: number) => void) => (
-    <Field label={`${label} (deg)`} key={label}><Num value={deg(value)} onChange={(v) => set(rad(v))} /></Field>);
+export function TaskEditor({ task, joints, onChange }: { task: Task; joints: Joint[]; onChange: (t: Task) => void }) {
+  const about = "joint" in task ? task.joint : "";
+  const position = (label: string, joint: string, value: number, set: (v: number) => void) => {
+    const [k, u] = unitsOf(joints.find((j) => j.name === joint)?.slides ?? false).position;
+    return <Field label={`${label} (${u === "°" ? "deg" : u})`} key={label}><Num value={Number.isFinite(value) ? Number((value * k).toFixed(4)) : NaN} onChange={(v) => set(v / k)} /></Field>;
+  };
+  /** One field per joint; with a single joint the label names the pose only when it has to. */
+  const pose = (label: string, value: Dict, set: (v: Dict) => void, only?: (j: Joint) => boolean) =>
+    joints.filter((j) => !only || only(j)).map((j) => position(`${label} · ${j.name}`, j.name, value[j.name] ?? 0, (v) => set({ ...value, [j.name]: v })));
   const time = (label: string, value: number | undefined, key: string) => (
     <Field label={`${label} (s)`} key={key}><Num value={value ?? NaN} min={0.05} onChange={(v) => onChange({ ...task, [key]: v } as Task)} /></Field>);
+  const pick = (value: string) => (
+    // another joint may turn where this one slides: take a pose and a swing that suit it
+    <Field label="Joint"><select value={value} onChange={(e) => onChange({ ...defaultTask(task.type, joints, e.target.value), payload_mass: task.payload_mass })}>{joints.map((j) => <option key={j.name}>{j.name}</option>)}</select></Field>);
+  const others = (j: Joint) => j.name !== about;
+  const sweep = (j: Joint) => { const [k, u] = unitsOf(j.slides).position; return (
+    <Field key={j.name} label={`Poses · ${j.name} (${u === "°" ? "deg" : u}, comma-separated)`} wide>
+      <input className="input mono" defaultValue={task.type === "workspace_sweep" ? task.poses.map((p) => shown(p[j.name] ?? 0, k)).map((v) => Number(v.toFixed(4))).join(", ") : ""}
+        onBlur={(e) => { if (task.type !== "workspace_sweep") return;
+          const vals = e.target.value.split(/[,\s]+/).filter(Boolean).map(Number).filter(Number.isFinite);
+          // a joint with fewer values stays at its last one
+          const n = Math.max(vals.length, joints.length > 1 ? task.poses.length : 0);
+          if (vals.length >= 1 && n >= 2) onChange({ ...task, poses: Array.from({ length: n }, (_, i) => ({ ...(task.poses[i] ?? task.poses[task.poses.length - 1]), [j.name]: vals[Math.min(i, vals.length - 1)] / k })) }); }} /></Field>); };
   return (
     <div className="form">
       <Field label="Task" wide>
-        <select value={task.type} onChange={(e) => onChange(defaultTask(e.target.value as Task["type"], joint))}>
+        <select value={task.type} onChange={(e) => onChange(defaultTask(e.target.value as Task["type"], joints, about || undefined))}>
           {(Object.keys(TASK_LABEL) as Task["type"][]).map((t) => <option key={t} value={t}>{TASK_LABEL[t]}</option>)}
         </select></Field>
       {task.type === "point_to_point" && <>
-        {angle(`${joint} start`, task.start[joint] ?? 0, (v) => onChange({ ...task, start: { ...task.start, [joint]: v } }))}
-        {angle(`${joint} target`, task.target[joint] ?? 0, (v) => onChange({ ...task, target: { ...task.target, [joint]: v } }))}
+        {pose("start", task.start, (v) => onChange({ ...task, start: v }))}
+        {pose("target", task.target, (v) => onChange({ ...task, target: v }))}
         {time("Move duration", task.duration, "duration")}{time("Settle time", task.settle, "settle")}</>}
       {task.type === "reversal" && <>
-        <Field label="Joint"><select value={task.joint} onChange={(e) => onChange({ ...task, joint: e.target.value })}>{joints.map((j) => <option key={j}>{j}</option>)}</select></Field>
-        {angle("Target", task.target[task.joint] ?? 0, (v) => onChange({ ...task, target: { ...task.target, [task.joint]: v } }))}
-        {angle("Excursion", task.excursion ?? 0.2, (v) => onChange({ ...task, excursion: v }))}
+        {pick(task.joint)}
+        {position("Target", task.joint, task.target[task.joint] ?? 0, (v) => onChange({ ...task, target: { ...task.target, [task.joint]: v } }))}
+        {position("Excursion", task.joint, task.excursion ?? 0.2, (v) => onChange({ ...task, excursion: v }))}
+        {pose("Held", task.target, (v) => onChange({ ...task, target: v }), others)}
         {time("Move time", task.move_time, "move_time")}{time("Settle time", task.settle, "settle")}</>}
       {task.type === "static_hold" && <>
-        {angle(`${joint} pose`, task.pose[joint] ?? 0, (v) => onChange({ ...task, pose: { ...task.pose, [joint]: v } }))}
+        {pose("pose", task.pose, (v) => onChange({ ...task, pose: v }))}
         {time("Hold duration", task.duration, "duration")}</>}
       {task.type === "repeat_cycles" && <>
-        {angle(`${joint} A`, task.a[joint] ?? 0, (v) => onChange({ ...task, a: { ...task.a, [joint]: v } }))}
-        {angle(`${joint} B`, task.b[joint] ?? 0, (v) => onChange({ ...task, b: { ...task.b, [joint]: v } }))}
+        {pose("A", task.a, (v) => onChange({ ...task, a: v }))}
+        {pose("B", task.b, (v) => onChange({ ...task, b: v }))}
         <Field label="Cycles"><Num value={task.cycles ?? 3} min={1} max={50} step={1} onChange={(v) => onChange({ ...task, cycles: v })} /></Field>
         {time("Move time", task.move_time, "move_time")}</>}
       {task.type === "workspace_sweep" && <>
-        <Field label={`${joint} poses (deg, comma-separated)`} wide>
-          <input className="input mono" defaultValue={task.poses.map((p) => deg(p[joint] ?? 0)).join(", ")}
-            onBlur={(e) => { const vals = e.target.value.split(/[,\s]+/).filter(Boolean).map(Number).filter(Number.isFinite);
-              if (vals.length >= 2) onChange({ ...task, poses: vals.map((v) => ({ [joint]: rad(v) })) }); }} /></Field>
+        {joints.map(sweep)}
         {time("Move time", task.move_time, "move_time")}{time("Settle time", task.settle, "settle")}</>}
       {task.type === "frequency_response" && <>
-        <Field label="Joint"><select value={task.joint} onChange={(e) => onChange({ ...task, joint: e.target.value })}>{joints.map((j) => <option key={j}>{j}</option>)}</select></Field>
-        {angle("Centre pose", task.pose[task.joint] ?? 0, (v) => onChange({ ...task, pose: { ...task.pose, [task.joint]: v } }))}
-        {angle("Amplitude", task.amplitude ?? 0.005, (v) => onChange({ ...task, amplitude: v }))}
+        {pick(task.joint)}
+        {position("Centre pose", task.joint, task.pose[task.joint] ?? 0, (v) => onChange({ ...task, pose: { ...task.pose, [task.joint]: v } }))}
+        {position("Amplitude", task.joint, task.amplitude ?? 0.005, (v) => onChange({ ...task, amplitude: v }))}
+        {pose("Held", task.pose, (v) => onChange({ ...task, pose: v }), others)}
         <Field label="Cycles per frequency" hint="The second half is fitted; more cycles for lightly damped resonances">
           <Num value={task.cycles ?? 12} min={4} max={60} step={1} onChange={(v) => onChange({ ...task, cycles: Math.round(v) })} /></Field>
         <Field label="Frequencies (Hz, increasing)" wide

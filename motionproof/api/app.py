@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -24,7 +25,12 @@ from motionproof.ai.assistant import status as ai_status
 from motionproof.api.jobs import JobManager
 from motionproof.api.security import SecurityConfig
 from motionproof.api.security import install as install_security
-from motionproof.cad.importers import MAX_UPLOAD_BYTES, ImportFailure, safe_name
+from motionproof.cad.importers import (
+    MAX_UPLOAD_BYTES,
+    ImportFailure,
+    quote_name,
+    safe_name,
+)
 from motionproof.cad.mechanism import MechanismRequest, find_pairs
 from motionproof.calibration.fit import (
     CalibrationConfig,
@@ -33,6 +39,7 @@ from motionproof.calibration.fit import (
     preview_csv,
     read_csv,
 )
+from motionproof.core.files import write_atomic
 from motionproof.core.schema import Feature, Tolerance
 from motionproof.experiments.runner import (
     Experiment,
@@ -59,7 +66,7 @@ API = "/api/v1"
 
 
 class _Body(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 class ProjectIn(_Body):
@@ -75,7 +82,7 @@ class VariantRequest(_Body):
     model_id: str
     method: SamplingMethod = "monte_carlo"
     samples: int = Field(default=20, ge=1, le=500)
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
 
 
 class VariantValues(_Body):
@@ -117,6 +124,11 @@ class TaskRun(_Body):
     drives: dict[str, Any] | None = None
 
 
+class DrivesIn(_Body):
+    model_id: str
+    joints: list[str] = Field(min_length=1)
+
+
 class ExperimentIn(_Body):
     model_id: str
     config: ExperimentConfig
@@ -133,7 +145,7 @@ class OptimiseIn(_Body):
     direction: Literal["maximise", "minimise"] = "maximise"
     algorithm: worst_case.Algorithm = "differential_evolution"
     budget: int = Field(default=300, ge=10, le=20000)
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
     scenario: str | None = None
     allocation: alloc.AllocationConfig | None = None
     base_samples: int = Field(default=32, ge=8, le=1024)
@@ -165,6 +177,9 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     root.mkdir(parents=True, exist_ok=True)
     # every route sees the signed-in user's own workspace through this stand-in
     store: Store = UserStores(root)  # type: ignore[assignment]
+    for home_dir in (root, *sorted((root / "users").glob("*"))):
+        if (home_dir / "motionproof.db").is_file():
+            Store(home_dir).recover()
     security_cfg = SecurityConfig.from_env()
     jobs = JobManager(workers=1, max_per_user=security_cfg.max_jobs_per_user)
     app = FastAPI(title="MotionProof", version=motionproof.__version__,
@@ -250,6 +265,13 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     def project_delete(project_id: str, confirm: str = Query(...)) -> dict[str, Any]:
         if confirm != project_id:
             raise HTTPException(400, "confirm must equal the project id")
+        mine = {project_id} | {row["id"] for rows in (
+            store.models(project_id), store.experiments(project_id),
+            store.artifacts(project_id=project_id)) for row in rows}
+        busy = [j for j in jobs.active() if j["subject"] in mine]
+        if busy:
+            raise HTTPException(409, f"a job ({busy[0]['kind'].replace('_', ' ')}) is still "
+                                     "running in this project; stop it or wait for it first")
         store.delete_project(project_id)
         return {"deleted": project_id}
 
@@ -257,33 +279,58 @@ def create_app(home: str | Path | None = None) -> FastAPI:
 
     @app.post(f"{API}/models/import", status_code=201)
     async def model_import(project_id: str = Form(...), name: str | None = Form(None),
-                           mesh_units: str | None = Form(None),
+                           mesh_units: str | None = Form(None), main: str | None = Form(None),
                            files: list[UploadFile] = File(...)) -> dict[str, Any]:
+        """A file name may carry folders (robot/meshes/link1.stl): a URDF or MJCF file finds its
+        meshes there. ``main`` names the model among several files; otherwise it is the first."""
         store.project(project_id)
         with tempfile.TemporaryDirectory(prefix="mp_upload_") as tmp:
-            saved: list[Path] = []
+            saved: dict[str, Path] = {}
+            total = 0
             for up in files:
-                target = Path(tmp) / safe_name(up.filename or "upload")
-                size = 0
+                sent = up.filename or "upload"
+                parts = [quote_name(p) for p in sent.replace("\\", "/").split("/")
+                         if p not in ("", ".", "..")]
+                target = Path(tmp).joinpath(*(parts or ["upload"]))
+                target.parent.mkdir(parents=True, exist_ok=True)
                 with target.open("wb") as f:
                     while chunk := await up.read(1 << 20):
-                        size += len(chunk)
-                        if size > MAX_UPLOAD_BYTES:
-                            raise HTTPException(413, f"{up.filename} exceeds the "
+                        total += len(chunk)
+                        if total > MAX_UPLOAD_BYTES:
+                            raise HTTPException(413, "the upload exceeds the "
                                                      f"{MAX_UPLOAD_BYTES >> 20} MB limit")
                         f.write(chunk)
-                saved.append(target)
-            return services.import_model(store, project_id, saved, name, mesh_units or None)
+                saved[sent] = target
+            if main and main not in saved:
+                raise HTTPException(422, f"{main!r} is not among the uploaded files")
+            title = (main or next(iter(saved))).replace("\\", "/").rsplit("/", 1)[-1]
+            if name is None and "~" in quote_name(title) and "~" not in title:
+                name = Path(title).stem[:120]  # stored under a shortened name
+            # a large file takes seconds: the server goes on answering meanwhile
+            return await run_in_threadpool(
+                services.import_model, store, project_id, saved[main or next(iter(saved))], name,
+                mesh_units or None, Path(tmp))
 
-    @app.get(f"{API}/reference/hinge.step")
-    def reference_hinge() -> Response:
-        """A small synthetic STEP assembly to try the import with (three parts, one hinge)."""
+    @app.get(f"{API}/reference/{{name}}.step")
+    def reference_step(name: Literal["hinge", "slide"]) -> Response:
+        """A small synthetic STEP assembly to try the import with: an arm on a hinge, or a ram
+        that slides in two bushings (three parts each)."""
         from motionproof.reference.hinge import write_hinge_step
+        from motionproof.reference.slide import write_slide_step
 
-        with tempfile.TemporaryDirectory(prefix="mp_hinge_") as tmp:
-            data = write_hinge_step(Path(tmp) / "hinge.step").read_bytes()
+        write = write_hinge_step if name == "hinge" else write_slide_step
+        with tempfile.TemporaryDirectory(prefix="mp_example_") as tmp:
+            data = write(Path(tmp) / f"{name}.step").read_bytes()
         return Response(data, media_type="application/step", headers={
-            "Content-Disposition": 'attachment; filename="hinge.step"'})
+            "Content-Disposition": f'attachment; filename="{name}.step"'})
+
+    @app.get(f"{API}/reference/arm.urdf")
+    def reference_arm() -> Response:
+        """A synthetic six-axis arm to try the import of robots with."""
+        from motionproof.reference import EXAMPLE_ARM
+
+        return Response(EXAMPLE_ARM.read_bytes(), media_type="application/xml", headers={
+            "Content-Disposition": 'attachment; filename="arm.urdf"'})
 
     @app.post(f"{API}/models/reference", status_code=201)
     def model_reference(body: ModelRef) -> dict[str, Any]:
@@ -398,6 +445,12 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         services.edit_spec(store, model_id, mutate)
         return tolerance_list(model_id)
 
+    @app.post(f"{API}/tolerances/joints", status_code=201)
+    def tolerance_create_joints(model_id: str, body: services.JointTolerances) -> dict[str, Any]:
+        """The same tolerance on a drive parameter of several joints, with its effects."""
+        services.add_joint_tolerances(store, model_id, body)
+        return tolerance_list(model_id)
+
     @app.put(f"{API}/tolerances/{{tolerance_id}}")
     def tolerance_update(tolerance_id: str, model_id: str, tol: Tolerance) -> dict[str, Any]:
         if tol.id != tolerance_id:
@@ -415,10 +468,13 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     @app.delete(f"{API}/tolerances/{{tolerance_id}}")
     def tolerance_delete(tolerance_id: str, model_id: str) -> dict[str, Any]:
         def mutate(raw: dict[str, Any]) -> None:
+            before = len(raw.get("tolerances", []))
             raw["tolerances"] = [t for t in raw.get("tolerances", []) if t["id"] != tolerance_id]
-            # what the tolerance does to a solid belongs to it and goes with it
-            raw["geometry_effects"] = [e for e in raw.get("geometry_effects", [])
-                                       if e["tolerance"] != tolerance_id]
+            if len(raw["tolerances"]) == before:
+                raise NotFound(f"tolerance {tolerance_id!r} not found")
+            # what the tolerance does to a solid or a drive belongs to it and goes with it
+            for key in ("geometry_effects", "effects"):
+                raw[key] = [e for e in raw.get(key, []) if e["tolerance"] != tolerance_id]
         services.edit_spec(store, model_id, mutate)
         return tolerance_list(model_id)
 
@@ -458,6 +514,24 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         res = model.engine.run(variant, body.task, keep_trace=True)
         return res.to_dict() | {"variant": variant.to_dict(),
                                 "fidelity": model.spec.fidelity.value}
+
+    @app.post(f"{API}/tasks/loads")
+    def task_loads(body: TaskRun) -> dict[str, Any]:
+        """What the task asks of every driven joint, and how well its drive covers that."""
+        from motionproof.transmissions.sizing import requirements
+
+        model = services.load_model(store, body.model_id)
+        if body.drives is not None:
+            model = model.with_drives(body.drives)
+        return requirements(model, body.task)
+
+    @app.post(f"{API}/mechanics/suggest")
+    def mechanics_suggest(body: DrivesIn) -> dict[str, Any]:
+        """Invented drives, sized for the joints, to start with. Nothing is saved."""
+        from motionproof.transmissions.sizing import suggest_drive
+
+        model = services.load_model(store, body.model_id)
+        return {joint: suggest_drive(model, joint) for joint in body.joints}
 
     # ------------------------------------------------------------------ experiments
 
@@ -609,6 +683,9 @@ def create_app(home: str | Path | None = None) -> FastAPI:
                         raise ExperimentError(f"scenario {body.scenario!r} not found")
                     failing = exp.row(stored["index"])
                 else:
+                    if not (exp.directory / "worst_case.json").is_file():
+                        raise ExperimentError("name a scenario that fails, or run the worst-case "
+                                              "search first")
                     wc = json.loads((exp.directory / "worst_case.json").read_text("utf-8"))
                     failing = wc["configuration"]
                 out = worst_case.minimise_failure(model, cfg, failing)
@@ -636,8 +713,7 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             else:
                 out = alloc.compare_specs(model, cfg, body.variants or {}, body.samples,
                                                body.seed)
-            (exp.directory / f"{body.kind}.json").write_text(json.dumps(out, default=float),
-                                                             encoding="utf-8")
+            write_atomic(exp.directory / f"{body.kind}.json", json.dumps(out, default=float))
             return {"kind": body.kind, "status": out.get("status", "completed")}
         return jobs.submit(body.kind, experiment_id, work)
 
@@ -690,7 +766,7 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         def work(_progress: Any, _cancel: Any) -> dict[str, Any]:
             result = calibrate(model, body.config, cal, hold)
             result["model_fingerprint"] = model.fingerprint
-            out_path.write_text(json.dumps(result), encoding="utf-8")
+            write_atomic(out_path, json.dumps(result))
             return {"status": "completed"}
         return jobs.submit("calibration", body.model_id, work)
 

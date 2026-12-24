@@ -104,11 +104,17 @@ def summarise(manifest: dict[str, Any], results: list[dict[str, Any]],
     metrics: dict[str, Any] = {}
     if valid:
         for key in sorted(set.intersection(*(set(r["metrics"]) for r in valid))):
-            v = np.array([r["metrics"][key] for r in valid])
+            v = np.array([r["metrics"][key] for r in valid], dtype=float)
+            endless = int(np.sum(~np.isfinite(v)))  # e.g. utilisation of a motor without torque
+            v = v[np.isfinite(v)]
+            if not len(v):
+                continue
             metrics[key] = {"mean": float(v.mean()), "std": float(v.std(ddof=1)) if len(v) > 1
                             else 0.0, "min": float(v.min()), "p05": float(np.quantile(v, 0.05)),
                             "p50": float(np.quantile(v, 0.5)), "p95": float(np.quantile(v, 0.95)),
                             "max": float(v.max())}
+            if endless:
+                metrics[key]["not_finite"] = endless
     return {
         "scenarios": {"total": len(manifest["design"]["values"]), "completed": len(results),
                       "valid": len(valid), "invalid": len(results) - len(valid),
@@ -133,6 +139,7 @@ def summarise(manifest: dict[str, Any], results: list[dict[str, Any]],
 
 def histogram(values: list[float], bins: int = 30) -> dict[str, list[float]]:
     v = np.asarray(values, dtype=float)
+    v = v[np.isfinite(v)]  # a ratio to a limit of zero is infinite; it has no place on an axis
     if len(v) == 0:
         return {"x": [], "count": []}
     counts, edges = np.histogram(v, bins=bins)

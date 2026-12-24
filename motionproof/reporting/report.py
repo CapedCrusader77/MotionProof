@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from motionproof.core.display import metric_text, metric_unit
 from motionproof.experiments.runner import Experiment
 from motionproof.sensitivity.analysis import analyse
 from motionproof.statistics.robustness import summarise
@@ -24,8 +25,9 @@ LIMITATIONS = [
     "contact, bearing contact, structural deformation, thermal or fatigue effects.",
     "Backlash is a lost-motion relation derived from centre distance and clearance; "
     "tooth-profile errors are not modelled.",
-    "Sub-threshold friction preload can creep out (soft friction constraint), so trapped "
-    "windup is under-estimated.",
+    "Friction is a stick/slip switch without pre-sliding displacement; a slow reversal loses about "
+    "90 % of backlash + 2 friction / stiffness.",
+    "Parts do not touch each other: collisions and contacts are not simulated.",
     "Values marked 'assumed' are placeholders and carry no evidential weight.",
 ]
 
@@ -91,6 +93,8 @@ def build(experiment: Experiment, sensitivity_metric: str | None = None) -> dict
 def drive_summary(joint: str, d: dict[str, Any]) -> dict[str, Any]:
     """The drive train an experiment ran with, in words, so a report states its physics."""
     motor, gb, ctl = d["motor"], d["gearbox"], d.get("controller", {})
+    travel = gb.get("travel_per_rev")
+    load, pos = ("N", "m") if travel else ("N*m", "rad")
     if ctl.get("kind") == "stepper":
         control = f"open-loop stepper, {ctl.get('pole_pairs', 50)} pole pairs"
         if ctl.get("microsteps"):
@@ -102,13 +106,15 @@ def drive_summary(joint: str, d: dict[str, Any]) -> dict[str, Any]:
                    if ctl.get("feedback") == "output" else "servo, motor encoder")
         control += f", bandwidth {ctl.get('bandwidth', 40.0):g} rad/s"
         if ctl.get("encoder_counts"):
-            control += f", {ctl['encoder_counts']} counts/rev"
-    friction = f"Coulomb {d.get('friction', 0.0):g} N*m"
+            control += (f", {ctl['encoder_counts']} counts/"
+                        + ("m" if travel and ctl.get("feedback") == "output" else "rev"))
+    friction = f"Coulomb {d.get('friction', 0.0):g} {load}"
     if d.get("static_friction") is not None:
-        friction += (f", breakaway {d['static_friction']:g} N*m "
-                     f"(Stribeck {d.get('stribeck_velocity', 0.01):g} rad/s)")
+        friction += (f", breakaway {d['static_friction']:g} {load} "
+                     f"(Stribeck {d.get('stribeck_velocity', 0.01):g} {pos}/s)")
     if d.get("bearing_friction_arm"):
-        friction += f", bearing friction arm {d['bearing_friction_arm'] * 1e3:g} mm"
+        friction += (f", guide friction coefficient {d['bearing_friction_arm']:g}" if travel else
+                     f", bearing friction arm {d['bearing_friction_arm'] * 1e3:g} mm")
     electrical = [f"{label} {motor[k]:g} {unit}" for k, label, unit in (
         ("torque_constant", "kt", "N*m/A"), ("winding_resistance", "R", "ohm"),
         ("winding_inductance", "L", "H"), ("supply_voltage", "V", "V"),
@@ -117,11 +123,12 @@ def drive_summary(joint: str, d: dict[str, Any]) -> dict[str, Any]:
     return {
         "joint": joint, "motor": motor.get("model") or "motor",
         "motor_confidence": motor.get("confidence"),
-        "gearbox": f"{gb['ratio']:g}:1, efficiency {gb['efficiency']:g}, "
-                   f"stiffness {gb['stiffness']:g} N*m/rad",
+        "gearbox": f"{gb['ratio']:g}:1, "
+                   + (f"{travel * 1e3:g} mm of travel per turn, " if travel else "")
+                   + f"efficiency {gb['efficiency']:g}, stiffness {gb['stiffness']:g} {load}/{pos}",
         "gearbox_confidence": gb.get("confidence"),
         "control": control, "friction": friction,
-        "end_stops": (f"{limits[0]:g} to {limits[1]:g} rad" if limits else "none"),
+        "end_stops": (f"{limits[0]:g} to {limits[1]:g} {pos}" if limits else "none"),
         "electrical": ", ".join(electrical) or "not modelled",
     }
 
@@ -183,18 +190,21 @@ def to_markdown(rep: dict[str, Any]) -> str:
               "|---|---|---|---|---|"]
     for name, c in s["constraints"].items():
         civ = c.get("interval")
-        lines.append(f"| {name} | {c['metric']} {c['op']} {c['limit']:g} | "
+        lines.append(f"| {name} | {c['metric']} {c['op']} "
+                     f"{metric_text(c['metric'], c['limit'])} | "
                      f"{_pct(c.get('pass_fraction'))} | "
                      f"{_pct(civ[0]) + ' to ' + _pct(civ[1]) if civ else 'not available'} | "
                      f"{c['min_margin']:.3f} |" if c["min_margin"] is not None
-                     else f"| {name} | {c['metric']} {c['op']} {c['limit']:g} | n/a | n/a | n/a |")
+                     else f"| {name} | {c['metric']} {c['op']} "
+                          f"{metric_text(c['metric'], c['limit'])} | n/a | n/a | n/a |")
     lines += ["", "### Failure categories", ""]
     lines += [f"- {k}: {v} scenarios" for k, v in s["failure_categories"].items()] or ["- none"]
     lines += ["", "## Performance distributions", "",
-              "| Metric | Mean | 5% | Median | 95% | Max |", "|---|---|---|---|---|---|"]
+              "| Metric | Unit | Mean | 5% | Median | 95% | Max |", "|---|---|---|---|---|---|---|"]
     for k, v in s["metrics"].items():
-        lines.append(f"| {k} | {v['mean']:.5g} | {v['p05']:.5g} | {v['p50']:.5g} | "
-                     f"{v['p95']:.5g} | {v['max']:.5g} |")
+        factor, unit = metric_unit(k)
+        lines.append(f"| {k} | {unit or '-'} | " + " | ".join(
+            f"{v[q] * factor + 0.0:.5g}" for q in ("mean", "p05", "p50", "p95", "max")) + " |")
     if rep["sensitivity"]:
         sens = rep["sensitivity"]
         lines += ["", f"## Sensitivity of `{sens['metric']}`", "",
@@ -219,8 +229,10 @@ def to_markdown(rep: dict[str, Any]) -> str:
     if wc:
         lines += ["", "## Worst-case search", "",
                   f"{wc['algorithm']}, {wc['evaluations']} evaluations, seed {wc['seed']}: "
-                  f"`{wc['metric']}` {wc['direction']}d to {wc['confirmed_value']:.5g} "
-                  f"(nominal {wc['nominal_value']:.5g}). Confirmed by a fresh simulation: "
+                  f"`{wc['metric']}` {wc['direction']}d to "
+                  f"{metric_text(wc['metric'], wc['confirmed_value'])} "
+                  f"(nominal {metric_text(wc['metric'], wc['nominal_value'])}). "
+                  "Confirmed by a fresh simulation: "
                   f"{'yes' if wc['confirmation_matches'] else 'NO'}; violates a constraint: "
                   f"{'yes' if wc['is_failure'] else 'no'}. {wc['note']}."]
     lines += ["", "## Manufacturing inputs", "",
@@ -282,11 +294,13 @@ def to_pdf(rep: dict[str, Any], experiment: Experiment, path: str | Path) -> Pat
         if results and cons:
             fig, axes = plt.subplots(min(len(cons), 4), 1, figsize=(8.27, 11.69), squeeze=False)
             for ax, c in zip(axes[:, 0], cons[:4], strict=False):
-                vals = np.array([r["metrics"][c["metric"]] for r in results])
+                factor, unit = metric_unit(c["metric"])
+                vals = np.array([r["metrics"][c["metric"]] for r in results]) * factor
                 ax.hist(vals, bins=30, color="#3d6a9e")
-                ax.axvline(c["limit"], color="#b3402a", linestyle="--",
-                           label=f"limit {c['op']} {c['limit']:g}")
+                ax.axvline(c["limit"] * factor, color="#b3402a", linestyle="--",
+                           label=f"limit {c['op']} {metric_text(c['metric'], c['limit'])}")
                 ax.set_title(f"{c['name']}: {c['metric']} (n = {len(vals)})", fontsize=10)
+                ax.set_xlabel(unit)
                 ax.set_ylabel("scenarios")
                 ax.legend(fontsize=8)
             fig.tight_layout()

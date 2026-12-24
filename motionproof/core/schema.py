@@ -8,6 +8,7 @@ Nothing is inferred silently; every entry carries its source and confidence.
 
 from __future__ import annotations
 
+import math
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
@@ -131,7 +132,7 @@ Characteristic = Literal[
     "position_x", "position_y", "radial_position", "runout", "concentricity", "phase",
     "parallelism", "perpendicularity", "angularity", "flatness", "circularity",
     "offset", "angular_misalignment", "radial_clearance", "axial_clearance",
-    "backlash", "efficiency", "friction", "stiffness", "torque_scale", "other",
+    "backlash", "efficiency", "friction", "stiffness", "torque_scale", "lead", "other",
 ]
 
 # characteristics that are stored but have no propagation model yet
@@ -312,13 +313,43 @@ class Motor(_Model):
 
 
 class Gearbox(_Model):
-    ratio: float = Field(gt=0)
+    """What sits between motor and joint.
+
+    With ``travel_per_rev`` the gearbox output turns a screw nut, a pulley or a pinion and the
+    joint slides: its position is then in metres and its load in newtons, and so are the
+    quantities that belong to the output (backlash m, stiffness N/m, friction N, limits m).
+    """
+
+    ratio: float = Field(gt=0, description="motor turns per turn of the gearbox output")
+    travel_per_rev: float | None = Field(
+        default=None, gt=0,
+        description="m of travel per turn of the gearbox output: the lead of a screw, the belt "
+                    "length a pulley moves per turn. Given for a sliding joint, and only then")
+    thermal_expansion: float | None = Field(
+        default=None, ge=0,
+        description="1/K, growth of a sliding joint's screw or belt against the machine around it "
+                    "(steel about 11.7e-6). With the operating condition temperature_change it "
+                    "becomes a lead error; the zero position does not move (fixed bearing)")
     efficiency: float = Field(gt=0, le=1)
-    backlash: float = Field(default=0.0, ge=0, description="rad at the output, added to stages")
-    stiffness: float = Field(gt=0, description="torsional stiffness at the output, N*m/rad")
+    backlash: float = Field(default=0.0, ge=0, description="at the output, added to stages: rad, "
+                                                           "or m for a sliding joint")
+    stiffness: float = Field(gt=0, description="at the output: N*m/rad, or N/m for a sliding "
+                                               "joint")
     damping_ratio: float = Field(default=0.1, ge=0, description="of the rotor-on-spring mode")
     source: str
     confidence: Confidence
+
+    @model_validator(mode="after")
+    def _expansion(self) -> Gearbox:
+        if self.thermal_expansion is not None and self.travel_per_rev is None:
+            raise ValueError("thermal_expansion belongs to a sliding joint (travel_per_rev)")
+        return self
+
+    @property
+    def output_ratio(self) -> float:
+        """Motor angle (rad) per unit of joint motion: dimensionless, or rad/m."""
+        return self.ratio if self.travel_per_rev is None else \
+            self.ratio * 2.0 * math.pi / self.travel_per_rev
 
 
 class Controller(_Model):
@@ -329,7 +360,8 @@ class Controller(_Model):
     (lost motion in the gearbox is not seen) or also on the output (dual loop: an integrating
     outer loop of ``outer_bandwidth`` trims the motor set point until the output reads the
     command, closing around backlash and windup). ``encoder_counts`` quantises the measured
-    position (counts per revolution of the sensed shaft; ``None`` = ideal sensor).
+    position (counts per revolution of the sensed shaft, or per metre for a linear scale on a
+    sliding output; ``None`` = ideal sensor).
 
     ``kind = "stepper"``: an open-loop two-phase hybrid stepper with ideal microstepping. The
     rotor is pulled towards the commanded angle by ``T(w) * sin(pole_pairs * error)``, where
@@ -360,6 +392,8 @@ class Controller(_Model):
 
 
 class JointDrive(_Model):
+    """Drive train of one joint. Where a unit says N*m, rad: a sliding joint has N, m."""
+
     motor: Motor
     gearbox: Gearbox
     controller: Controller = Controller()
@@ -375,7 +409,12 @@ class JointDrive(_Model):
     bearing_friction_arm: float = Field(
         default=0.0, ge=0,
         description="m: bearing friction torque per newton of radial load on the joint "
-                    "(friction coefficient x bore radius); adds load-dependent friction")
+                    "(friction coefficient x bore radius); adds load-dependent friction. For a "
+                    "sliding joint: the friction coefficient of the guide")
+
+    @property
+    def slides(self) -> bool:
+        return self.gearbox.travel_per_rev is not None
 
     @model_validator(mode="after")
     def _limits(self) -> JointDrive:
@@ -388,11 +427,16 @@ EffectTarget = Literal[
     "backlash", "efficiency", "stiffness", "friction", "static_friction",
     "bearing_friction_arm", "damping", "radial_play",
     "tilt_x", "tilt_y", "offset_x", "offset_y", "offset_z", "zero_offset", "torque_scale",
+    "lead_error", "periodic_error",  # sliding joints only
 ]
 
 
 class Effect(_Model):
     """Reduced-order binding: carries a tolerance into a joint parameter (SI after conversion).
+
+    ``lead_error`` is travel gained or lost per travel (mm/m, um/m): a wrong lead or belt pitch, a
+    screw that grew warm. ``periodic_error`` is the amplitude (a length) of an error that repeats
+    with every turn of the screw or pulley.
 
     ``add`` adds ``gain * (actual - nominal)``; ``set`` sets ``gain * actual``;
     ``scale`` multiplies by ``1 + gain * (actual - nominal)``.
@@ -455,7 +499,7 @@ class PartMaterial(_Model):
 
 
 class MovingBody(_Model):
-    """Parts that move together, and the revolute joint that carries them."""
+    """Parts that move together, and the joint that carries them."""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
@@ -464,9 +508,11 @@ class MovingBody(_Model):
                                                          "the fixed part of the assembly")
     components: list[str] = Field(min_length=1)
     joint: str = Field(min_length=1)
+    motion: Literal["revolute", "prismatic"] = Field(
+        default="revolute", description="turns about the axis of its seats, or slides along it")
     seats: list[str] = Field(default_factory=list)
     journals: list[str] = Field(default_factory=list)
-    range: tuple[float, float] | None = Field(default=None, description="rad")
+    range: tuple[float, float] | None = Field(default=None, description="rad, or m when it slides")
     reverse: bool = Field(default=False, description="turn the positive direction around")
 
     @model_validator(mode="after")
@@ -579,6 +625,10 @@ class MechanicalModelSpec(_Model):
             need(g.joint, set(self.drives), "drive joint", f"gear stage {g.id!r}")
         for e in self.effects:
             need(e.tolerance, tols, "tolerance", "effect")
+            drive = self.drives.get(e.joint)
+            if e.target in ("lead_error", "periodic_error") and drive and not drive.slides:
+                raise ValueError(f"effect of {e.tolerance!r}: {e.target} belongs to a sliding "
+                                 f"joint; {e.joint!r} turns (its gearbox has no travel_per_rev)")
         sized = [g.feature for g in self.geometry_effects if g.parameter == "diameter"]
         unique("diameter effect on feature", sized)
         cylinders = {f.id for f in self.features if f.geometry.kind == "cylinder"}
@@ -591,6 +641,13 @@ class MechanicalModelSpec(_Model):
             for f_id in [*ja.seats, *ja.journals]:
                 need(f_id, cylinders, "cylindrical feature", f"joint axis {ja.joint!r}")
         return self
+
+    def slides(self, joint: str) -> bool:
+        """Whether a joint slides: as its drive says, or the mechanism built from STEP parts."""
+        if joint in self.drives:
+            return self.drives[joint].slides
+        bodies = self.mechanism.bodies if self.mechanism else []
+        return any(b.joint == joint and b.motion == "prismatic" for b in bodies)
 
     def tolerance(self, tol_id: str) -> Tolerance:
         for t in self.tolerances:

@@ -9,14 +9,16 @@ import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import mujoco
 import numpy as np
 import yaml
+from pydantic import BaseModel, ConfigDict, Field
 
-from motionproof.cad.importers import detect_format, import_file, safe_name
-from motionproof.core.schema import Confidence, JointAxis, MechanicalModelSpec
+from motionproof.cad.importers import detect_format, import_file
+from motionproof.core.files import write_atomic
+from motionproof.core.schema import Confidence, EffectTarget, JointAxis, MechanicalModelSpec
 from motionproof.core.transforms import quat_to_matrix
 from motionproof.core.units import length_factor
 from motionproof.experiments.runner import Experiment, ExperimentConfig
@@ -30,10 +32,12 @@ from motionproof.manufacturing.features import (
 from motionproof.manufacturing.variants import fit_range, nominal_values
 from motionproof.model import MechanicalModel, ModelError
 from motionproof.persistence.store import Store
+from motionproof.simulation.couplings import fighting, loose_joints, moved_by
 from motionproof.statistics.robustness import summarise
 from motionproof.tolerances import distributions as D
 from motionproof.tolerances.capability import capability, review_tolerances
 from motionproof.tolerances.sampling import SamplingMethod, VariableSpace, design_value
+from motionproof.transmissions.sizing import undriven
 
 
 def create_reference_model(store: Store, project_id: str) -> dict[str, Any]:
@@ -106,35 +110,36 @@ def seed_demo(store: Store, samples: int = 64) -> bool:
 
 
 def import_to_directory(file: Path, directory: Path, name: str | None = None,
-                        mesh_units: str | None = None) -> tuple[MechanicalModel, dict[str, Any]]:
+                        mesh_units: str | None = None, root: Path | None = None,
+                        ) -> tuple[MechanicalModel, dict[str, Any]]:
     """Import a CAD/model file into an empty model directory and write its ``model.yaml``."""
     fmt = detect_format(file.name)
-    inventory = import_file(file, directory, mesh_units)
+    inventory = import_file(file, directory, mesh_units, root)
     spec: dict[str, Any] = {
         "schema": "motionproof.model/1",
-        "name": name or file.stem,
-        "description": f"Imported from {file.name}",
+        "name": name or (inventory.get("dynamics") or {}).get("model")
+        or Path(inventory["source_file"]).stem,
+        "description": f"Imported from {inventory['source_file']}",
         "synthetic": False,
         "source": {"kind": "geometry"},
         "fidelity": "F1_geometry_kinematics",
         "assumptions": [],
     }
     if fmt in ("mjcf", "urdf"):
-        spec["source"] = {"kind": fmt, "file": f"geometry/{safe_name(file.name)}"}
+        spec["source"] = {"kind": fmt, "file": f"geometry/{inventory['dynamics']['file']}"}
         spec["fidelity"] = "F2_reduced_order_dynamics"
     (directory / "model.yaml").write_text(yaml.safe_dump(spec, sort_keys=False),
                                           encoding="utf-8")
     return MechanicalModel.load(directory), inventory
 
 
-def import_model(store: Store, project_id: str, files: list[Path], name: str | None = None,
-                 mesh_units: str | None = None) -> dict[str, Any]:
-    """Import a CAD/model file (plus companion mesh files) as a new model."""
-    primary = files[0]
-    fmt = detect_format(primary.name)
+def import_model(store: Store, project_id: str, file: Path, name: str | None = None,
+                 mesh_units: str | None = None, root: Path | None = None) -> dict[str, Any]:
+    """Import a CAD/model file as a new model. ``root`` holds the files that came with it."""
+    fmt = detect_format(file.name)
     mid, directory = store.new_model_dir(project_id)
     try:
-        model, inventory = import_to_directory(primary, directory, name, mesh_units)
+        model, inventory = import_to_directory(file, directory, name, mesh_units, root)
     except Exception:
         shutil.rmtree(directory, ignore_errors=True)
         raise
@@ -156,17 +161,20 @@ def apply_mechanism(model: MechanicalModel, request: Any,
     inv_path = model.geometry_dir / "inventory.json"
     before = inv_path.read_text(encoding="utf-8")
     try:
-        path.write_text(xml, encoding="utf-8")
-        inv_path.write_text(json.dumps(inventory, indent=1), encoding="utf-8")
+        # building the same mechanism again leaves its file alone: experiments replay from it
+        if not path.is_file() or path.read_text(encoding="utf-8") != xml:
+            write_atomic(path, xml)
+        write_atomic(inv_path, json.dumps(inventory, indent=1))
         return save(raw)
     except Exception:
-        inv_path.write_text(before, encoding="utf-8")
+        write_atomic(inv_path, before)
         raise
 
 
 def build_mechanism(store: Store, model_id: str, request: Any) -> MechanicalModel:
-    model = apply_mechanism(load_model(store, model_id), request,
-                            lambda raw: save_spec(store, model_id, raw))
+    with _editing(store, model_id):
+        model = apply_mechanism(load_model(store, model_id), request,
+                                lambda raw: save_spec(store, model_id, raw))
     store.audit("model.mechanism", {"id": model_id, "bodies": [b.id for b in request.bodies]})
     return model
 
@@ -219,6 +227,18 @@ def as_made(model: MechanicalModel, values: dict[str, float], magnify: float = 1
         _SOLIDS.release()
 
 
+_EDITING: dict[Path, threading.RLock] = {}
+_EDITING_LOCK = threading.Lock()
+
+
+def _editing(store: Store, model_id: str) -> threading.RLock:
+    """One lock per model: an edit reads the file, changes it and writes it back, and two at the
+    same time would lose one of the changes. Requests are served by several threads."""
+    directory = Path(store.model(model_id)["directory"]).resolve()
+    with _EDITING_LOCK:
+        return _EDITING.setdefault(directory, threading.RLock())
+
+
 def load_model(store: Store, model_id: str) -> MechanicalModel:
     return MechanicalModel.load(Path(store.model(model_id)["directory"]))
 
@@ -226,13 +246,14 @@ def load_model(store: Store, model_id: str) -> MechanicalModel:
 def save_spec(store: Store, model_id: str, raw: dict[str, Any]) -> MechanicalModel:
     """Validate and persist an edited specification (the previous file is kept as .bak)."""
     directory = Path(store.model(model_id)["directory"])
-    model = MechanicalModel.from_dict(raw, directory)  # validates, compiles dynamics
-    if model.mj_model is not None and model.spec.drives:
-        _ = model.engine  # checks joint and end-effector references
-    path = directory / "model.yaml"
-    if path.exists():
-        shutil.copy2(path, directory / "model.yaml.bak")
-    model.save()
+    with _editing(store, model_id):
+        model = MechanicalModel.from_dict(raw, directory)  # validates, compiles dynamics
+        if model.mj_model is not None and model.spec.drives:
+            _ = model.engine  # checks joint and end-effector references
+        path = directory / "model.yaml"
+        if path.exists():
+            shutil.copy2(path, directory / "model.yaml.bak")
+        model.save()
     store.audit("model.update", {"id": model_id, "fingerprint": model.fingerprint})
     return model
 
@@ -251,6 +272,7 @@ def model_detail(store: Store, model_id: str) -> dict[str, Any]:
         "import_warnings": inv.get("warnings", []),
         "dynamics": inv.get("dynamics"),
         "joints": model.joint_names(),
+        "free_joints": undriven(model) if model.mj_model is not None else [],
         "has_dynamics": model.mj_model is not None,
         "source_file": inv.get("source_file"),
         "format": inv.get("format"),
@@ -280,9 +302,13 @@ def readiness(model: MechanicalModel) -> dict[str, Any]:
     if spec.synthetic:
         add("provenance", "info", "synthetic reference design, not measured hardware")
     confirmed = [f for f in spec.features if f.status == "confirmed"]
-    add("features", "ok" if confirmed else "error",
-        f"{len(confirmed)} confirmed features, "
-        f"{len(spec.features) - len(confirmed)} unconfirmed suggestions")
+    open_ = len(spec.features) - len(confirmed)
+    if spec.features:
+        add("features", "ok" if confirmed else "warning",
+            f"{len(confirmed)} confirmed features, {open_} unconfirmed suggestions")
+    else:  # a robot file has none, and needs none
+        add("features", "info", "no features: tolerances can act on the joints and drives, but not "
+                                "on the shape of a part")
     comp_ids = {c["id"] for c in comps}
     orphan = sorted({f.component for f in spec.features if comp_ids
                      and f.component not in comp_ids})
@@ -307,20 +333,75 @@ def readiness(model: MechanicalModel) -> dict[str, Any]:
     else:
         try:
             _ = model.engine
-            add("dynamics", "ok", f"drives on {sorted(spec.drives)}; model compiles")
+            add("dynamics", "ok", f"drives on {', '.join(sorted(spec.drives))}; model compiles")
         except Exception as exc:
             add("dynamics", "error", str(exc))
+        for status_, message in _chain_findings(model):
+            add("dynamics", status_, message)
         for name, d in spec.drives.items():
-            for part, conf in (("motor", d.motor.confidence), ("gearbox", d.gearbox.confidence)):
-                if conf == Confidence.ASSUMED:
-                    add("mechanics", "warning", f"{name} {part} data are assumed values")
             for status_, message in drive_findings(name, d):
                 add("mechanics", status_, message)
+        for part in ("motor", "gearbox"):
+            names = [n for n, d in spec.drives.items()
+                     if getattr(d, part).confidence == Confidence.ASSUMED]
+            if names:
+                add("mechanics", "warning", f"{part} data of {', '.join(names)} are assumed values")
     status = ("blocked" if any(c["status"] == "error" for c in checks)
               else "ready_with_warnings" if any(c["status"] == "warning" for c in checks)
               else "ready")
     return {"status": status, "checks": checks, "tolerance_findings": findings,
             "fidelity": spec.fidelity.value}
+
+
+def _chain_findings(model: MechanicalModel) -> list[tuple[str, str]]:
+    """Joints nobody holds, and a reported point that no drive can move."""
+    m, spec = model.mj_model, model.spec
+    assert m is not None
+    out: list[tuple[str, str]] = []
+    names = model.joint_names()
+    given = [i for i, j in enumerate(names) if j in spec.drives or j in spec.held_joints]
+    free = [str(names[i]) for i in loose_joints(m, given)]
+    if fighting(m, given):
+        out.append(("warning", "the file ties driven or held joints to each other (a mimic joint "
+                               "or a closed linkage): they work against the coupling. Drive or "
+                               "hold only one joint of each coupling"))
+    if model.floating:
+        out.append(("info", f"{', '.join(model.floating)} can float in the file: held in place "
+                            "here, because contacts with the ground are not simulated"))
+    if free:
+        verbs = ("has", "is") if len(free) == 1 else ("have", "are")
+        out.append(("warning", f"{', '.join(free)} {verbs[0]} no drive and {verbs[1]} not held: "
+                               "free to swing or slide in every simulation"))
+    own = [what for what, there in (
+        (f"{m.nu} actuator{'s' if m.nu != 1 else ''}", m.nu > 0),
+        ("gravity compensation", bool(np.any(m.body_gravcomp != 0))),
+        ("armature of driven joints", any(
+            m.dof_armature[m.jnt_dofadr[names.index(j)]] != 0 for j in spec.drives if j in names)),
+    ) if there]
+    if own:
+        out.append(("info", f"the file brings its own {', '.join(own)}: not used, because the "
+                            "drives defined here move the joints and carry the load"))
+    if m.ngeom and np.any((m.geom_contype != 0) | (m.geom_conaffinity != 0)):
+        out.append(("info", "contacts between parts are not simulated: the collision shapes of the "
+                            "file only serve for display"))
+    ee = spec.end_effector
+    body = -1 if ee is None else mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, ee.body)
+    if ee is not None and body >= 0:
+        chain = set()
+        while body > 0:
+            first = int(m.body_jntadr[body])
+            chain |= {names[j] for j in range(first, first + int(m.body_jntnum[body]))}
+            body = int(m.body_parentid[body])
+        idle = sorted(j for j in spec.drives if j in names and not chain & {
+            names[i] for i in moved_by(m, given, names.index(j))})
+        if len(idle) == len(spec.drives):
+            out.append(("error", f"the reported point is on {ee.body!r}, which no driven joint "
+                                 "moves: its error would always be zero"))
+        elif idle:
+            out.append(("warning", f"the reported point is on {ee.body!r}; errors of "
+                                   f"{', '.join(idle)}, further along the chain, do not show "
+                                   "in it"))
+    return out
 
 
 def _off_the_joint(model: MechanicalModel, ja: JointAxis) -> list[str]:
@@ -386,10 +467,20 @@ def drive_findings(name: str, d: Any) -> list[tuple[str, str]]:
     """Drive settings that are ignored, clamped or idealised: said, not silently applied."""
     out: list[tuple[str, str]] = []
     m, c = d.motor, d.controller
+    load = "N" if d.slides else "N*m"
     stepper = c.kind == "stepper"
     if d.static_friction is not None and d.static_friction < d.friction:
-        out.append(("warning", f"{name}: breakaway friction {d.static_friction:g} N*m is below "
-                               f"Coulomb friction {d.friction:g} N*m and is raised to it"))
+        out.append(("warning", f"{name}: breakaway friction {d.static_friction:g} {load} is below "
+                               f"Coulomb friction {d.friction:g} {load} and is raised to it"))
+    if d.slides and not 1e-4 <= (d.gearbox.travel_per_rev or 0.0) <= 1.0:
+        out.append(("warning", f"{name}: {d.gearbox.travel_per_rev:g} m of travel per turn is "
+                               "unusual; travel_per_rev is in metres (a 5 mm lead is 0.005)"))
+    if (d.gearbox.thermal_expansion or 0.0) > 1e-3:
+        out.append(("warning", f"{name}: a thermal expansion of {d.gearbox.thermal_expansion:g} "
+                               "per K is unusual; steel is 0.0000117"))
+    if d.slides and d.bearing_friction_arm > 1.0:
+        out.append(("warning", f"{name}: a guide friction coefficient of "
+                               f"{d.bearing_friction_arm:g} is unusual"))
     if m.supply_voltage is not None and (m.torque_constant is None
                                          or m.winding_resistance is None):
         out.append(("warning", f"{name}: supply voltage needs the torque constant and the "
@@ -465,7 +556,10 @@ def variant_detail(model: MechanicalModel, values: dict[str, float]) -> dict[str
     if model.spec.source.kind == "reference_design":
         from motionproof.reference.nema17_arm import measure_variant_geometry
 
-        geometry = measure_variant_geometry(variant.values)
+        try:
+            geometry = measure_variant_geometry(variant.values)
+        except Exception as exc:  # OpenCascade has error types of its own
+            raise ModelError(f"the parts cannot be built with these dimensions: {exc}") from exc
     elif model.inventory.get("format") == "step" and geometry_effects(model.spec):
         geometry = as_made(model, values)
     return {"variant": variant.to_dict(), "nominal": nominal.to_dict(),
@@ -476,9 +570,75 @@ def variant_detail(model: MechanicalModel, values: dict[str, float]) -> dict[str
                            "C = reduced-order relation (geometry not regenerated)"}
 
 
+# which characteristic a tolerance has when it acts on a drive parameter; the rest are "other"
+_CHARACTERISTIC = {
+    "backlash": "backlash", "stiffness": "stiffness", "friction": "friction",
+    "static_friction": "friction", "efficiency": "efficiency", "torque_scale": "torque_scale",
+    "lead_error": "lead", "tilt_x": "angular_misalignment", "tilt_y": "angular_misalignment",
+    "offset_x": "offset", "offset_y": "offset", "offset_z": "offset",
+    "radial_play": "radial_clearance"}
+_DEVIATIONS = {"tilt_x", "tilt_y", "offset_x", "offset_y", "offset_z", "zero_offset", "radial_play"}
+
+
+class JointTolerances(BaseModel):
+    """One tolerance of the same size on the same drive parameter of several joints."""
+
+    model_config = ConfigDict(extra="forbid")
+    joints: list[str] = Field(min_length=1)
+    target: EffectTarget
+    nominal: float
+    lower: float = Field(description="lower deviation from nominal (signed)")
+    upper: float = Field(description="upper deviation from nominal (signed)")
+    unit: str
+    distribution: Literal["uniform", "normal"] = Field(
+        "uniform", description="uniform between the limits, or normal with the limits at 3 sigma")
+    source: str = Field(min_length=1)
+    confidence: Confidence
+
+
+def add_joint_tolerances(store: Store, model_id: str, want: JointTolerances) -> MechanicalModel:
+    """Adds ``<joint>_<parameter>`` for every joint: a tolerance and its effect on the drive. All of
+    them or, when one is refused, none."""
+    if not want.lower < want.upper:
+        raise ModelError("the upper deviation has to lie above the lower one")
+    with _editing(store, model_id):
+        model = load_model(store, model_id)
+        missing = [j for j in want.joints if j not in model.spec.drives]
+        if missing:
+            raise ModelError(f"no drive on {', '.join(missing)}: a tolerance can only act on the "
+                             "drive of a joint that has one")
+        m, parts = model.mj_model, model.inventory.get("components", [])
+        low, high = want.nominal + want.lower, want.nominal + want.upper
+        spread = {"type": "uniform", "low": low, "high": high} if want.distribution == "uniform" \
+            else {"type": "normal", "mean": (low + high) / 2, "std": (high - low) / 6}
+        added, effects = [], []
+        for joint in dict.fromkeys(want.joints):
+            tid = f"{joint}_{want.target}"
+            if any(t.id == tid for t in model.spec.tolerances):
+                raise ModelError(f"tolerance {tid!r} already exists")
+            body = "" if m is None else str(m.body(int(m.joint(joint).bodyid[0])).name)
+            part = next((c for c in parts if c["body"] == body), parts[0] if parts else {})
+            added.append({
+                "id": tid, "component": part.get("id", joint),
+                "parameter": want.target.replace("_", " "),
+                "characteristic": _CHARACTERISTIC.get(want.target, "other"),
+                "category": "mechanical", "nominal": want.nominal, "lower": want.lower,
+                "upper": want.upper, "unit": want.unit, "distribution": spread,
+                "source": want.source, "confidence": want.confidence.value})
+            effects.append({"tolerance": tid, "joint": joint, "target": want.target,
+                            "mode": "add" if want.target in _DEVIATIONS else "set"})
+        raw = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+        raw["tolerances"] = [*raw.get("tolerances", []), *added]
+        raw["effects"] = [*raw.get("effects", []), *effects]
+        # a unit that does not suit the parameter shows here, before anything is stored
+        MechanicalModel.from_dict(raw, model.directory).nominal_variant()
+        return save_spec(store, model_id, raw)
+
+
 def edit_spec(store: Store, model_id: str, mutate: Any) -> MechanicalModel:
-    model = load_model(store, model_id)
-    raw = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
-    mutate(raw)
-    MechanicalModelSpec.model_validate(raw)
-    return save_spec(store, model_id, raw)
+    with _editing(store, model_id):
+        model = load_model(store, model_id)
+        raw = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+        mutate(raw)
+        MechanicalModelSpec.model_validate(raw)
+        return save_spec(store, model_id, raw)

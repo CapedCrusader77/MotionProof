@@ -19,6 +19,8 @@ MUJOCO_LOG.TXT
 examples/*
 !examples/procurement/
 !examples/drive_options/
+!examples/linear_axis/
+!examples/robot_arm/
 !examples/step_to_motion/
 frontend/e2e-results/
 /demo/

@@ -33,7 +33,7 @@ Progress = Callable[[dict[str, Any]], None] | None
 
 
 class _M(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 def _model_ref(model: MechanicalModel) -> dict[str, Any]:
@@ -311,7 +311,7 @@ class AdaptiveRequest(_M):
     budget: int = Field(default=150, ge=4, le=20_000)
     population: int = Field(default=5000, ge=100, le=200_000)
     max_seconds: float | None = Field(default=None, gt=0)
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
 
 
 def adaptive_run(store: Store, req: AdaptiveRequest, progress: Progress = None,
@@ -367,7 +367,7 @@ class WorkspaceRequest(_M):
     model_id: str
     grid: dict[str, list[float]]
     samples: int = Field(default=30, ge=1, le=2000)
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
     source: Literal["nominal", "virtual", "as_built"] = "virtual"
     position_tolerance: float | None = Field(default=None, gt=0)
     payload_mass: float = Field(default=0.0, ge=0)
@@ -410,7 +410,10 @@ def workspace_run(store: Store, req: WorkspaceRequest) -> dict[str, Any]:
     out["verification"] = []
     for c in picks:
         pose = {k: v for k, v in c["pose"].items() if k in driven}
-        v = verify_pose(model, pose, rows[: min(len(rows), 20)], req.payload_mass)
+        try:
+            v = verify_pose(model, pose, rows[: min(len(rows), 20)], req.payload_mass)
+        except ValueError as exc:  # the rest of the map stands
+            v = {"skipped": str(exc)}
         out["verification"].append(v | {"pose": c["pose"], "map_error_rms": c["error_rms"]})
     if req.verify_poses and not picks:
         out["verification_note"] = ("no pose can be checked at Level 2: every pose moves a held "
@@ -476,7 +479,7 @@ class HardwareRequest(_M):
     simulated_truth: dict[str, float] = Field(default_factory=dict)
     simulated_noise: float = Field(default=0.0, ge=0)
     simulated_faults: dict[str, Any] = Field(default_factory=dict)
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
 
 
 def hardware_run(store: Store, req: HardwareRequest) -> dict[str, Any]:
@@ -486,6 +489,7 @@ def hardware_run(store: Store, req: HardwareRequest) -> dict[str, Any]:
         SerialDevice,
         SimulatedDevice,
         compare_with_simulation,
+        require_turning,
         run_test,
     )
 
@@ -493,6 +497,7 @@ def hardware_run(store: Store, req: HardwareRequest) -> dict[str, Any]:
     test, limits = HardwareTest.model_validate(req.test), SafetyLimits.model_validate(req.limits)
     if test.joint not in model.spec.drives:
         raise KeyError(f"joint {test.joint!r} has no drive in this model")
+    require_turning(model, test.joint)
     if req.device == "simulated":
         dev: Any = SimulatedDevice(model, req.simulated_truth, noise=req.simulated_noise,
                                    seed=req.seed, faults=req.simulated_faults)
@@ -530,6 +535,7 @@ def rootcause_run(store: Store, experiment_id: str, scenario: str) -> dict[str, 
     stored = next(r for r in exp.results() if r["id"] == scenario)
     replay = evaluate_scenario(exp.model(), exp.config, exp.row(stored["index"]),
                                keep_trace=True)
+    out |= {k: replay[k] for k in ("trace_joints", "trace_focus") if k in replay}
     out |= {"experiment": experiment_id, "trace": replay.get("trace"),
             "values": stored["values"], "variant": replay.get("variant"),
             "constraints": stored["constraints"], "metrics": stored["metrics"]}

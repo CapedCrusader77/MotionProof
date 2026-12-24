@@ -17,22 +17,28 @@ export function Histogram(props: { hist: Hist; scale?: number; unit?: string; li
   const k = props.scale ?? 1;
   const data = props.hist.x.map((x, i) => ({ x: x * k, count: props.hist.count[i] }));
   const lim = props.limit === undefined ? undefined : props.limit * k;
+  // bars are as wide as their bins, so the axis runs half a bin past the outer centres; a limit
+  // outside the data belongs in the picture unless it would squeeze the bars into a line
+  const half = ((props.hist.width ?? 0) * k) / 2;
+  const lo = (data[0]?.x ?? 0) - half, hi = (data[data.length - 1]?.x ?? 1) + half;
+  const near = lim !== undefined && lim >= lo - 2 * (hi - lo) && lim <= hi + 2 * (hi - lo);
   const failing = (x: number) => lim !== undefined && ((props.failAbove && x > lim) || (props.failBelow && x < lim));
-  return (
+  return (<>
     <ResponsiveContainer width="100%" height={props.height ?? 170}>
-      <BarChart data={data} margin={{ top: 6, right: 10, bottom: 14, left: 0 }} barCategoryGap={0}>
+      <BarChart data={data} margin={{ top: near ? 18 : 6, right: 22, bottom: 14, left: 0 }} barCategoryGap={0}>
         <CartesianGrid vertical={false} />
-        <XAxis dataKey="x" type="number" domain={["dataMin", "dataMax"]} tickFormatter={tick}
+        <XAxis dataKey="x" type="number" domain={near ? [Math.min(lo, lim), Math.max(hi, lim)] : [lo, hi]} tickFormatter={tick}
           label={{ value: props.unit ?? "", position: "insideBottom", offset: -8 }} />
         <YAxis width={34} allowDecimals={false} />
         <Tooltip {...tip} labelFormatter={(v) => `${fmt(Number(v))} ${props.unit ?? ""}`} />
         <Bar dataKey="count" isAnimationActive={false}>
           {data.map((d) => <Cell key={d.x} fill={failing(d.x) ? C.bad : C.main} />)}
         </Bar>
-        {lim !== undefined && <ReferenceLine x={lim} stroke={C.bad} strokeDasharray="4 3" label={{ value: "limit", fill: "var(--bad)", fontSize: 11, position: "top" }} />}
+        {near && <ReferenceLine x={lim} stroke={C.bad} strokeDasharray="4 3" label={{ value: "limit", fill: "var(--bad)", fontSize: 11, position: "top" }} />}
       </BarChart>
     </ResponsiveContainer>
-  );
+    {lim !== undefined && !near && <p className="small muted" style={{ margin: 0 }}>Limit {fmt(lim)} {props.unit}, far {lim > hi ? "above" : "below"} every scenario.</p>}
+  </>);
 }
 
 export interface SeriesDef { key: string; name: string; color?: string; dashed?: boolean }

@@ -9,6 +9,7 @@ Coordinates: millimetres, joint axis along +Y, arm along +X, Z up.
 
 from __future__ import annotations
 
+import itertools
 import re
 from pathlib import Path
 
@@ -53,13 +54,22 @@ def hinge_parts() -> dict[str, cq.Shape]:
 
 
 def write_hinge_step(path: str | Path) -> Path:
-    """Write the assembly as one STEP file with named parts (byte-identical on every call)."""
+    return write_parts_step("hinge", hinge_parts(), path)
+
+
+def write_parts_step(name: str, parts: dict[str, cq.Shape], path: str | Path) -> Path:
+    """Write an assembly as one STEP file with named parts (byte-identical on every call)."""
     out = Path(path)
-    assembly = cq.Assembly(name="hinge")
-    for name, solid in hinge_parts().items():
-        assembly.add(solid, name=name)
+    assembly = cq.Assembly(name=name)
+    for part, solid in parts.items():
+        assembly.add(solid, name=part)
     assembly.export(str(out))
     text = out.read_text(encoding="utf-8")
+    # the kernel numbers the parts of all assemblies written by one process; count from 1 instead
+    number = itertools.count(1)
+    text = re.sub(r"NEXT_ASSEMBLY_USAGE_OCCURRENCE\('\d+'([^;]*);", lambda m: (
+        f"NEXT_ASSEMBLY_USAGE_OCCURRENCE('{next(number)}'" + re.sub(r"\s*\n\s*", "", m[1]) + ";"),
+        text)
     out.write_text(re.sub(r"(FILE_NAME\('[^']*',')[^']*(')", r"\g<1>2000-01-01T00:00:00\g<2>",
                           text, count=1), encoding="utf-8")
     return out

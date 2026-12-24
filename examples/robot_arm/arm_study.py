@@ -1,0 +1,140 @@
+"""Six gearboxes in a robot arm: which of them have to be precise?
+
+An invented six-axis arm is read from a URDF file. Its drives are sized from the limits in that
+file. Every gearbox has some backlash: up to 1 mrad (3.4 arcmin) in a standard one, up to 0.3 mrad
+in a precise one. The arm moves to a point 0.7 m in front of it. Without backlash it ends a little
+low, because the gearboxes wind up under the weight; backlash may add 0.3 mm to that. Six shopping
+lists are compared on virtual arms.
+
+Run from the repository root:  uv run python examples/robot_arm/arm_study.py
+Writes examples/robot_arm/results.md. Dimensions, masses, backlash and stiffness are invented: the
+numbers show the method, not a product.
+"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from pydantic import TypeAdapter
+
+from motionproof import services
+from motionproof.experiments.runner import Experiment, ExperimentConfig
+from motionproof.model import MechanicalModel
+from motionproof.sensitivity.analysis import rank_correlation
+from motionproof.simulation.tasks import Task
+from motionproof.statistics.robustness import summarise
+from motionproof.transmissions.sizing import requirements, suggest_drive
+
+HERE = Path(__file__).parent
+SAMPLES = int(sys.argv[1]) if len(sys.argv) > 1 else 400
+STANDARD, PRECISE = 1.0e-3, 0.3e-3  # rad, largest backlash
+JOINTS = ("base_yaw", "shoulder_pitch", "elbow_pitch", "wrist_pitch", "wrist_yaw", "wrist_roll")
+EXTRA = 0.3e-3  # m, allowed on top of the sag of the nominal arm
+TASK: dict[str, Any] = {
+    "type": "point_to_point", "duration": 1.0, "settle": 0.5, "payload_mass": 1.0,
+    "start": dict(zip(JOINTS, (-0.8, 1.3, -1.9, 0.3, 0.4, 0.0), strict=True)),
+    "target": dict(zip(JOINTS, (0.4, 0.75, -1.5, 0.75, 0.0, 1.0), strict=True))}
+DESIGNS: dict[str, tuple[str, ...]] = {
+    "six standard gearboxes": (),
+    "precise wrist": ("wrist_pitch", "wrist_yaw", "wrist_roll"),
+    "precise base": ("base_yaw",),
+    "precise shoulder and elbow": ("shoulder_pitch", "elbow_pitch"),
+    "precise base, shoulder and elbow": ("base_yaw", "shoulder_pitch", "elbow_pitch"),
+    "six precise gearboxes": JOINTS}
+
+
+def arm(folder: Path, precise: tuple[str, ...]) -> MechanicalModel:
+    model, _ = services.import_to_directory(HERE / "arm.urdf", folder, "Example arm")
+    drives = {joint: suggest_drive(model, joint) for joint in JOINTS}
+    # friction of 5 % of the peak load holds a joint on the flank it was pushed to last
+    for load in requirements(model, TypeAdapter(Task).validate_python(TASK), JOINTS)["joints"]:
+        drives[load["joint"]]["friction"] = 0.05 * load["load_peak"]
+    raw = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assumed = {"source": "invented for the example", "confidence": "assumed"}
+    raw |= {
+        "synthetic": True, "drives": drives,
+        "end_effector": {"body": "flange", "offset": [0.02, 0.0, 0.0]},
+        "tolerances": [{
+            "id": f"{j}_backlash", "component": j, "parameter": "backlash",
+            "characteristic": "backlash", "category": "mechanical", "unit": "rad",
+            "nominal": 0.0, "lower": 0.0, "upper": (most := PRECISE if j in precise else STANDARD),
+            "distribution": {"type": "uniform", "low": 0.0, "high": most}, **assumed}
+            for j in JOINTS],
+        "effects": [{"tolerance": f"{j}_backlash", "joint": j, "target": "backlash",
+                     "mode": "set"} for j in JOINTS]}
+    built = MechanicalModel.from_dict(raw, model.directory)
+    built.save()
+    return built
+
+
+def main() -> None:
+    task = TypeAdapter(Task).validate_python(TASK)
+    with tempfile.TemporaryDirectory() as tmp:
+        nominal = arm(Path(tmp) / "nominal", ())
+        loads = requirements(nominal, task)["joints"]
+        plain = nominal.simulate(task).metrics
+        sag, lean = plain["ee_error_final"], plain["ee_rotation_error_final"]
+        limit = sag + EXTRA
+        found: dict[str, Any] = {}
+        for i, (name, precise) in enumerate(DESIGNS.items()):
+            model = arm(Path(tmp) / f"design{i}", precise)
+            exp = Experiment.create(model, ExperimentConfig.model_validate({
+                "name": name, "task": TASK,
+                "sampling": {"method": "monte_carlo", "samples": SAMPLES, "seed": 11},
+                "constraints": [{"name": "tool", "metric": "ee_error_final", "op": "<=",
+                                 "limit": limit}]}), Path(tmp) / f"exp{i}")
+            exp.run()
+            found[name] = {"summary": summarise(exp.manifest, exp.results())}
+            if not precise:
+                x, metrics, _ = exp.metric_matrix()
+                found[name]["order"] = rank_correlation(exp.names, x, metrics["ee_error_final"])
+
+    out = [
+        "# Six gearboxes in a robot arm: which of them have to be precise?", "",
+        "Generated by `arm_study.py`. The arm is invented: the numbers show the method, not a "
+        "product. Simulation, not hardware.", "",
+        "A six-axis arm moves 1 kg to a point 0.7 m in front of it; its own moving parts weigh "
+        "11 kg. Its drives are sized from the limits in [`arm.urdf`](arm.urdf).", "",
+        "What the move asks of every joint (inverse dynamics):", "",
+        "| Joint | Peak load | At rest | Peak speed | Share of the motor's torque |",
+        "|---|---:|---:|---:|---:|"]
+    out += [f"| {r['joint']} | {r['load_peak']:.1f} N m | {r['load_hold']:.1f} N m | "
+            f"{r['speed_peak']:.2f} rad/s | {100 * r['drive']['torque_share']:.0f} % |"
+            for r in loads]
+    out += ["", (
+        f"Without any backlash the tool ends {1e3 * sag:.2f} mm off and points {1e3 * lean:.1f} "
+        "mrad down, because the gearboxes wind up under the weight. Backlash may add "
+        f"{1e3 * EXTRA:.1f} mm. Each shopping list: {SAMPLES} virtual arms (Monte Carlo, seed 11), "
+        f"every backlash uniform between zero and {1e3 * STANDARD:g} mrad in a standard gearbox, "
+        f"{1e3 * PRECISE:g} mrad in a precise one."), "",
+            "| Shopping list | Precise gearboxes | Passes | 95 % interval | Tool position, median "
+            "| 95th percentile | Tool direction, 95th percentile |",
+            "|---|---:|---:|---:|---:|---:|---:|"]
+    for name, precise in DESIGNS.items():
+        s = found[name]["summary"]
+        c, m = s["all_constraints"], s["metrics"]["ee_error_final"]
+        turned = s["metrics"]["ee_rotation_error_final"]["p95"]
+        out.append(f"| {name} | {len(precise)} | {100 * c['pass_fraction']:.1f} % | "
+                   f"{100 * c['interval'][0]:.1f} to {100 * c['interval'][1]:.1f} % | "
+                   f"{1e3 * m['p50']:.2f} mm | {1e3 * m['p95']:.2f} mm | "
+                   f"{1e3 * turned:.2f} mrad |")
+    out += ["", "What drives the tool error with six standard gearboxes (Spearman rank "
+            "correlation):", "", "| Backlash of | rho |", "|---|---:|"]
+    out += [f"| {d['parameter'].removesuffix('_backlash')} | {d['rho']:+.2f} |"
+            for d in found["six standard gearboxes"]["order"]]
+    out += ["", (
+        "Shoulder and elbow carry the weight. Their teeth always rest on the same side of the gap, "
+        "so half of their backlash adds straight to the sag. The base turns about a vertical axis: "
+        "its backlash moves the tool sideways, at a right angle to the sag, and counts for little. "
+        "The three wrist gearboxes sit close to the tool and matter little for its position. For "
+        "its direction every joint that carries weight counts the same, wherever it sits: there "
+        "the pitch of the wrist would be the next to replace.")]
+    (HERE / "results.md").write_text("\n".join([*out, ""]), encoding="utf-8")
+    print("\n".join(out))
+
+
+if __name__ == "__main__":
+    main()

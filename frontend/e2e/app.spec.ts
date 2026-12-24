@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 // End-to-end tests against the real backend and a fresh workspace (see playwright.config.ts).
@@ -75,7 +77,7 @@ test("every screen renders with a project and model selected", async ({ page }) 
   const project = projects.find((p: { name: string }) => p.name === "E2E project");
   expect(project, "project created by the previous test").toBeTruthy();
   const detail = await (await request.get(`/api/v1/projects/${project.id}`)).json();
-  const modelId = detail.models[0].id;
+  const modelId = detail.models.find((m: { kind: string }) => m.kind === "reference_design").id;
   await page.addInitScript(([p, m]) => {
     localStorage.setItem("motionproof.ui", JSON.stringify({ projectId: p, modelId: m, theme: "light", user: "e2e@lab.org" }));
   }, [project.id, modelId]);
@@ -110,7 +112,7 @@ async function selectReferenceModel(page: Page) {
   const detail = await (await page.request.get(`/api/v1/projects/${project.id}`)).json();
   await page.addInitScript(([p, m]) => {
     localStorage.setItem("motionproof.ui", JSON.stringify({ projectId: p, modelId: m, theme: "dark", user: "e2e@lab.org" }));
-  }, [project.id, detail.models[0].id]);
+  }, [project.id, detail.models.find((m: { kind: string }) => m.kind === "reference_design").id]);
 }
 
 // Launch real runs from the screens and wait for their results (small budgets keep them short).
@@ -197,32 +199,205 @@ test("a STEP file becomes a moving joint whose real parts can vary", async ({ pa
   expect(errors).toEqual([]);
 });
 
+/** A form field by its exact label (a label that wraps a select also contains its options). */
+const field = (page: Page, label: string) => page.locator("label.field").filter({ has: page.locator("span", { hasText: new RegExp(`^${label}$`) }) }).locator("select, input").first();
+
+test("a linear axis goes from STEP to a pass rate in millimetres", async ({ page }) => {
+  const errors = watchErrors(page);
+  await selectReferenceModel(page);
+  await page.goto("/#/import");
+  await page.getByRole("button", { name: "Use the example linear axis" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("button", { name: "Build the moving model" }).click({ timeout: 60_000 });
+  await page.getByRole("group", { name: "Moving parts" }).getByText("ram", { exact: true }).click();
+  await field(page, "The part").selectOption("prismatic");
+  await page.getByLabel("Joint name").fill("x");
+  await page.getByLabel("Travel to (mm)").fill("100");
+  await page.getByLabel("Material of ram").selectOption("Steel");
+  await page.getByRole("button", { name: "Build", exact: true }).click();
+  await page.getByRole("button", { name: "Add drive to x" }).click();
+  await expect(page.getByLabel("Travel per turn (mm)")).toHaveValue("5");
+  await page.getByRole("button", { name: "Run task" }).click();
+  await expect(page.getByText(/This run: servo, motor encoder, 5 mm\/turn/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("Joint position (mm)")).toBeVisible();
+
+  // a tolerance that is only a number until it is told what it acts on; the unit is checked
+  await page.goto("/#/tolerances");
+  await page.getByRole("button", { name: "Add tolerance" }).click();
+  for (const [label, value] of [["Id", "lead"], ["Parameter", "lead error"], ["Nominal", "0"], ["Lower deviation", "-0.2"], ["Upper deviation", "0.2"],
+    ["Low", "-0.2"], ["High", "0.2"], ["Source", "example"]]) await page.getByLabel(label, { exact: true }).fill(value);
+  await page.getByRole("button", { name: "Act on a drive parameter" }).click();
+  await field(page, "Acts on").selectOption("lead_error");
+  await page.getByRole("button", { name: "Use mm/m", exact: true }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.locator("tr.click").filter({ hasText: "lead" }).first()).toBeVisible();
+  await expect(page.getByText(/cannot influence simulation/)).toHaveCount(0);
+
+  // 0.2 mm/m over at most 90 mm of travel is up to 18 um: a limit of 9 um splits the scenarios
+  await page.goto("/#/builder");
+  await page.getByLabel("Experiment name").fill("Lead error");
+  await page.getByRole("tab", { name: /Sampling/ }).click();
+  await page.getByLabel("Samples").fill("30");
+  await page.getByRole("tab", { name: /Task/ }).click();
+  await field(page, "Task").selectOption("workspace_sweep");
+  await page.getByRole("tab", { name: /Constraints/ }).click();
+  await page.getByRole("button", { name: /end-effector error max/ }).click({ timeout: 30_000 });
+  await page.getByLabel("Limit", { exact: true }).fill("0.009");
+  await page.getByRole("tab", { name: /Launch/ }).click();
+  await page.getByRole("button", { name: "Launch experiment" }).click();
+  await expect(page.getByText("Completed").first()).toBeVisible({ timeout: 90_000 });
+  await page.goto("/#/robustness");
+  await expect(page.getByText("end-effector error max <= 0.009 mm")).toBeVisible();
+  const failed = Number(await page.locator(".stat", { hasText: "Failed scenarios" }).locator(".v").textContent());
+  expect(failed).toBeGreaterThan(3);
+  expect(failed).toBeLessThan(27);
+  await expect(page.locator(".toast.error, .toasts .error")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("every analysis of an experiment is launched from its screen", async ({ page }) => {
+  const errors = watchErrors(page);
+  const get = async (path: string) => (await page.request.get(`/api/v1${path}`)).json();
+  let state: Record<string, string> = {};
+  for (const p of await get("/projects")) {
+    const e = (await get(`/projects/${p.id}`)).experiments.find((x: { name: string }) => x.name === "Lead error");
+    if (e) state = { projectId: p.id, modelId: e.model_id, experimentId: e.id };
+  }
+  await page.addInitScript((s) => localStorage.setItem("motionproof.ui", JSON.stringify({ ...s, theme: "dark", user: "e2e@lab.org" })), state);
+
+  await page.goto("/#/virtual");
+  await page.getByRole("button", { name: "Generate" }).click();
+  await expect(page.locator("tr.click")).toHaveCount(20);
+  await page.goto("/#/investigate");
+  await page.getByRole("button", { name: /^Investigate S/ }).click();
+  await expect(page.getByText(/^Scenario S\d+ violates/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("Joint position (mm)")).toBeVisible(); // the axis slides: no degrees
+  await page.goto("/#/worstcase");
+  await field(page, "Evaluation budget").fill("12");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText("Fresh confirmation run")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/^matches$/i)).toBeVisible();
+  await page.goto("/#/fidelity");
+  await page.getByRole("button", { name: "Compare L1 and L2" }).click();
+  await expect(page.getByText("L1 versus L2 on 10 variants")).toBeVisible({ timeout: 60_000 });
+  await page.goto("/#/workspace");
+  await expect(field(page, "Positions · x \\(mm\\)")).toHaveValue("0, 25, 50, 75, 100");
+  await field(page, "Variants").fill("5");
+  await page.getByRole("button", { name: "Compute" }).click();
+  await expect(page.getByText("Level 2 check of the worst poses")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("x 100 mm")).toBeVisible();
+  await page.goto("/#/comparison");
+  await page.locator("select[multiple]").selectOption({ index: 0 });
+  await field(page, "Scenarios each").fill("20");
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  await expect(page.getByText("All constraints satisfied")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator(".toast.error, .toasts .error")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+const GANTRY = `<mujoco model="gantry"><compiler angle="radian"/><worldbody>
+<geom name="table" type="box" size="0.25 0.2 0.01" pos="0.15 0 -0.03" contype="0" conaffinity="0"/>
+<body name="bridge"><joint name="x" type="slide" axis="1 0 0" range="0 0.3" limited="true"/><geom type="box" size="0.04 0.15 0.02" mass="4" contype="0" conaffinity="0"/>
+<body name="head"><joint name="y" type="slide" axis="0 1 0" range="0 0.2" limited="true"/><geom type="box" size="0.03 0.03 0.03" mass="1.5" contype="0" conaffinity="0"/>
+<body name="wrist"><joint name="c" type="hinge" axis="0 0 1"/><geom type="sphere" size="0.01" mass="0.3" contype="0" conaffinity="0"/></body></body></body>
+</worldbody></mujoco>`;
+
+test("a robot is imported from the folder it was published in", async ({ page }, info) => {
+  const errors = watchErrors(page);
+  // the model lies below other XML files, finds its mesh by a package path and names a second file
+  const folder = info.outputPath("arm_description");
+  for (const d of ["urdf", "meshes"]) mkdirSync(join(folder, d), { recursive: true });
+  writeFileSync(join(folder, "package.xml"), "<package><name>arm_description</name></package>");
+  writeFileSync(join(folder, "world.xml"), "<mujoco model='world'><worldbody><geom type='box' size='1 1 1'/></worldbody></mujoco>");
+  const v = [[0, -20, -20], [400, -20, -20], [400, 20, -20], [0, 20, -20], [0, -20, 20], [400, -20, 20], [400, 20, 20], [0, 20, 20]];
+  const f = [[1, 3, 2], [1, 4, 3], [5, 6, 7], [5, 7, 8], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 4, 8], [3, 8, 7], [4, 1, 5], [4, 5, 8]];
+  writeFileSync(join(folder, "meshes", "link.obj"), [...v.map((p) => `v ${p.map((x) => x / 1000).join(" ")}`), ...f.map((t) => `f ${t.join(" ")}`)].join("\n"));
+  writeFileSync(join(folder, "urdf", "arm.urdf"), `<robot name="arm"><link name="base"/><link name="link">
+    <collision><geometry><mesh filename="package://arm_description/meshes/link.obj"/></geometry></collision></link>
+    <joint name="shoulder" type="revolute"><parent link="base"/><child link="link"/><axis xyz="0 1 0"/><limit lower="-1" upper="1" effort="1" velocity="1"/></joint></robot>`);
+  await selectReferenceModel(page);
+  await page.goto("/#/import");
+  await page.getByRole("button", { name: "Use the example robot arm" }).click();
+  await expect(page.getByText("arm.urdf", { exact: true })).toBeVisible();
+  await page.getByLabel("Folder").setInputFiles(folder);
+  const choice = page.locator("label.field", { hasText: "Model file" }).locator("select");
+  await expect(choice).toHaveValue("arm_description/urdf/arm.urdf");
+  await expect(choice.locator("option")).toHaveCount(2); // package.xml is no model
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("button", { name: "Open in workbench" }).click();
+  await page.getByText("link", { exact: true }).first().click();
+  await expect(page.getByText("640 g")).toBeVisible(); // 0.4 x 0.04 x 0.04 m at 1000 kg/m3
+  // a first drive is sized for the joint: the loads are shown at once, and the first run holds
+  await page.goto("/#/mechanics");
+  await page.getByRole("button", { name: "Add drive to shoulder" }).click();
+  const loads = page.locator("tr", { has: page.getByText("any", { exact: true }).or(page.getByText(/…/)) }).filter({ hasText: "N·m" }).filter({ hasText: "shoulder" });
+  await expect(loads.getByText(/^\d+%$/)).toHaveCount(3);
+  await page.getByRole("button", { name: "Run task" }).click();
+  await expect(page.getByText("Torque utilisation peak")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("every joint of an imported machine can be driven, held and traced", async ({ page }) => {
+  const errors = watchErrors(page);
+  await selectReferenceModel(page);
+  await page.goto("/#/import");
+  await page.locator("input[type=file]").first().setInputFiles({ name: "gantry.xml", mimeType: "text/xml", buffer: Buffer.from(GANTRY) });
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("button", { name: "Open in workbench" }).click();
+  await expect(page.getByText("fixed parts")).toBeVisible();  // the machine's own frame is drawn too
+  await page.goto("/#/mechanics");
+  await page.getByRole("button", { name: "Add drive to x" }).click();
+  await page.getByRole("button", { name: "Add drive to y" }).click();
+  await expect(page.getByText(/^C has no drive and is not held/)).toBeVisible();
+  await page.getByRole("button", { name: "Hold c" }).click();
+  await expect(page.getByText(/no drive and is not held/)).toHaveCount(0);
+  // the last link of the chain is reported by default, and the point on it can be chosen
+  await expect(page.locator("label.field", { hasText: "Position errors are reported" }).locator("select")).toHaveValue("wrist");
+  await page.getByLabel("Reported point X").fill("80");
+  await page.getByRole("button", { name: "Set point" }).click();
+  await expect(page.getByRole("button", { name: "Set point" })).toBeDisabled();
+  await field(page, "Joint").selectOption("y");
+  await page.getByRole("button", { name: "Run task" }).click();
+  await expect(page.getByText("Joint shown")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("tab", { name: "y", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "x", exact: true }).click();
+  await expect(page.locator(".toast.error, .toasts .error")).toHaveCount(0);
+  // both screws get the same play in one go
+  await page.goto("/#/tolerances");
+  await page.getByRole("button", { name: "For several joints" }).click();
+  const form = page.getByRole("dialog", { name: "Tolerance for several joints" });
+  await form.getByLabel("Upper deviation").fill("0.02");
+  await form.getByLabel("Source").fill("screw catalogue");
+  await form.getByRole("button", { name: "Add 2 tolerances" }).click();
+  await expect(page.locator("tr.click")).toHaveCount(2);
+  await expect(page.getByText("x_backlash").first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("adaptive experiment runs from the UI", async ({ page }) => {
-  test.setTimeout(300_000);
   const errors = watchErrors(page);
   await selectReferenceModel(page);
   await page.goto("/#/adaptive");
-  await page.getByLabel("Limit (SI)").fill("0.005");
+  await page.getByLabel("Limit (mm)").fill("5");
   await page.getByLabel("Initial simulations").fill("6");
   await page.getByLabel("Simulation budget").fill("8");
   await page.getByLabel("Population").fill("200");
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText(/^Result /)).toBeVisible({ timeout: 280_000 });
+  await expect(page.getByText(/^Result /)).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText("Surrogate PREDICTION").first()).toBeVisible();
   expect(errors).toEqual([]);
 });
 
 test("degradation projection runs from the UI", async ({ page }) => {
-  test.setTimeout(300_000);
   const errors = watchErrors(page);
   await selectReferenceModel(page);
   await page.goto("/#/degradation");
   await page.getByLabel("Add mechanism").selectOption("backlash");
   await page.getByLabel("Rate per cycle").fill("0.000000001");
-  await page.getByLabel("≤ limit (SI)").fill("0.01");
+  await page.getByLabel("≤ limit (mm)").fill("10");
   await page.getByLabel("Cycles", { exact: true }).fill("0, 500000, 1000000");
   await page.getByRole("button", { name: "Project", exact: true }).click();
-  await expect(page.getByText(/MODEL-BASED PROJECTION/).first()).toBeVisible({ timeout: 280_000 });
+  await expect(page.getByText(/MODEL-BASED PROJECTION/).first()).toBeVisible({ timeout: 90_000 });
   expect(errors).toEqual([]);
 });
 

@@ -84,7 +84,7 @@ class BatchPlan(_M):
     parts_per_setup: int = Field(ge=1, le=100_000)
     tool_life_parts: int | None = Field(default=None, ge=1,
                                         description="tool changed (drift reset) every N parts")
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
 
 
 class ProcessModel(_M):

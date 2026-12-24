@@ -104,6 +104,18 @@ def test_level2_search_on_the_same_problem(single_joint) -> None:  # type: ignor
     assert res["chosen"] is not None
 
 
+def test_a_pinned_value_counts_at_both_levels(single_joint) -> None:  # type: ignore[no-untyped-def]
+    """An experiment can pin a tolerance; the Level 1 search used to sample it all the same."""
+    config = _config(0.016)
+    config.experiment.fixed = {"backlash_tol": 0.004}
+    challenge = Challenge(single_joint(), config)
+    for level in ("L1", "L2"):
+        out = challenge.evaluate({"scale:backlash_tol": 1.0}, 10, 1, level)
+        error = out["metrics"]["angle_error_final"]
+        assert error["mean"] == pytest.approx(0.002 + WINDUP, rel=5e-3)
+        assert error["max"] == pytest.approx(error["mean"], rel=1e-9)
+
+
 def test_config_validation() -> None:
     with pytest.raises(ValueError, match="l1_pose"):
         _config(0.016).model_copy(update={"l1_pose": None}).model_validate(

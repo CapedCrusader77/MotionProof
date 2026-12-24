@@ -10,6 +10,12 @@ column and its unit for every signal used:
     motor_torque     motor shaft torque               N*m
     output_velocity  joint output velocity            rad/s | deg/s
 
+and for a joint that slides, in place of the angles:
+
+    output_position  position of the carriage         m | mm | um | in
+    motor_position   motor angle times its travel     m | mm | um | in
+    output_speed     speed of the carriage            m/s | mm/s
+
 The measurement must be a recording of the *same task* that the calibration simulates.
 
 Calibration and validation use separate data. A holdout taken from a different recording is
@@ -28,7 +34,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 from scipy.optimize import least_squares
 
-from motionproof.core.units import ANGLE_TO_RAD
+from motionproof.core.units import ANGLE_TO_RAD, LENGTH_TO_M
 from motionproof.hardware.device import with_parameters
 from motionproof.model import MechanicalModel
 from motionproof.simulation.tasks import Task
@@ -38,10 +44,16 @@ SIGNALS: dict[str, tuple[str, dict[str, float]]] = {
     "motor_angle": ("q_motor", ANGLE_TO_RAD),
     "motor_torque": ("tau_motor", {"n*m": 1.0, "nm": 1.0, "mn*m": 1e-3, "mnm": 1e-3}),
     "output_velocity": ("w_out", {"rad/s": 1.0, "deg/s": ANGLE_TO_RAD["deg"]}),
+    "output_position": ("q_out", {k: LENGTH_TO_M[k] for k in ("m", "mm", "um", "in")}),
+    "motor_position": ("q_motor", {k: LENGTH_TO_M[k] for k in ("m", "mm", "um", "in")}),
+    "output_speed": ("w_out", {"m/s": 1.0, "mm/s": 1e-3}),
 }
+TURNING = {"output_angle", "motor_angle", "output_velocity"}
+SLIDING = {"output_position", "motor_position", "output_speed"}
 TIME_UNITS = {"s": 1.0, "ms": 1e-3}
 PARAMETERS = {"backlash", "stiffness", "friction", "efficiency", "damping", "zero_offset",
-              "damping_ratio", "static_friction", "bearing_friction_arm"}
+              "damping_ratio", "static_friction", "bearing_friction_arm", "lead_error",
+              "periodic_error"}
 MAX_ROWS = 2_000_000
 
 
@@ -69,6 +81,9 @@ class CalibrationConfig(BaseModel):
     time_column: str = "time"
     time_unit: str = "s"
     signals: dict[str, ColumnMap]
+    joint: str | None = Field(
+        default=None, description="joint the signals were recorded on (None = the joint the task "
+                                  "is about: the one it names, or the first that moves)")
     parameters: list[FitParameter] = Field(min_length=1)
     holdout_fraction: float = Field(default=0.3, gt=0, lt=0.9,
                                     description="used only when no separate holdout file")
@@ -150,7 +165,26 @@ def _simulate(model: MechanicalModel, config: CalibrationConfig,
     res = model.engine.run(variant, config.task, keep_trace=True, trace_points=4000)
     if not res.valid:
         return None
-    return {k: np.asarray(v) for k, v in res.trace.items()}
+    if config.joint is None or len(model.spec.drives) == 1:
+        return {k: np.asarray(v) for k, v in res.trace.items()}
+    mine = f"@{config.joint}"
+    return {k.removesuffix(mine): np.asarray(v) for k, v in res.trace.items()
+            if k == "t" or k.endswith(mine)}
+
+
+def _check_signals(model: MechanicalModel, config: CalibrationConfig) -> None:
+    """An angle cannot have been recorded on a joint that slides, nor a length on one that turns."""
+    joint = config.joint or model.engine.focus(config.task)
+    slides = model.spec.drives[joint].slides
+    wrong = sorted(set(config.signals) & (TURNING if slides else SLIDING))
+    if wrong:
+        raise CalibrationError(
+            f"signal {wrong[0]!r} does not fit joint {joint!r}, which "
+            f"{'slides' if slides else 'turns'}; use {sorted(SLIDING if slides else TURNING)}")
+    for p in config.parameters:
+        drive = model.spec.drives.get(p.joint)
+        if p.name in ("lead_error", "periodic_error") and drive is not None and not drive.slides:
+            raise CalibrationError(f"{p.name} belongs to a joint that slides; {p.joint!r} turns")
 
 
 def _predict(trace: dict[str, np.ndarray], ds: Dataset, signal: str) -> np.ndarray:
@@ -171,6 +205,10 @@ def calibrate(model: MechanicalModel, config: CalibrationConfig, calibration: Da
               holdout: Dataset | None = None) -> dict[str, Any]:
     """Least-squares estimate of the selected parameters, assessed on separate data."""
     split: Literal["separate_recording", "same_recording_tail"]
+    if config.joint is not None and config.joint not in model.spec.drives:
+        raise CalibrationError(f"the signals are of joint {config.joint!r}, which has no drive; "
+                               f"driven joints: {sorted(model.spec.drives)}")
+    _check_signals(model, config)
     if holdout is None:
         n_cal = int(round(len(calibration.time) * (1 - config.holdout_fraction)))
         mask = np.arange(len(calibration.time)) < n_cal

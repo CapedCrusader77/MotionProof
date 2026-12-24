@@ -76,6 +76,11 @@ export default function App() {
       if (s.experimentId && !project.data.experiments.some((e) => e.id === s.experimentId)) s.setExperiment(null);
     }
   }, [project.data, project.error]); // eslint-disable-line react-hooks/exhaustive-deps
+  // an experiment belongs to one model: opening another model leaves it behind
+  useEffect(() => {
+    const exp = project.data?.experiments.find((e) => e.id === s.experimentId);
+    if (exp && s.modelId && exp.model_id !== s.modelId) s.setExperiment(null);
+  }, [project.data, s.modelId]); // eslint-disable-line react-hooks/exhaustive-deps
   const model = project.data?.models.find((m) => m.id === s.modelId);
   const experiment = project.data?.experiments.find((e) => e.id === s.experimentId);
   const has: Record<Exclude<Need, null>, boolean> = { project: !!s.projectId, model: !!s.modelId, experiment: !!s.experimentId };
@@ -136,7 +141,7 @@ export default function App() {
             <option value="">Select experiment…</option>{project.data.experiments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select>)}
         {health.error ? <Badge kind="bad" title={health.error}>backend offline</Badge>
           : health.data && health.data.active_jobs > 0 ? <Badge kind="info" title="Background simulation jobs">{health.data.active_jobs} job running</Badge> : null}
-        <button className="btn ghost small" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))} title="Command palette (Ctrl+K)" aria-label="Command palette"><CommandIcon />Ctrl+K</button>
+        <button className="btn ghost small" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))} title="Command palette (Ctrl+K)" aria-label="Command palette"><CommandIcon /><span className="wide-only">Ctrl+K</span></button>
         <button className="btn ghost" onClick={s.toggleTheme} aria-label={`Switch to ${s.theme === "light" ? "dark" : "light"} theme`}>{s.theme === "light" ? <Moon /> : <Sun />}</button>
         {!noSignIn && <button className="btn ghost" onClick={() => { auth.logout().catch(() => undefined).finally(s.logout); }} aria-label={`Sign out ${s.user}`} title={`Sign out ${s.user}`}><LogOut /></button>}
       </header>
