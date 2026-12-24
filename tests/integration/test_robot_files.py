@@ -84,7 +84,7 @@ def test_a_ros_package_is_read_where_it_lies(tmp_path: Path, text: bool) -> None
     assert r["angle_error_final"] == pytest.approx(G * 0.2 * math.cos(0.6) / 2000, rel=0.01)
     # the model stands alone, and what it was made from lies next to it
     assert "mesh" not in (model.directory / model.spec.source.file).read_text(encoding="utf-8")
-    kept = {str(p.relative_to(model.directory / "original")) for p in
+    kept = {p.relative_to(model.directory / "original").as_posix() for p in
             (model.directory / "original").rglob("*") if p.is_file()}
     assert kept == {"urdf/arm.urdf", "meshes/visual/part.stl", "meshes/collision/part.stl"}
 
@@ -200,7 +200,7 @@ def client(tmp_path: Path) -> TestClient:
 
 def send(client: TestClient, folder: Path, **form: str) -> Any:
     project = client.post(f"{A}/projects", json={"name": "p"}).json()["id"]
-    files = [("files", (str(p.relative_to(folder.parent)), p.read_bytes()))
+    files = [("files", (p.relative_to(folder.parent).as_posix(), p.read_bytes()))
              for p in sorted(folder.rglob("*")) if p.is_file()]
     return client.post(f"{A}/models/import", data={"project_id": project, **form}, files=files)
 
