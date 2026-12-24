@@ -1,0 +1,457 @@
+"""URDF and MJCF files that refer to other files: meshes, includes, ``package://`` paths.
+
+A robot description is a folder. Its model file names meshes in subfolders, by a ROS package path or
+through ``<include>``, and often in formats MuJoCo cannot read. ``assemble`` finds what is there and
+returns three things:
+
+* the compiled model, for the inventory and the pictures;
+* one self-contained MJCF text with the bodies, joints and masses of that model and without its
+  meshes, which is what simulations load. It is compiled again and compared with the original;
+* the files used, to keep next to the model.
+
+Files are only taken from inside ``root``. An upload can therefore not name files of the server.
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import xml.etree.ElementTree as ET
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+import mujoco
+import numpy as np
+
+from motionproof.cad.importers import ImportFailure, safe_name
+
+MESHES = {".stl", ".obj", ".msh"}  # the formats MuJoCo reads
+MAX_LISTED = 5000  # files looked at below the folder of the model
+VAGUE = {"robot", "model", "scene", "main", "urdf", "mjcf"}  # file names that name no machine
+UPWARDS = 4  # folders above the model in which a package:// path is looked for
+
+
+@dataclass
+class Assembled:
+    drawing: mujoco.MjModel
+    dynamics: mujoco.MjModel
+    text: str | None  # None: the file stands alone and is used as it is
+    files: list[Path] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    name: str | None = None  # what the file calls the machine, when its own name says nothing
+    collision: bool = True  # draw collision shapes also where a body has shapes made for looking
+
+    def shapes(self, body: int) -> list[int]:
+        """The shapes to draw for ``body``."""
+        m = self.drawing
+        own = [g for g in range(m.ngeom) if int(m.geom_bodyid[g]) == body]
+        looks = [g for g in own if m.geom_contype[g] == 0 and m.geom_conaffinity[g] == 0]
+        return own if self.collision or not looks else looks
+
+
+def _parts(name: str) -> tuple[str, ...]:
+    for scheme in ("package://", "model://", "file://"):
+        name = name.removeprefix(scheme)
+    return tuple(p for p in PurePosixPath(name.replace("\\", "/")).parts if p not in ("/", "."))
+
+
+def _listed(names: Iterable[str], limit: int = 4) -> str:
+    unique = list(dict.fromkeys(PurePosixPath(n.replace("\\", "/")).name for n in names))
+    more = f" and {len(unique) - limit} more" if len(unique) > limit else ""
+    return ", ".join(unique[:limit]) + more
+
+
+class _Files:
+    """Finds the files a model refers to. ``root`` None: the user's own disk, not an upload."""
+
+    def __init__(self, main: Path, root: Path | None) -> None:
+        self.main = main.resolve()
+        self.root = root.resolve() if root else None
+        self.used: list[Path] = [self.main]
+        self._index: dict[str, list[tuple[tuple[str, ...], Path]]] | None = None
+
+    def _allowed(self, path: Path) -> Path | None:
+        path = path.resolve()
+        if self.root is not None and self.root not in path.parents:
+            return None
+        return path if path.is_file() else None
+
+    def _candidates(self, name: str, folder: str) -> Iterable[Path]:
+        here = self.main.parent
+        parts = _parts(name)
+        if name.startswith(("package://", "model://")):
+            for above in (here, *here.parents[:UPWARDS]):
+                yield above.joinpath(*parts)
+                if parts and above.name == parts[0]:
+                    yield above.joinpath(*parts[1:])
+        else:
+            plain = name.removeprefix("file://").replace("\\", "/")
+            yield here / folder.replace("\\", "/") / plain
+            yield here / plain
+
+    def _by_name(self, parts: tuple[str, ...]) -> Path | None:
+        """The file whose path ends most like ``parts``: an upload may come without its folders."""
+        if self._index is None:
+            self._index = {}
+            top, seen = self.root or self.main.parent, 0
+            for folder, folders, names in os.walk(top):
+                folders[:] = sorted(f for f in folders if not f.startswith("."))
+                for n in sorted(names):
+                    p = Path(folder) / n
+                    key = tuple(_plain(x) for x in p.relative_to(top).parts)
+                    self._index.setdefault(key[-1], []).append((key, p))
+                seen += len(names)
+                if seen > MAX_LISTED:
+                    break
+        wanted = tuple(_plain(p) for p in parts)
+        best: list[Path] = []
+        length = 0
+        for key, path in self._index.get(wanted[-1], []) if wanted else []:
+            same = 1  # trailing parts of the two paths that agree
+            while same < min(len(key), len(wanted)) and key[-1 - same] == wanted[-1 - same]:
+                same += 1
+            if same > length:
+                best, length = [path], same
+            elif same == length:
+                best.append(path)
+        if len(best) > 1 and len({p.read_bytes() for p in best}) > 1:
+            raise ImportFailure(
+                f"{self.main.name} names {'/'.join(parts)}, and there are {len(best)} different "
+                f"files of that name. Import the folder of the model instead of single files.")
+        return self._allowed(best[0]) if best else None
+
+    def find(self, name: str, folder: str = "") -> Path | None:
+        if not name:
+            return None
+        found = None
+        for candidate in self._candidates(name, folder):
+            found = self._allowed(candidate)
+            if found:
+                break
+        found = found or self._by_name(_parts(name))
+        if found and found not in self.used:
+            self.used.append(found)
+        return found
+
+
+    def mesh(self, name: str, folder: str = "") -> Path | None:
+        """A mesh file that MuJoCo can read."""
+        return self.find(name, folder) if _suffix(name) in MESHES else None
+
+
+def _suffix(name: str) -> str:
+    return PurePosixPath(name.replace("\\", "/")).suffix.lower()
+
+
+def _plain(name: str) -> str:
+    try:
+        return safe_name(name).lower()
+    except ImportFailure:
+        return name.lower()
+
+
+def _parse(path: Path) -> ET.Element:
+    try:
+        root = ET.fromstring(path.read_bytes())
+    except ET.ParseError as exc:
+        raise ImportFailure(f"{path.name} is not valid XML: {exc}") from exc
+    if any("xacro" in e.tag for e in root.iter() if isinstance(e.tag, str)):
+        raise ImportFailure(f"{path.name} is a xacro template, not a finished URDF. Expand it "
+                            "first: xacro robot.urdf.xacro > robot.urdf")
+    return root
+
+
+def _includes(files: _Files, element: ET.Element, found: dict[str, bytes], depth: int = 0) -> None:
+    if depth > 20:
+        raise ImportFailure(f"{files.main.name} includes itself")
+    for inc in element.iter("include"):
+        name = inc.get("file", "")
+        if name in found:
+            continue
+        path = files.find(name)
+        if path is None:
+            raise ImportFailure(f"{files.main.name} includes {name!r}, which was not found. Import "
+                                "the whole folder of the model.")
+        found[name] = path.read_bytes()
+        _includes(files, _parse(path), found, depth + 1)
+
+
+def _mesh_bytes(path: Path) -> bytes:
+    """The content of a mesh file; an STL in text form is turned into the binary form."""
+    data = path.read_bytes()
+    if path.suffix.lower() != ".stl" or not data[:80].lstrip().startswith(b"solid"):
+        return data
+    if len(data) >= 84 and len(data) == 84 + 50 * int.from_bytes(data[80:84], "little"):
+        return data  # a binary file whose header happens to start with "solid"
+    import trimesh
+
+    mesh: Any = trimesh.load(io.BytesIO(data), file_type="stl", force="mesh")
+    binary: Any = mesh.export(file_type="stl")
+    return bytes(binary)
+
+
+def _carries_mass(spec: Any, geom: Any) -> bool:
+    """True when the mass or inertia of a moving body is computed from this shape."""
+    if geom.mass == 0 or geom.density == 0:
+        return False
+    body = geom.parent
+    always = spec.compiler.inertiafromgeom == mujoco.mjtInertiaFromGeom.mjINERTIAFROMGEOM_TRUE
+    if (body.explicitinertial and not always) or \
+            spec.compiler.inertiafromgeom == mujoco.mjtInertiaFromGeom.mjINERTIAFROMGEOM_FALSE:
+        return False
+    while body is not None and body.name != "world":
+        if body.joints:
+            return True
+        body = body.parent
+    return False
+
+
+def _unique_meshes(urdf: ET.Element) -> dict[str, str]:
+    """MuJoCo knows the mesh of a URDF by its bare file name, and takes visual/link0.stl for
+    collision/link0.stl. Gives every file (and scale) a name of its own; returns the old ones."""
+    names: dict[tuple[str, str], str] = {}
+    for mesh in urdf.iter("mesh"):
+        old = mesh.get("filename", "")
+        key = (old, mesh.get("scale", ""))
+        names.setdefault(key, f"{len(names)}_{'_'.join(_parts(old)[-1:]) or 'mesh'}")
+        mesh.set("filename", names[key])
+    return {new: old for (old, _), new in names.items()}
+
+
+def _compile(files: _Files, text: str, includes: dict[str, bytes], renamed: dict[str, str],
+             ) -> tuple[Any, mujoco.MjModel, list[str], bool]:
+    """Compile ``text`` with the meshes that can be found and read; the names of the others are
+    returned. The last item tells whether bodies or joints without a name got one."""
+    left_out: list[str] = []
+    try:
+        spec = mujoco.MjSpec.from_string(text, include=includes)
+        folder, assets = spec.meshdir or "", {}
+        for i, mesh in enumerate(list(spec.meshes)):
+            if not mesh.file:
+                continue  # vertices or a primitive given in the model file itself
+            file = renamed.get(mesh.file, mesh.file)
+            path = files.mesh(file, folder)
+            if path is not None:
+                mesh.name = mesh.name or path.stem
+                key = f"{i}{path.suffix.lower()}"
+                assets[key], mesh.file = _mesh_bytes(path), key
+                continue
+            name = mesh.name or Path(*_parts(mesh.file)).stem
+            for geom in [g for g in spec.geoms if g.meshname == name]:
+                if _carries_mass(spec, geom):
+                    raise ImportFailure(
+                        f"{files.main.name}: the mass of {geom.parent.name or 'a body'!r} follows "
+                        f"from the mesh {file!r}, which was not found or cannot be read (STL, OBJ "
+                        "and MSH can). Import the whole folder of the model, or state an "
+                        "<inertial> for that body.")
+                spec.delete(geom)
+            left_out.append(file)
+            spec.delete(mesh)
+        _drop_pictures(spec)
+        named = _name_all(spec)
+        spec.meshdir, spec.strippath, spec.assets = "", False, assets
+        spec.compiler.saveinertial = True
+        return spec, spec.compile(), left_out, named
+    except (ValueError, mujoco.FatalError) as exc:
+        raise ImportFailure(f"MuJoCo could not compile {files.main.name}: {exc}") from exc
+
+
+def _name_all(spec: Any) -> bool:
+    """Drives and reports refer to joints and bodies by name: give one to those without."""
+    named = False
+    for kind, items in (("body", spec.bodies), ("joint", spec.joints)):
+        taken = {item.name for item in items}
+        for i, item in enumerate(items):
+            if not item.name:
+                name = f"{kind}_{i}"
+                while name in taken:
+                    name += "_"
+                taken.add(name)
+                item.name, named = name, True
+    return named
+
+
+def _drop_pictures(spec: Any) -> None:
+    """Textures, height fields and skins change nothing about how a machine moves."""
+    for item in (*spec.geoms, *spec.sites, *spec.tendons):
+        item.material = ""
+    for geom in [g for g in spec.geoms if g.type == mujoco.mjtGeom.mjGEOM_HFIELD]:
+        spec.delete(geom)
+    for group in (spec.materials, spec.textures, spec.hfields, spec.skins):
+        for item in list(group):
+            spec.delete(item)
+
+
+def _numbers(values: Any) -> str:
+    return " ".join(repr(float(v)) for v in np.atleast_1d(values))
+
+
+def _self_contained(spec: Any, model: mujoco.MjModel) -> str:
+    """MJCF of ``model`` without meshes. MuJoCo writes six digits: the numbers that place and
+    weigh the bodies are written again in full from the compiled model."""
+    root = ET.fromstring(spec.to_xml())
+    for section in ("asset", "sensor", "keyframe", "contact", "visual", "statistic", "deformable",
+                    "custom"):
+        for element in root.findall(section):
+            root.remove(element)
+    for parent in root.iter():
+        for geom in parent.findall("geom"):
+            if geom.get("mesh") or geom.get("type") in ("mesh", "hfield", "sdf"):
+                parent.remove(geom)
+    compiler = root.find("compiler")
+    if compiler is None:
+        compiler = ET.SubElement(root, "compiler")
+    keep = {k: v for k, v in compiler.attrib.items() if k in ("angle", "autolimits")}
+    compiler.attrib.clear()
+    compiler.attrib.update(keep | {"inertiafromgeom": "false"})
+    world = root.find("worldbody")
+    bodies = list(world.iter("body")) if world is not None else []
+    if len(bodies) != model.nbody - 1:
+        raise ImportFailure(f"{spec.modelname}: the bodies could not be written")
+    joint = 0
+    for i, body in enumerate(bodies, start=1):
+        for other in ("axisangle", "euler", "xyaxes", "zaxis"):
+            body.attrib.pop(other, None)
+        body.set("pos", _numbers(model.body_pos[i]))
+        body.set("quat", _numbers(model.body_quat[i]))
+        for old in body.findall("inertial"):
+            body.remove(old)
+        if model.body_mass[i] > 0:
+            body.insert(0, ET.Element("inertial", {
+                "pos": _numbers(model.body_ipos[i]), "quat": _numbers(model.body_iquat[i]),
+                "mass": _numbers(model.body_mass[i]),
+                "diaginertia": _numbers(model.body_inertia[i])}))
+        for element in body:
+            if element.tag in ("joint", "freejoint"):
+                if element.tag == "joint" and element.get("type") != "free":
+                    element.set("pos", _numbers(model.jnt_pos[joint]))
+                    element.set("axis", _numbers(model.jnt_axis[joint]))
+                    if model.jnt_limited[joint]:
+                        element.set("range", _numbers(model.jnt_range[joint]))
+                joint += 1
+    ET.indent(root)
+    return ET.tostring(root, encoding="unicode") + "\n"
+
+
+SAME = (("body_parentid", 0.0), ("body_pos", 1e-9), ("body_quat", 1e-9), ("body_ipos", 1e-9),
+        ("body_mass", 1e-9), ("jnt_type", 0.0), ("jnt_bodyid", 0.0), ("jnt_pos", 1e-9),
+        ("jnt_axis", 1e-9), ("jnt_limited", 0.0), ("jnt_range", 1e-9), ("jnt_stiffness", 1e-5),
+        ("dof_damping", 1e-5), ("dof_frictionloss", 1e-5), ("dof_armature", 1e-5),
+        ("qpos0", 1e-5), ("qpos_spring", 1e-5), ("eq_type", 0.0), ("tendon_stiffness", 1e-5))
+
+
+def _inertia(model: mujoco.MjModel) -> np.ndarray:
+    """Inertia tensors in the frames of the bodies (principal axes may come in any order)."""
+    out = np.zeros((model.nbody, 3, 3))
+    turn = np.zeros(9)
+    for i in range(model.nbody):
+        mujoco.mju_quat2Mat(turn, model.body_iquat[i])
+        r = turn.reshape(3, 3)
+        out[i] = r @ np.diag(model.body_inertia[i]) @ r.T
+    return out
+
+
+def differences(a: mujoco.MjModel, b: mujoco.MjModel) -> list[str]:
+    """What two models disagree on, of everything that decides how they move."""
+    out = [n for n in ("nbody", "njnt", "nv", "neq", "ntendon", "nu") if getattr(a, n) !=
+           getattr(b, n)]
+    if out:
+        return out
+    for name, tolerance in SAME:
+        x, y = np.asarray(getattr(a, name), float), np.asarray(getattr(b, name), float)
+        if x.shape != y.shape or not np.allclose(x, y, rtol=tolerance, atol=tolerance * 1e-3):
+            out.append(name)
+    ia, ib = _inertia(a), _inertia(b)
+    if not np.allclose(ia, ib, rtol=1e-9, atol=1e-9 * max(float(np.abs(ia).max()), 1e-12)):
+        out.append("body_inertia")
+    return out
+
+
+def _for_drawing(files: _Files, urdf: ET.Element, renamed: dict[str, str]
+                 ) -> tuple[ET.Element, list[str]]:
+    """The URDF with its visual shapes, which MuJoCo leaves out unless told otherwise. A link whose
+    visual shape we can read is drawn with it, any other with its collision shape."""
+    shown = ET.fromstring(ET.tostring(urdf))
+    left_out: list[str] = []
+    for link in shown.iter("link"):
+        for visual in link.findall("visual"):
+            meshes = [renamed[m.get("filename", "")] for m in visual.iter("mesh")]
+            unread = [m for m in meshes if files.mesh(m) is None]
+            left_out += unread
+            if unread:
+                link.remove(visual)
+        if link.find("visual") is not None:
+            for collision in link.findall("collision"):
+                link.remove(collision)
+    extension = shown.find("mujoco")
+    if extension is None:
+        extension = ET.SubElement(shown, "mujoco")
+    compiler = extension.find("compiler")
+    if compiler is None:
+        compiler = ET.SubElement(extension, "compiler")
+    compiler.set("discardvisual", "false")
+    compiler.set("inertiafromgeom", "false")
+    compiler.set("boundmass", "1e-9")  # nothing is computed from the drawing
+    compiler.set("boundinertia", "1e-15")
+    return shown, left_out
+
+
+def assemble(main: Path, root: Path | None = None) -> Assembled:
+    """Read a URDF or MJCF file with everything it refers to (see the module text)."""
+    files = _Files(main, root)
+    tree = _parse(main)
+    urdf = tree.tag == "robot"
+    name = tree.get("name" if urdf else "model") if main.stem.lower() in VAGUE else None
+    includes: dict[str, bytes] = {}
+    renamed: dict[str, str] = {}
+    if urdf:
+        renamed = _unique_meshes(tree)
+    else:
+        _includes(files, tree, includes)
+    spec, dynamics, left_out, named = _compile(files, ET.tostring(tree, encoding="unicode"),
+                                               includes, renamed)
+    warnings = []
+    if left_out:
+        warnings.append(f"{_count(left_out)} not found or in a format that cannot be read: "
+                        f"{_listed(left_out)}. Those shapes are not drawn; masses and inertias "
+                        "come from the model file.")
+    drawing = dynamics
+    if urdf and any(True for _ in tree.iter("visual")):
+        shown, hidden = _for_drawing(files, tree, renamed)
+        if hidden:
+            warnings.append(f"{_count(hidden)} not found or in a format that cannot be read: "
+                            f"{_listed(hidden)}. Collision shapes are drawn instead.")
+        try:
+            _, model, _, _ = _compile(files, ET.tostring(shown, encoding="unicode"), {}, renamed)
+            drawing = model if model.nbody == dynamics.nbody else dynamics
+        except ImportFailure as exc:
+            warnings.append(f"the visual shapes could not be read ({exc}): collision shapes are "
+                            "drawn")
+    alone = not (named or includes or left_out or len(spec.meshes)
+                 or any(e.get("file") for e in tree.iter()))
+    if alone:
+        return Assembled(drawing, dynamics, None, files.used, warnings, name, urdf)
+    out = _self_contained(spec, dynamics)
+    try:
+        written = mujoco.MjModel.from_xml_string(out)
+    except ValueError as exc:
+        raise ImportFailure(f"{main.name}: the copy without meshes does not compile: "
+                            f"{exc}") from exc
+    wrong = differences(dynamics, written)
+    if wrong:
+        raise ImportFailure(f"{main.name}: the copy without meshes differs from the original in "
+                            f"{', '.join(wrong)}")
+    return Assembled(drawing, dynamics, out, files.used, warnings, name, urdf)
+
+
+def _count(names: list[str]) -> str:
+    n = len(set(names))
+    return f"{n} mesh file{'s' if n > 1 else ''}"
+
+
+def common_folder(files: list[Path]) -> Path:
+    """The deepest folder that holds all ``files``."""
+    return Path(os.path.commonpath([str(f.parent) for f in files]))
+

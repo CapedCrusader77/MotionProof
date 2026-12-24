@@ -80,11 +80,13 @@ export const api = {
   models: (projectId?: string) => request<T.ModelRow[]>(`/models${qs({ project_id: projectId })}`),
   model: (id: string) => request<T.ModelDetail>(`/models/${id}`),
   createReference: (projectId: string) => request<T.ModelRow>("/models/reference", json("POST", { project_id: projectId })),
-  importModel: (projectId: string, files: File[], meshUnits: string) => {
+  /** ``files`` with their paths inside the chosen folder; ``main`` is the path of the model file. */
+  importModel: (projectId: string, files: { path: string; file: File }[], main: string, meshUnits: string) => {
     const form = new FormData();
     form.set("project_id", projectId);
+    form.set("main", main);
     if (meshUnits) form.set("mesh_units", meshUnits);
-    for (const f of files) form.append("files", f);
+    for (const f of files) form.append("files", f.file, f.path);
     return request<T.ModelRow & { inventory: { warnings: string[]; components: T.Component[]; units: T.Dict<string>; format: string } }>(
       "/models/import", { method: "POST", body: form });
   },

@@ -8,6 +8,7 @@ import type { Component, Dict, Feature, ModelDetail, Readiness } from "../lib/ty
 import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, fmt } from "../components/ui";
 import { Viewer, type Marker } from "../components/Viewer";
 import { unitsOf } from "../lib/joints";
+import { companions, fromDrop, fromInput, modelFiles, suffix, type Picked } from "../lib/upload";
 
 const FORMATS = [".step", ".stp", ".stl", ".obj", ".urdf", ".xml"];
 const FEATURE_TYPES = ["shaft", "bore", "bearing_seat", "mounting_hole", "datum_plane", "datum_axis", "mating_face", "joint_interface", "gear_interface"];
@@ -25,30 +26,38 @@ function CheckList({ r }: { r: Readiness }) {
 
 export function ImportScreen() {
   const { projectId, setModel, go, notify } = useApp();
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<Picked[]>([]);
+  const [models, setModels] = useState<string[]>([]);  // the files that can be imported
+  const [main, setMain] = useState("");
   const [units, setUnits] = useState("");
   const [over, setOver] = useState(false);
   const [stage, setStage] = useState<"idle" | "uploading" | "done">("idle");
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Awaited<ReturnType<typeof api.importModel>> | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const folder = useRef<HTMLInputElement>(null);
   const detail = useAsync(result ? () => api.model(result.id) : null, [result?.id]);
   const pose = usePose(result?.id ?? null, {});
   if (!projectId) return <NeedSelection what="project" action={<button className="btn primary" onClick={() => go("projects")}>Open projects</button>} />;
 
-  const primary = files[0];
-  const ext = primary ? primary.name.slice(primary.name.lastIndexOf(".")).toLowerCase() : "";
+  const ext = suffix(main);
   const isMesh = ext === ".stl" || ext === ".obj";
-  const supported = !primary || FORMATS.includes(ext);
-  const pick = (list: FileList | null) => { if (list && list.length) { setFiles(Array.from(list)); setError(null); setResult(null); setStage("idle"); } };
+  const supported = !main || FORMATS.includes(ext);
+  const sent = companions(files, main);
+  const size = sent.reduce((n, f) => n + f.file.size, 0);
+  const pick = async (list: Picked[]) => {
+    if (list.length === 0) return;
+    const found = await modelFiles(list, FORMATS);
+    setFiles(list); setModels(found); setMain(found[0] ?? ""); setError(null); setResult(null); setStage("idle");
+  };
   const example = async (name: "hinge" | "slide") => {
-    try { setFiles([await api.exampleStep(name)]); setError(null); setResult(null); setStage("idle"); }
+    try { const file = await api.exampleStep(name); await pick([{ path: file.name, file }]); }
     catch (e) { setError((e as Error).message); }
   };
   const upload = async () => {
     setStage("uploading"); setError(null);
     try {
-      const r = await api.importModel(projectId, files, units);
+      const r = await api.importModel(projectId, sent, main, units);
       setResult(r); setStage("done"); setModel(r.id);
       notify("ok", `${r.name} imported`);
     } catch (e) { setError((e as Error).message); setStage("idle"); }
@@ -63,17 +72,20 @@ export function ImportScreen() {
             <div className={`drop ${over ? "over" : ""}`} role="button" tabIndex={0}
               onClick={() => input.current?.click()} onKeyDown={(e) => { if (e.key === "Enter") input.current?.click(); }}
               onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
-              onDrop={(e) => { e.preventDefault(); setOver(false); pick(e.dataTransfer.files); }}>
+              onDrop={(e) => { e.preventDefault(); setOver(false); void fromDrop(e.dataTransfer).then(pick); }}>
               <UploadCloud style={{ width: 26, height: 26 }} />
-              <div><b>Drop a file here</b> or click to browse</div>
-              <div className="small">For URDF or MJCF, select the model file first together with its mesh files.</div>
-              <input ref={input} type="file" multiple hidden accept={FORMATS.join(",")} onChange={(e) => pick(e.target.files)} />
+              <div><b>Drop a file or a folder here</b> or click to choose files</div>
+              <div className="small">A robot (URDF or MJCF) comes with its meshes: drop its whole folder, or <button className="btn ghost small" onClick={(e) => { e.stopPropagation(); folder.current?.click(); }} onKeyDown={(e) => e.stopPropagation()}>choose the folder</button></div>
+              <input ref={input} type="file" multiple hidden accept={FORMATS.join(",")} onChange={(e) => { if (e.target.files) void pick(fromInput(e.target.files)); e.target.value = ""; }} />
+              <input ref={(el) => { folder.current = el; el?.setAttribute("webkitdirectory", ""); }} type="file" multiple hidden aria-label="Folder" onChange={(e) => { if (e.target.files) void pick(fromInput(e.target.files)); e.target.value = ""; }} />
             </div>
-            {!primary && <p className="small muted">No file at hand? <button className="btn ghost small" onClick={() => void example("hinge")}>Use the example hinge</button><button className="btn ghost small" onClick={() => void example("slide")}>Use the example linear axis</button> Synthetic STEP assemblies of three parts each, to try the whole path from CAD to motion.</p>}
-            {primary && (
+            {!main && <p className="small muted">No file at hand? <button className="btn ghost small" onClick={() => void example("hinge")}>Use the example hinge</button><button className="btn ghost small" onClick={() => void example("slide")}>Use the example linear axis</button> Synthetic STEP assemblies of three parts each, to try the whole path from CAD to motion.</p>}
+            {main && (
               <div className="col" style={{ marginTop: 10 }}>
-                <dl className="kv"><dt>File</dt><dd>{primary.name}</dd><dt>Size</dt><dd>{(primary.size / 1024).toFixed(1)} kB</dd>
-                  <dt>Companion files</dt><dd>{files.length - 1}</dd></dl>
+                {models.length > 1 && <Field label="Model file" hint={`${models.length} files in this selection can be imported`}>
+                  <select value={main} onChange={(e) => { setMain(e.target.value); setError(null); }}>{models.map((m) => <option key={m}>{m}</option>)}</select></Field>}
+                <dl className="kv"><dt>File</dt><dd>{main}</dd><dt>Size</dt><dd>{size < 1e6 ? `${(size / 1e3).toFixed(1)} kB` : `${(size / 1e6).toFixed(1)} MB`}</dd>
+                  <dt>Files sent with it</dt><dd>{sent.length - 1}</dd></dl>
                 {!supported && <Alert kind="bad">Files of type “{ext || "unknown"}” are not supported. Supported: {FORMATS.join(", ")}.</Alert>}
                 {isMesh && (
                   <Field label="Length unit of the mesh" hint="Mesh files carry no unit. MotionProof never guesses: leave unset to import dimensions as unknown.">

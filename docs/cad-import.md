@@ -6,6 +6,36 @@
 | STL, OBJ | One mesh: watertightness, winding, volume when closed | **Unknown** unless you state one; nothing is scaled or guessed |
 | URDF, MJCF | Bodies, joints, masses via MuJoCo; geometry meshed for display | SI |
 
+## Robots: URDF and MJCF
+
+A robot description is a folder: the model file names meshes in subfolders, by a ROS path
+(`package://panda_description/meshes/...`) or through `<include>`.
+
+* **Web app**: drop the folder, or *choose the folder*. All its URDF and MJCF files are listed, with
+  the likeliest one selected.
+* **Command line**: `motionproof model import path/to/robot.urdf my-model`. Files are looked up
+  relative to the model, in the packages above it, and by name below its folder.
+
+What you get:
+
+* One self-contained model file. Includes are merged, meshes and textures are left out, and masses and
+  inertias that MuJoCo computes from meshes are written down. The file is compiled again and compared
+  with the original before the import succeeds. The files it came from are kept in `original/`.
+* A picture from the visual shapes, or from the collision shapes where the visual ones are missing or
+  in a format that MuJoCo cannot read (`.dae`). STL (binary or text), OBJ and MSH can be read.
+* A missing mesh is no obstacle when the file states the mass of that link. When the mass would have
+  to come from the mesh, the import says which file is missing.
+* Bodies and joints without a name get one (`joint_3`). A base that floats in the file is held in
+  place, because contacts with the ground are not simulated.
+* A xacro file must be expanded first: `xacro robot.urdf.xacro > robot.urdf`.
+
+An upload can only refer to its own files, never to files of the server.
+
+Checked on 15 arms and robots published with robosuite 1.5 and on the Fetch robot of
+gymnasium-robotics 1.4: all load. The holding torques of the first seven joints of 14 of them agree
+with a separate calculation from masses and centres of mass within 0.3 % of the largest load. The
+15th, a Jaco without its gripper, ends in a placeholder link of 0.001 g that a drive cannot turn.
+
 The original file is copied to `original/` and never changed. Mass is undefined for STEP and
 mesh imports until a density is stated, because they carry no reliable one. Import failures say what is wrong and what
 to do (for example "contains no solid bodies: export solids from the CAD system").
@@ -18,7 +48,7 @@ out. Fixed geometry, such as the base link of a URDF, is drawn as *fixed parts*.
 
 Under **Mechanical model**, every joint of the import can be given a drive, held at a position or
 left free, and the point whose position error is reported can be chosen (default: the origin of the
-last link).
+last link). A task that sends a joint past the end of its travel says so in the result.
 
 Fusion 360: export MJCF with an existing add-in (ACDC4Robot or Fusion2Mujoco) and import that
 file together with its meshes. This path has not been tested with a real Fusion assembly.

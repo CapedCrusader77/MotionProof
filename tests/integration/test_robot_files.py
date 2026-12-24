@@ -1,0 +1,262 @@
+"""URDF and MJCF files as they are published: a folder with meshes, includes and package paths.
+
+The parts are boxes of known size and density, so that masses and holding torques are known in
+closed form."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any
+
+import mujoco
+import pytest
+import trimesh
+from fastapi.testclient import TestClient
+
+from motionproof import services
+from motionproof.api.app import create_app
+from motionproof.cad.importers import ImportFailure
+from motionproof.cad.robots import differences
+from motionproof.model import MechanicalModel
+from motionproof.simulation.tasks import PointToPoint, StaticHold
+from tests.conftest import signed_in
+from tests.physics.test_linear_axis import drive as slide_drive
+
+A = "/api/v1"
+G = 9.81
+
+
+def box(path: Path, size: tuple[float, float, float], centre: tuple[float, float, float],
+        text: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mesh = trimesh.creation.box(extents=size)
+    mesh.apply_translation(centre)
+    data: Any = mesh.export(file_type="stl_ascii" if text else path.suffix[1:])
+    path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+
+def urdf(inertial: str = "", visual: str = "visual/part.stl", collision: str = "collision/part.stl",
+         ) -> str:
+    mesh = '<{0}><geometry><mesh filename="package://arm_description/meshes/{1}"/></geometry></{0}>'
+    return f"""<robot name="arm"><link name="base"/><link name="arm">{inertial}
+{mesh.format("visual", visual)}{mesh.format("collision", collision)}</link>
+<joint name="shoulder" type="revolute"><parent link="base"/><child link="arm"/>
+<axis xyz="0 -1 0"/><limit lower="-1.5" upper="1.5" effort="10" velocity="1"/></joint></robot>"""
+
+
+def package(root: Path, model: str, text: bool = False) -> Path:
+    """arm_description/urdf/arm.urdf with two different meshes that are both called part.stl: the
+    collision box of 0.4 x 0.05 x 0.05 m that starts at the joint, and a finer visual shape."""
+    folder = root / "arm_description"
+    (folder / "urdf").mkdir(parents=True)
+    (folder / "urdf" / "arm.urdf").write_text(model, encoding="utf-8")
+    box(folder / "meshes/collision/part.stl", (0.4, 0.05, 0.05), (0.2, 0, 0), text)
+    box(folder / "meshes/visual/part.stl", (0.4, 0.01, 0.03), (0.2, 0, 0))
+    return folder / "urdf" / "arm.urdf"
+
+
+def turning(model: MechanicalModel, joint: str, body: str, reach: float) -> MechanicalModel:
+    raw = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+    raw |= {"drives": {joint: slide_drive(gearbox={"travel_per_rev": None, "ratio": 20.0,
+                                                   "stiffness": 2000.0})},
+            "end_effector": {"body": body, "offset": [reach, 0, 0]}}
+    return MechanicalModel.from_dict(raw, model.directory)
+
+
+def extent(model: MechanicalModel, component: str) -> list[float]:
+    c = next(c for c in model.inventory["components"] if c["id"] == component)
+    drawn: Any = trimesh.load(model.geometry_dir / c["mesh"], force="mesh")
+    return [round(float(v), 3) for v in drawn.extents]
+
+
+@pytest.mark.parametrize("text", [False, True])
+def test_a_ros_package_is_read_where_it_lies(tmp_path: Path, text: bool) -> None:
+    """The URDF states no mass: it follows from the collision box, 1 kg at 1000 kg/m3, and not from
+    the visual file of the same name. The picture shows the visual one."""
+    model, inv = services.import_to_directory(package(tmp_path, urdf(), text), tmp_path / "m")
+    assert inv["dynamics"]["total_mass_kg"] == pytest.approx(1.0, rel=1e-6)
+    assert extent(model, "arm") == [400.0, 10.0, 30.0]
+    assert inv["warnings"] == []
+    r = turning(model, "shoulder", "arm", 0.4).simulate(
+        StaticHold(pose={"shoulder": 0.6}, duration=0.4)).metrics
+    assert r["angle_error_final"] == pytest.approx(G * 0.2 * math.cos(0.6) / 2000, rel=0.01)
+    # the model stands alone, and what it was made from lies next to it
+    assert "mesh" not in (model.directory / model.spec.source.file).read_text(encoding="utf-8")
+    kept = {str(p.relative_to(model.directory / "original")) for p in
+            (model.directory / "original").rglob("*") if p.is_file()}
+    assert kept == {"urdf/arm.urdf", "meshes/visual/part.stl", "meshes/collision/part.stl"}
+
+
+def test_meshes_that_are_missing_are_not_needed_for_stated_masses(tmp_path: Path) -> None:
+    stated = ('<inertial><origin xyz="0.3 0 0"/><mass value="2"/><inertia ixx="0.01" iyy="0.01" '
+              'izz="0.01" ixy="0" ixz="0" iyz="0"/></inertial>')
+    path = tmp_path / "arm.urdf"
+    path.write_text(urdf(stated, "arm.dae", "gone.stl"), encoding="utf-8")
+    model, inv = services.import_to_directory(path, tmp_path / "m")
+    assert inv["dynamics"]["total_mass_kg"] == 2.0
+    said = " ".join(inv["warnings"])
+    assert "gone.stl" in said and "arm.dae" in said and "arm: no shape to draw" in said
+    r = turning(model, "shoulder", "arm", 0.4).simulate(
+        StaticHold(pose={"shoulder": 0.0}, duration=0.4)).metrics
+    assert r["angle_error_final"] == pytest.approx(2 * G * 0.3 / 2000, rel=0.01)
+    # a mass that follows from a shape cannot be guessed
+    path.write_text(urdf("", "arm.dae", "gone.stl"), encoding="utf-8")
+    with pytest.raises(ImportFailure, match=r"mass of 'arm' follows from the mesh .*gone\.stl"):
+        services.import_to_directory(path, tmp_path / "m2")
+
+
+MAIN = """<mujoco model="lift"><include file="parts/shared.xml"/>
+<compiler meshdir="assets"/>
+<worldbody><body name="base"><freejoint/><inertial pos="0 0 0" mass="5" diaginertia="0.1 0.1 0.1"/>
+<body name="arm" euler="0 0 0.12345678901234567"><joint axis="0 -1 0" range="-1.2 1.3333333333333333"/>
+<geom class="look" mesh="arm"/><geom mesh="arm" type="mesh" density="800"/>
+<geom type="sphere" size="0.02" pos="0.4 0 0" mass="0.25"/>
+<body name="tool" pos="0.4 0 0"/></body></body></worldbody>
+<actuator><adhesion name="m" body="tool" ctrlrange="0 1"/></actuator></mujoco>"""
+SHARED = """<mujocoinclude><compiler angle="radian" autolimits="true"/>
+<asset><texture name="t" type="2d" file="wood.png"/><material name="wood" texture="t"/>
+<mesh file="arm.obj" scale="0.001 0.001 0.001"/></asset>
+<default><default class="look"><geom type="mesh" contype="0" conaffinity="0" mass="0"
+material="wood"/></default></default></mujocoinclude>"""
+
+
+def scene(root: Path) -> Path:
+    (root / "parts").mkdir(parents=True)
+    (root / "scene.xml").write_text(MAIN, encoding="utf-8")
+    (root / "parts" / "shared.xml").write_text(SHARED, encoding="utf-8")
+    box(root / "assets" / "arm.obj", (400.0, 50.0, 50.0), (200.0, 0, 0))
+    return root / "scene.xml"
+
+
+def test_a_model_of_several_files_becomes_one_with_the_same_numbers(tmp_path: Path) -> None:
+    """Includes, a mesh folder, a missing texture, a body turned by an angle with 17 digits, a joint
+    without a name, a base that floats."""
+    model, inv = services.import_to_directory(scene(tmp_path / "in"), tmp_path / "m")
+    m = model.mj_model
+    assert m is not None
+    assert [(j["name"], j["type"]) for j in inv["dynamics"]["joints"]] == [
+        ("joint_0", "free"), ("joint_1", "revolute")]
+    assert m.jnt_range[1].tolist() == [-1.2, 1.3333333333333333]
+    assert m.body("arm").quat[3] == pytest.approx(math.sin(0.12345678901234567 / 2), abs=1e-15)
+    mass, load = 0.8 + 0.25, 0.8 * G * 0.2 + 0.25 * G * 0.4
+    assert m.body("arm").mass[0] == pytest.approx(mass, rel=1e-6)
+    # 0.8 kg box and 0.25 kg ball about their common centre of mass at 0.2476 m
+    com = load / G / mass
+    about_y = 0.8 * (0.4**2 + 0.05**2) / 12 + 0.8 * (com - 0.2) ** 2 \
+        + 0.25 * 0.4 * 0.02**2 + 0.25 * (0.4 - com) ** 2
+    assert sorted(m.body("arm").inertia)[1] == pytest.approx(about_y, rel=1e-5)
+    assert extent(model, "arm") == [400.0, 50.0, 50.0]  # without the ball, a collision shape
+
+    ready = turning(model, "joint_1", "tool", 0.0)
+    r = ready.simulate(StaticHold(pose={"joint_1": 0.0}, duration=0.4)).metrics
+    assert r["angle_error_final"] == pytest.approx(load / 2000, rel=0.01)
+    said = [c["message"] for c in services.readiness(ready)["checks"] if c["area"] == "dynamics"]
+    assert any("floats in the file: it is held in place" in s for s in said)
+    assert not any("free to swing" in s for s in said)
+
+
+def test_the_comparison_of_two_models_sees_what_matters() -> None:
+    def arm(change: tuple[str, str] = ("", "")) -> mujoco.MjModel:
+        text = ('<mujoco><compiler angle="radian"/><worldbody><body name="a" pos="0 0 1"><joint '
+                'range="-1 1" limited="true" stiffness="2" damping="0.1"/><inertial pos="0.1 0 0" '
+                'mass="1" diaginertia="0.01 0.02 0.025"/></body></worldbody></mujoco>')
+        assert change[0] in text
+        return mujoco.MjModel.from_xml_string(text.replace(*change))
+
+    assert differences(arm(), arm()) == []
+    for change, name in ((('mass="1"', 'mass="1.000001"'), "body_mass"),
+                         (('0.02 0.025"', '0.02 0.0250001"'), "body_inertia"),
+                         (('range="-1 1"', 'range="-1 1.00001"'), "jnt_range"),
+                         (('pos="0 0 1"', 'pos="0 1e-8 1"'), "body_pos"),
+                         (('stiffness="2"', 'stiffness="2.001"'), "jnt_stiffness")):
+        assert name in differences(arm(), arm(change)), name
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> TestClient:
+    return signed_in(TestClient(create_app(tmp_path / "home")))
+
+
+def send(client: TestClient, folder: Path, **form: str) -> Any:
+    project = client.post(f"{A}/projects", json={"name": "p"}).json()["id"]
+    files = [("files", (str(p.relative_to(folder.parent)), p.read_bytes()))
+             for p in sorted(folder.rglob("*")) if p.is_file()]
+    return client.post(f"{A}/models/import", data={"project_id": project, **form}, files=files)
+
+
+def test_a_folder_is_uploaded_with_its_paths(tmp_path: Path, client: TestClient) -> None:
+    folder = package(tmp_path, urdf()).parent.parent
+    r = send(client, folder, main="arm_description/urdf/arm.urdf")
+    assert r.status_code == 201, r.text
+    assert r.json()["inventory"]["dynamics"]["total_mass_kg"] == pytest.approx(1.0, rel=1e-6)
+    assert client.get(f"{A}/models/{r.json()['id']}/meshes/arm").status_code == 200
+    r = send(client, folder, main="arm.urdf")
+    assert r.status_code == 422 and "not among the uploaded files" in r.text
+
+
+def test_single_files_find_each_other_by_name(tmp_path: Path, client: TestClient) -> None:
+    """A browser that is given files instead of a folder sends bare names."""
+    source = package(tmp_path, urdf(visual="collision/part.stl"))
+    project = client.post(f"{A}/projects", json={"name": "p"}).json()["id"]
+    mesh = source.parent.parent / "meshes/collision/part.stl"
+    r = client.post(f"{A}/models/import", data={"project_id": project}, files=[
+        ("files", ("arm.urdf", source.read_bytes())), ("files", ("part.stl", mesh.read_bytes()))])
+    assert r.status_code == 201, r.text
+    assert r.json()["inventory"]["dynamics"]["total_mass_kg"] == pytest.approx(1.0, rel=1e-6)
+
+
+@pytest.mark.parametrize("path", ["{outside}/secret.xml", "../../../../../../../../{outside}/secret.xml",
+                                  "file://{outside}/secret.xml", "package://x/../../secret.xml"])
+def test_an_upload_cannot_name_files_of_the_server(tmp_path: Path, client: TestClient, path: str
+                                                   ) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.xml").write_text("<mujocoinclude><worldbody><body name='secret'/>"
+                                        "</worldbody></mujocoinclude>", encoding="utf-8")
+    box(outside / "secret.stl", (1, 1, 1), (0, 0, 0))
+    folder = tmp_path / "up"
+    folder.mkdir()
+    name = path.format(outside=outside)
+    (folder / "a.xml").write_text(f'<mujoco><include file="{name}"/></mujoco>', encoding="utf-8")
+    r = send(client, folder)
+    assert r.status_code == 422 and "was not found" in r.text
+    (folder / "a.xml").write_text(
+        f'<mujoco><asset><mesh name="s" file="{name.replace(".xml", ".stl")}"/></asset><worldbody>'
+        '<body name="b"><joint/><geom type="mesh" mesh="s"/></body></worldbody></mujoco>',
+        encoding="utf-8")
+    r = send(client, folder)
+    assert r.status_code == 422 and "was not found" in r.text
+
+
+def test_messages_for_files_that_cannot_work(tmp_path: Path) -> None:
+    path = tmp_path / "arm.urdf"
+    path.write_text('<robot xmlns:xacro="http://ros.org/wiki/xacro" name="a"><xacro:include '
+                    'filename="x"/></robot>', encoding="utf-8")
+    with pytest.raises(ImportFailure, match="xacro template"):
+        services.import_to_directory(path, tmp_path / "m")
+    path.write_text("<robot name='a'><link", encoding="utf-8")
+    with pytest.raises(ImportFailure, match="not valid XML"):
+        services.import_to_directory(path, tmp_path / "m")
+    # two different files of the same name, and nothing that tells which one is meant
+    for folder in ("left", "right"):
+        box(tmp_path / folder / "part.stl", (0.1, 0.1, 0.1 if folder == "left" else 0.2), (0, 0, 0))
+    path.write_text(urdf(), encoding="utf-8")
+    with pytest.raises(ImportFailure, match="2 different files of that name"):
+        services.import_to_directory(path, tmp_path / "m")
+
+
+def test_a_task_past_the_end_of_the_travel_says_so(tmp_path: Path) -> None:
+    model, _ = services.import_to_directory(package(tmp_path, urdf()), tmp_path / "m")
+    ready = turning(model, "shoulder", "arm", 0.4)
+    far = PointToPoint(start={"shoulder": 0.0}, target={"shoulder": 1.6}, duration=0.4)
+    r = ready.simulate(far)
+    assert "sends 'shoulder' to 1.6 rad, past the end of its travel at 1.5 rad" in r.message
+    assert r.metrics["angle_error_final"] > 0.05
+    r = ready.simulate(far.model_copy(update={"target": {"shoulder": 1.4}}))
+    assert "past the end" not in r.message and r.metrics["angle_error_final"] < 0.01
+    raw = ready.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+    raw["drives"]["shoulder"]["limits"] = [-1.0, 1.55]  # a mechanical stop is stiff
+    r = MechanicalModel.from_dict(raw, model.directory).simulate(far)
+    assert "past the end of its travel at 1.55 rad" in r.message
+    assert r.metrics["angle_error_final"] == pytest.approx(0.05, rel=0.05)

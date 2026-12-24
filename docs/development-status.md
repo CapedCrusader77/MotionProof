@@ -9,7 +9,8 @@ Updated 2026-11-15. Version 0.3.0 (advanced upgrade).
 | Joints that slide: screw, belt or rack, lead and periodic error, linear scale, guide play and friction, steppers, end stops | Done | tests/physics/test_linear_axis.py, by hand calculation: holding torque and sag, lost motion, motor speed, lead error in three units, stepper lag, Abbe error of a leaning carriage | friction windup of single reversals up to 21 % of `2 fc / k` off (median 2 %); rigid nut and guide |
 | Linear axis from STEP to report | Done | tests/integration/test_linear_axis_workflow.py: tool error of 25 scenarios from the geometry; calibration recovers a lead error within 2 %; E2E from STEP file to pass rate | one guiding rod; engagement does not follow the stroke |
 | Several drives: metrics, traces, static loads, step size | Fixed | tests/physics/test_two_joints.py against statics by hand; all tests fail on the old code. 39 recorded single-drive runs bit-identical | |
-| Imported URDF and MJCF: contacts, actuators, gravity compensation, armature and solver switches of the file | Fixed | tests/integration/test_imported_machines.py against `m g L cos(q)` | tried on small files written for the tests, not on published robot models |
+| Imported URDF and MJCF: contacts, actuators, gravity compensation, armature and solver switches of the file | Fixed | tests/integration/test_imported_machines.py against `m g L cos(q)` | |
+| Import of robots as they are published: folders, `package://`, includes, missing meshes | Done | tests/integration/test_robot_files.py; by hand, 16 files of robosuite and gymnasium-robotics (2 of 16 before), holding torques of 14 within 0.3 % of a separate calculation | `.dae` shapes are not drawn; those files are not part of the repository |
 | Workspace integrity: concurrent edits, crashes, restarts, deletion | Fixed | tests/integration/test_workspace_integrity.py | the lock is per server process |
 | Web app: joints table, effects of tolerances, units | Done | 18 E2E tests; all 30 screens opened with three kinds of model at 1440 and 390 px without errors or overflow | |
 
@@ -260,4 +261,3 @@ assembly, the two poses and the design README from `out.zip`.
 3. Drive each screen's launch actions in the E2E suite.
 4. Check the first CI run on GitHub.
 5. Level B for planar faces: lengths and face runout.
-6. Import published robot models (URDF, MJCF) and compare their loads with an independent calculation.

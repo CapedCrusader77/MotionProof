@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 // End-to-end tests against the real backend and a fresh workspace (see playwright.config.ts).
@@ -260,11 +262,37 @@ const GANTRY = `<mujoco model="gantry"><compiler angle="radian"/><worldbody>
 <body name="wrist"><joint name="c" type="hinge" axis="0 0 1"/><geom type="sphere" size="0.01" mass="0.3" contype="0" conaffinity="0"/></body></body></body>
 </worldbody></mujoco>`;
 
+test("a robot is imported from the folder it was published in", async ({ page }, info) => {
+  const errors = watchErrors(page);
+  // the model lies below other XML files, finds its mesh by a package path and names a second file
+  const folder = info.outputPath("arm_description");
+  for (const d of ["urdf", "meshes"]) mkdirSync(join(folder, d), { recursive: true });
+  writeFileSync(join(folder, "package.xml"), "<package><name>arm_description</name></package>");
+  writeFileSync(join(folder, "world.xml"), "<mujoco model='world'><worldbody><geom type='box' size='1 1 1'/></worldbody></mujoco>");
+  const v = [[0, -20, -20], [400, -20, -20], [400, 20, -20], [0, 20, -20], [0, -20, 20], [400, -20, 20], [400, 20, 20], [0, 20, 20]];
+  const f = [[1, 3, 2], [1, 4, 3], [5, 6, 7], [5, 7, 8], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 4, 8], [3, 8, 7], [4, 1, 5], [4, 5, 8]];
+  writeFileSync(join(folder, "meshes", "link.obj"), [...v.map((p) => `v ${p.map((x) => x / 1000).join(" ")}`), ...f.map((t) => `f ${t.join(" ")}`)].join("\n"));
+  writeFileSync(join(folder, "urdf", "arm.urdf"), `<robot name="arm"><link name="base"/><link name="link">
+    <collision><geometry><mesh filename="package://arm_description/meshes/link.obj"/></geometry></collision></link>
+    <joint name="shoulder" type="revolute"><parent link="base"/><child link="link"/><axis xyz="0 1 0"/><limit lower="-1" upper="1" effort="1" velocity="1"/></joint></robot>`);
+  await selectReferenceModel(page);
+  await page.goto("/#/import");
+  await page.getByLabel("Folder").setInputFiles(folder);
+  const choice = page.locator("label.field", { hasText: "Model file" }).locator("select");
+  await expect(choice).toHaveValue("arm_description/urdf/arm.urdf");
+  await expect(choice.locator("option")).toHaveCount(2); // package.xml is no model
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("button", { name: "Open in workbench" }).click();
+  await page.getByText("link", { exact: true }).first().click();
+  await expect(page.getByText("640 g")).toBeVisible(); // 0.4 x 0.04 x 0.04 m at 1000 kg/m3
+  expect(errors).toEqual([]);
+});
+
 test("every joint of an imported machine can be driven, held and traced", async ({ page }) => {
   const errors = watchErrors(page);
   await selectReferenceModel(page);
   await page.goto("/#/import");
-  await page.locator("input[type=file]").setInputFiles({ name: "gantry.xml", mimeType: "text/xml", buffer: Buffer.from(GANTRY) });
+  await page.locator("input[type=file]").first().setInputFiles({ name: "gantry.xml", mimeType: "text/xml", buffer: Buffer.from(GANTRY) });
   await page.getByRole("button", { name: "Import", exact: true }).click();
   await page.getByRole("button", { name: "Open in workbench" }).click();
   await expect(page.getByText("fixed parts")).toBeVisible();  // the machine's own frame is drawn too

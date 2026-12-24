@@ -83,12 +83,12 @@ def design(base: MechanicalModel, *, block: float = 0.03, lead: float = C7, wobb
             tolerance("nut_play", *play, "um", "nut", characteristic="backlash"),
             tolerance("stiffness", 3e7, 5e7, "N/m", characteristic="stiffness"),
             tolerance("friction", *friction, "N", "bushings", characteristic="friction")],
-        # what the position of block B does to the solid; the ram follows the line through both bores
+        # where block B sits on the solid; the ram follows the line through both bores
         "geometry_effects": [
             {"tolerance": "block_B_side", "feature": SEAT_B, "parameter": "offset_x"},
             {"tolerance": "block_B_height", "feature": SEAT_B, "parameter": "offset_y"}],
         # what the others do to the drive train
-        "effects": [{"tolerance": t, "joint": "x", "target": target, "mode": "set"} for t, target in (
+        "effects": [{"tolerance": t, "joint": "x", "target": what, "mode": "set"} for t, what in (
             ("screw_lead", "lead_error"), ("screw_wobble", "periodic_error"),
             ("nut_play", "backlash"), ("stiffness", "stiffness"), ("friction", "friction"))],
         "drives": {"x": {
@@ -160,13 +160,14 @@ def main() -> None:
             + (f"**{size[d['parameter']]:+.2f}** |" if d["parameter"] in size else "- |")
             for d in order]
     lever = (82 + 45 + 100) / 90
-    out += ["", "Every upgrade of the screw, the nut or the measuring system acts along the travel. "
-            "The largest error is across it: the ram follows the line through its two bushings, and "
-            f"at full stroke the tool is {lever:.1f} times as far from block A as block B is, so an "
-            f"error of block B arrives {lever:.1f} times larger. No encoder on the ram sees it. "
-            "Locating block B costs two dowel pins. Only then does the scale pay: it takes the 95th "
-            f"percentile from {1e6 * found['block B on dowel pins']['tool']['p95']:.0f} to "
-            f"{1e6 * found['dowel pins and linear scale']['tool']['p95']:.0f} um.", ""]
+    p95 = {name: 1e6 * row["tool"]["p95"] for name, row in found.items()}
+    out += ["", (
+        "Every upgrade of the screw, the nut or the measuring system acts along the travel. The "
+        "largest error is across it: the ram follows the line through its two bushings, and at "
+        f"full stroke the tool is {lever:.1f} times as far from block A as block B is, so an error of "
+        f"block B arrives {lever:.1f} times larger. No encoder on the ram sees it. Locating "
+        "block B costs two dowel pins. Only then does the scale pay: it takes the 95th percentile from "
+        f"{p95['block B on dowel pins']:.0f} to {p95['dowel pins and linear scale']:.0f} um."), ""]
     (HERE / "results.md").write_text("\n".join(out), encoding="utf-8")
     print("\n".join(out))
 

@@ -72,6 +72,7 @@ STEP_TARGET = 0.75
 SLIDE_SPRING_STEP = 0.7
 SLIDE_DAMPER_STEP = 1.3
 MAX_REFINEMENT = 100
+FIXED_BASE = 1e12  # kg and kg m2 added to a floating base: 1 kN moves it by 1e-9 m in a second
 JOINT_TRACE = ("q_cmd", "q_motor", "q_out", "w_out", "acc_out", "tau_motor", "tau_out",
                "tau_available", "tracking_error")
 
@@ -236,6 +237,7 @@ class _Drive:
         self.k = jv.stiffness
         self.c = 2.0 * jv.damping_ratio * math.sqrt(self.k * self.j_rotor)
         self.half = jv.backlash / 2.0
+        self.link_inertia = link_inertia
         j_total = self.j_rotor + link_inertia
         ctl = drive.controller
         w = ctl.bandwidth
@@ -422,6 +424,10 @@ class Engine:
         if model.opt.integrator == mujoco.mjtIntegrator.mjINT_RK4:  # evaluates a step four times,
             model.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST  # the drive only once
         model.body_gravcomp[:] = 0.0
+        # A base that floats in the file would fall for ever without contacts: it stays in place.
+        for jid in np.flatnonzero(model.jnt_type == mujoco.mjtJoint.mjJNT_FREE):
+            dof = int(model.jnt_dofadr[jid])
+            model.dof_armature[dof:dof + 6] = FIXED_BASE
         for name, jv in variant.joints.items():
             jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
             apply_joint_geometry(model, jid, jv.tilt_x, jv.tilt_y, jv.offset)
@@ -436,7 +442,9 @@ class Engine:
             model.dof_solref[dof] = (2.0 * model.opt.timestep, 1.0)
             model.dof_solimp[dof, :3] = (0.999, 0.9999, 1e-6)
         apply_axes(model, variant)
-        # Mechanical end stops: a stiff, critically damped one-sided joint limit.
+        # Mechanical end stops: a stiff, critically damped one-sided joint limit. The range in a
+        # model file is often a limit of the software, so it stays as soft as MuJoCo makes it: a
+        # drive that holds at the end of the range carries its load itself.
         for name, drive in self.spec.drives.items():
             if drive.limits is None:
                 continue
@@ -457,6 +465,24 @@ class Engine:
             model.jnt_solimp[jid, :3] = (0.999, 0.9999, 1e-6)
         apply_payload(model, self.ee_body, payload_mass, self.ee_offset)
         return model
+
+    def _beyond_travel(self, model: mujoco.MjModel, plan: Plan) -> list[str]:
+        """Joints that the task sends past the end of their travel."""
+        out = []
+        for i, name in enumerate(self.driven):
+            jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+            if not model.jnt_limited[jid]:
+                continue
+            asked = [pose[i] for pose in plan.poses]
+            swing = plan.sine_amplitude if plan.sines and plan.sine_joint == i else 0.0
+            low, high = (float(v) for v in model.jnt_range[jid])
+            unit = "m" if model.jnt_type[jid] == mujoco.mjtJoint.mjJNT_SLIDE else "rad"
+            for value, end, past in ((min(asked) - swing, low, min(asked) - swing < low - 1e-9),
+                                     (max(asked) + swing, high, max(asked) + swing > high + 1e-9)):
+                if past:
+                    out.append(f"the task sends {name!r} to {value:.4g} {unit}, past the end of "
+                               f"its travel at {end:.4g} {unit}, which holds it back")
+        return out
 
     # ------------------------------------------------------------------ simulation
 
@@ -544,7 +570,7 @@ class Engine:
     def _run(self, variant: Variant, plan: Plan, payload: float, keep_trace: bool,
              trace_points: int = MAX_TRACE) -> SimResult:
         model, data, drives = self._start(variant, plan, payload, 1)
-        note = ""
+        notes = self._beyond_travel(model, plan)
         fastest = max(drives, key=lambda d: d.refinement())
         refine = fastest.refinement()
         if refine > 1:
@@ -554,10 +580,12 @@ class Engine:
             if refine > MAX_REFINEMENT:
                 return SimResult(False, {}, [], message=(
                     f"{why}: it would take a step of {step:.2g} s. Check the rotor inertia, gear "
-                    "ratio, stiffness and damping ratio"))
+                    "ratio, stiffness and damping ratio, and the link: its inertia as this joint "
+                    f"sees it is {fastest.link_inertia:.2g} "
+                    f"{'kg' if fastest.slides else 'kg m2'}"))
             model, data, drives = self._start(variant, plan, payload, refine)
             if fastest.mode_step > STEP_LIMIT:
-                note = f"time step cut to {step:.3g} s: {why}"
+                notes.append(f"time step cut to {step:.3g} s: {why}")
         dt = float(model.opt.timestep)
         q0, _ = plan.command(0.0)
         # start in static equilibrium: the load rests on one flank of the dead band
@@ -864,7 +892,7 @@ class Engine:
             metrics["end_stop_hits"] = float(sum(d.stop_hits for d in stops))
             for group, name in _by_motion(stops):
                 metrics[name("end_stop_impact_speed")] = max(d.stop_speed for d in group)
-        return SimResult(True, metrics, measurements, trace, note,
+        return SimResult(True, metrics, measurements, trace, "; ".join(notes),
                          {d.name: "prismatic" if d.slides else "revolute" for d in drives},
                          focus.name)
 

@@ -179,41 +179,51 @@ def _geom_mesh(model: Any, gid: int) -> trimesh.Trimesh | None:
     return None  # planes and height fields are not exported
 
 
-def _import_mujoco(src: Path, out: Path, fmt: str) -> dict[str, Any]:
+def _import_mujoco(src: Path, original: Path, geo: Path, fmt: str, root: Path | None,
+                   ) -> dict[str, Any]:
     import mujoco
 
+    from motionproof.cad.robots import assemble, common_folder
     from motionproof.core.transforms import make_transform, quat_to_matrix
 
-    try:
-        model = mujoco.MjModel.from_xml_path(str(src))
-    except ValueError as exc:
-        raise ImportFailure(
-            f"MuJoCo could not compile {src.name}: {exc}. Mesh files referenced by the model "
-            "must be uploaded next to it.") from exc
-    components, warnings = [], []
+    robot = assemble(src, root)
+    model, drawing = robot.dynamics, robot.drawing
+    file = file_name = safe_name(src.name)
+    if robot.text is None:
+        shutil.copy2(src, geo / file)
+    else:
+        file = f"{Path(file).stem}.xml"
+        (geo / file).write_text(robot.text, encoding="utf-8")
+        top = common_folder(robot.files)
+        for used in robot.files:  # the folder of the model as it was, without what it does not use
+            target = original.joinpath(*(safe_name(p) for p in used.relative_to(top).parts))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(used, target)
+        if top != src.resolve().parent:
+            (original / file_name).unlink()  # it is in its folder now
+    components, warnings = [], list(robot.warnings)
+    bare = []  # frames without a shape
     # body 0 is the world: the frame of the machine, and for a URDF its base link
     for body in range(model.nbody):
         name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, body) or f"body_{body}"
         parts = []
-        for gid in range(model.ngeom):
-            if int(model.geom_bodyid[gid]) != body:
-                continue
-            mesh = _geom_mesh(model, gid)
+        for gid in robot.shapes(body):
+            mesh = _geom_mesh(drawing, gid)
             if mesh is None:
                 continue
-            mesh.apply_transform(make_transform(quat_to_matrix(model.geom_quat[gid]),
-                                                model.geom_pos[gid]))
+            mesh.apply_transform(make_transform(quat_to_matrix(drawing.geom_quat[gid]),
+                                                drawing.geom_pos[gid]))
             parts.append(mesh)
         mesh_file = None
         if parts:
             mesh_file = f"meshes/{safe_name(name)}.stl"
             merged: Any = trimesh.util.concatenate(parts)
             merged.apply_scale(1000.0)  # viewer meshes are stored in millimetres
-            merged.export(str(out / mesh_file))
+            merged.export(str(geo / mesh_file))
         elif body == 0:
             continue  # nothing fixed is drawn
         else:
-            warnings.append(f"body {name!r} has no exportable geometry (it will not be drawn)")
+            bare.append(name)
         if body == 0:
             components.append({"id": name, "name": "fixed parts", "body": name, "group": "fixed",
                                "mesh": mesh_file, "mesh_units": "mm", "valid": True,
@@ -225,6 +235,9 @@ def _import_mujoco(src: Path, out: Path, fmt: str) -> dict[str, Any]:
                            "com_m": model.body_ipos[body].tolist(),
                            "inertia_principal_kgm2": model.body_inertia[body].tolist(),
                            "body_frame": True, "source": f"{fmt.upper()} body in {src.name}"})
+    if bare:
+        more = f" and {len(bare) - 4} more" if len(bare) > 4 else ""
+        warnings.append(f"{', '.join(bare[:4])}{more}: no shape to draw")
     joints = []
     kinds = {0: "free", 1: "ball", 2: "prismatic", 3: "revolute"}
     for j in range(model.njnt):
@@ -240,13 +253,16 @@ def _import_mujoco(src: Path, out: Path, fmt: str) -> dict[str, Any]:
     return {"format": fmt, "units": {"geometry": "mm (converted from SI for display)",
                                      "dynamics": "SI"},
             "components": components, "feature_suggestions": {}, "warnings": warnings,
-            "dynamics": {"file": src.name, "bodies": model.nbody - 1, "joints": joints,
-                         "total_mass_kg": float(model.body_mass.sum())}}
+            "dynamics": {"file": file, "model": robot.name, "bodies": model.nbody - 1,
+                         "joints": joints, "total_mass_kg": float(model.body_mass.sum())}}
 
 
-def import_file(source: str | Path, model_dir: str | Path,
-                mesh_units: str | None = None) -> dict[str, Any]:
-    """Import ``source`` into ``model_dir``; returns the written inventory."""
+def import_file(source: str | Path, model_dir: str | Path, mesh_units: str | None = None,
+                root: Path | None = None) -> dict[str, Any]:
+    """Import ``source`` into ``model_dir``; returns the written inventory.
+
+    ``root``: the folder of an upload. A robot file may only name files inside it.
+    """
     src = Path(source)
     out = Path(model_dir)
     if not src.is_file():
@@ -267,13 +283,8 @@ def import_file(source: str | Path, model_dir: str | Path,
     elif fmt in ("stl", "obj"):
         inv = _import_mesh(original, geo, fmt, mesh_units)
     else:
-        work = geo / safe_name(src.name)
-        shutil.copy2(src, work)
-        for extra in src.parent.iterdir():  # meshes referenced by the model
-            if extra.suffix.lower() in {".stl", ".obj", ".msh"} and extra.is_file():
-                shutil.copy2(extra, geo / extra.name)
-        inv = _import_mujoco(work, geo, fmt)
-    inv |= {"source_file": src.name, "source_sha256": file_sha256(original), "synthetic": False,
+        inv = _import_mujoco(src, out / "original", geo, fmt, root)
+    inv |= {"source_file": src.name, "source_sha256": file_sha256(src), "synthetic": False,
             "geometry_processing": "motionproof.cad.importers/1"}
     (geo / "inventory.json").write_text(json.dumps(inv, indent=1), encoding="utf-8")
     return inv

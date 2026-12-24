@@ -17,6 +17,11 @@
   gearboxes made the simulation unstable. Calibration and the simulated rig read the joint that is
   measured. Traces hold every joint. **Rerun experiments on models with two or more drives.** With one
   drive, results are bit-identical.
+* **Robots import as they are published** ([docs](docs/cad-import.md)). A URDF or MJCF file only worked
+  when every mesh lay right beside it. Now a whole folder can be dropped: subfolders, `package://`
+  paths, includes, missing or unreadable meshes, floating bases. Of 16 published robot files 2 loaded
+  before and 16 do now; their holding torques agree with a separate calculation.
+* A task that sends a joint past the end of its travel says so.
 * **Linear axes** ([docs](docs/linear-axes.md)). A joint can slide on a screw, a belt or a rack:
   `gearbox.travel_per_rev` gives the lead, and positions, loads and metrics are in metres and newtons
   under names of their own (`travel_error_max`, `travel_lost_motion`, ...). Lead error, periodic error,

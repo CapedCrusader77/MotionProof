@@ -381,6 +381,8 @@ def model_simulate(
     else:
         if not res.valid:
             console.print(f"[red]invalid simulation:[/red] {res.message}")
+        elif res.message:
+            console.print(f"[yellow]note:[/yellow] {res.message}")
         table = Table("metric", "value")
         for k, v in sorted(res.metrics.items()):
             table.add_row(k, f"{v:.6g}")

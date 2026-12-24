@@ -268,23 +268,32 @@ def create_app(home: str | Path | None = None) -> FastAPI:
 
     @app.post(f"{API}/models/import", status_code=201)
     async def model_import(project_id: str = Form(...), name: str | None = Form(None),
-                           mesh_units: str | None = Form(None),
+                           mesh_units: str | None = Form(None), main: str | None = Form(None),
                            files: list[UploadFile] = File(...)) -> dict[str, Any]:
+        """A file name may carry folders (robot/meshes/link1.stl): a URDF or MJCF file finds its
+        meshes there. ``main`` names the model among several files; otherwise it is the first."""
         store.project(project_id)
         with tempfile.TemporaryDirectory(prefix="mp_upload_") as tmp:
-            saved: list[Path] = []
+            saved: dict[str, Path] = {}
+            total = 0
             for up in files:
-                target = Path(tmp) / safe_name(up.filename or "upload")
-                size = 0
+                sent = up.filename or "upload"
+                parts = [safe_name(p) for p in sent.replace("\\", "/").split("/")
+                         if p not in ("", ".", "..")]
+                target = Path(tmp).joinpath(*(parts or ["upload"]))
+                target.parent.mkdir(parents=True, exist_ok=True)
                 with target.open("wb") as f:
                     while chunk := await up.read(1 << 20):
-                        size += len(chunk)
-                        if size > MAX_UPLOAD_BYTES:
-                            raise HTTPException(413, f"{up.filename} exceeds the "
+                        total += len(chunk)
+                        if total > MAX_UPLOAD_BYTES:
+                            raise HTTPException(413, "the upload exceeds the "
                                                      f"{MAX_UPLOAD_BYTES >> 20} MB limit")
                         f.write(chunk)
-                saved.append(target)
-            return services.import_model(store, project_id, saved, name, mesh_units or None)
+                saved[sent] = target
+            if main and main not in saved:
+                raise HTTPException(422, f"{main!r} is not among the uploaded files")
+            return services.import_model(store, project_id, saved[main or next(iter(saved))],
+                                         name, mesh_units or None, Path(tmp))
 
     @app.get(f"{API}/reference/{{name}}.step")
     def reference_step(name: Literal["hinge", "slide"]) -> Response:

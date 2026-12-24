@@ -15,7 +15,7 @@ import mujoco
 import numpy as np
 import yaml
 
-from motionproof.cad.importers import detect_format, import_file, safe_name
+from motionproof.cad.importers import detect_format, import_file
 from motionproof.core.files import write_atomic
 from motionproof.core.schema import Confidence, JointAxis, MechanicalModelSpec
 from motionproof.core.transforms import quat_to_matrix
@@ -107,13 +107,14 @@ def seed_demo(store: Store, samples: int = 64) -> bool:
 
 
 def import_to_directory(file: Path, directory: Path, name: str | None = None,
-                        mesh_units: str | None = None) -> tuple[MechanicalModel, dict[str, Any]]:
+                        mesh_units: str | None = None, root: Path | None = None,
+                        ) -> tuple[MechanicalModel, dict[str, Any]]:
     """Import a CAD/model file into an empty model directory and write its ``model.yaml``."""
     fmt = detect_format(file.name)
-    inventory = import_file(file, directory, mesh_units)
+    inventory = import_file(file, directory, mesh_units, root)
     spec: dict[str, Any] = {
         "schema": "motionproof.model/1",
-        "name": name or file.stem,
+        "name": name or (inventory.get("dynamics") or {}).get("model") or file.stem,
         "description": f"Imported from {file.name}",
         "synthetic": False,
         "source": {"kind": "geometry"},
@@ -121,21 +122,20 @@ def import_to_directory(file: Path, directory: Path, name: str | None = None,
         "assumptions": [],
     }
     if fmt in ("mjcf", "urdf"):
-        spec["source"] = {"kind": fmt, "file": f"geometry/{safe_name(file.name)}"}
+        spec["source"] = {"kind": fmt, "file": f"geometry/{inventory['dynamics']['file']}"}
         spec["fidelity"] = "F2_reduced_order_dynamics"
     (directory / "model.yaml").write_text(yaml.safe_dump(spec, sort_keys=False),
                                           encoding="utf-8")
     return MechanicalModel.load(directory), inventory
 
 
-def import_model(store: Store, project_id: str, files: list[Path], name: str | None = None,
-                 mesh_units: str | None = None) -> dict[str, Any]:
-    """Import a CAD/model file (plus companion mesh files) as a new model."""
-    primary = files[0]
-    fmt = detect_format(primary.name)
+def import_model(store: Store, project_id: str, file: Path, name: str | None = None,
+                 mesh_units: str | None = None, root: Path | None = None) -> dict[str, Any]:
+    """Import a CAD/model file as a new model. ``root`` holds the files that came with it."""
+    fmt = detect_format(file.name)
     mid, directory = store.new_model_dir(project_id)
     try:
-        model, inventory = import_to_directory(primary, directory, name, mesh_units)
+        model, inventory = import_to_directory(file, directory, name, mesh_units, root)
     except Exception:
         shutil.rmtree(directory, ignore_errors=True)
         raise
@@ -348,7 +348,12 @@ def _chain_findings(model: MechanicalModel) -> list[tuple[str, str]]:
     assert m is not None
     out: list[tuple[str, str]] = []
     names = model.joint_names()
-    free = [str(j) for j in names if j not in spec.drives and j not in spec.held_joints]
+    floats = {names[j] for j in np.flatnonzero(m.jnt_type == mujoco.mjtJoint.mjJNT_FREE)}
+    free = [str(j) for j in names if j not in spec.drives and j not in spec.held_joints
+            and j not in floats]
+    if floats:
+        out.append(("info", "the base of the machine floats in the file: it is held in place, "
+                            "because contacts with the ground are not simulated"))
     if free:
         verbs = ("has", "is") if len(free) == 1 else ("have", "are")
         out.append(("warning", f"{', '.join(free)} {verbs[0]} no drive and {verbs[1]} not held: "
