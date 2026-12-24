@@ -12,6 +12,7 @@ export const STAGES: Stage[] = [
   { key: "model", label: "Model", screens: [
     s("workbench", "Assembly", "model", "parts, joints and readiness in 3D"),
     s("mechanics", "Mechanical model", "model", "drives, loads and a run of the nominal design"),
+    s("budget", "Error budget", "model", "which physics makes the error"),
     s("features", "Features and datums", "model", "shafts, bores and planes tolerances refer to"),
     s("import", "CAD import", "project", "STEP, STL, OBJ, URDF, MJCF")] },
   { key: "tolerances", label: "Tolerances", screens: [

@@ -410,6 +410,78 @@ def model_simulate(
     raise typer.Exit(0 if res.valid else 1)
 
 
+def _size(joints: dict[str, list[dict[str, object]]]) -> str:
+    """How much of a mechanism the joints have: "6.8 mrad", "1500 N*m/rad, 0.05 N*m"."""
+    small = {"rad": (1e3, "mrad"), "m": (1e6, "um")}
+    parts = []
+    for joint, measures in joints.items():
+        said = []
+        for m in measures:
+            k, unit = small.get(str(m["unit"]), (1.0, str(m["unit"])))
+            said.append(f"{m['name']} {float(str(m['value'])) * k:.4g} {unit}".rstrip())
+        parts.append((f"{joint}: " if len(joints) > 1 else "") + ", ".join(said))
+    return "; ".join(parts)
+
+
+@model_app.command("budget")
+@guard
+def model_budget(
+        model_file: Path,
+        task_file: Annotated[Path, typer.Argument(help="JSON or YAML file with one task")],
+        metric: Annotated[str | None, typer.Option(help="result to split up; default: the one "
+                                                        "the task is about")] = None,
+        as_json: Annotated[bool, typer.Option("--json", help="every metric as JSON")] = False,
+) -> None:
+    """Error budget by mechanism: what the error of a task is made of.
+
+    Runs the task on the nominal design as it is, without each mechanism in turn (backlash,
+    windup, friction, position of the axis, transmission error, zero offset), and with each alone.
+    Windup is cut to a tenth instead, by a gearbox ten times as stiff.
+    """
+    from pydantic import TypeAdapter
+
+    from motionproof.sensitivity.mechanisms import error_budget
+    from motionproof.simulation.tasks import Task
+
+    raw = yaml.safe_load(task_file.read_text(encoding="utf-8"))
+    task = TypeAdapter(Task).validate_python(raw.get("task", raw))
+    with console.status("error budget") as status:
+        out = error_budget(_model(model_file), task, progress=lambda p: status.update(
+            f"{p['done']} of {p['total']} runs"))
+    if as_json:
+        console.print_json(json.dumps(out))
+        raise typer.Exit(0 if out["status"] == "completed" else 1)
+    if out["status"] != "completed":
+        console.print(f"[red]no budget:[/red] {'; '.join(out['notes'])}")
+        raise typer.Exit(1)
+    usual = {"reversal": "direction_error_ee", "repeat_cycles": "repeatability",
+             "workspace_sweep": "ee_error_max"}
+    name = metric or usual.get(task.type, "ee_error_final")
+    if name not in out["metrics"]:
+        raise typer.BadParameter(f"the task has no result {name!r}; it has: "
+                                 f"{', '.join(sorted(out['metrics']))}")
+
+    def shown(metrics: dict[str, float] | None) -> str:
+        return "-" if metrics is None or name not in metrics else metric_text(name, metrics[name])
+
+    console.print(f"{name}: {shown(out['metrics'])}; with an ideal drive train "
+                  f"{shown(out['ideal'])}")
+    table = Table("mechanism", "how much there is", "without it", "it alone", "what helps")
+    order = sorted(out["mechanisms"], key=lambda m: (m["without"] or {}).get(name, math.inf))
+    for m in order:
+        table.add_row(m["title"], _size(m["joints"]), shown(m["without"]), shown(m["alone"]),
+                      m["cure"])
+    console.print(table)
+    if out["joints"]:
+        joints = Table("joint", "with this joint ideal", "only this joint not ideal")
+        for j in sorted(out["joints"], key=lambda j: (j["without"] or {}).get(name, math.inf)):
+            joints.add_row(j["joint"], shown(j["without"]), shown(j["alone"]))
+        console.print(joints)
+    for n in out["notes"]:
+        console.print(f"[yellow]{n}[/yellow]")
+    console.print(f"[dim]{out['note']}[/dim]")
+
+
 @model_app.command("loads")
 @guard
 def model_loads(
@@ -845,6 +917,100 @@ def experiment_analyse(experiment: str, metric: str, home: HomeOpt = None) -> No
     r2 = a["regression"].get("r_squared")
     if r2 is not None:
         console.print(f"linear regression R² = {r2:.2f}")
+
+
+@experiment_app.command("budget")
+@guard
+def experiment_budget(experiment: str, samples: Annotated[int, typer.Option(
+        min=5, help="assemblies to simulate again without each mechanism")] = 60,
+        home: HomeOpt = None) -> None:
+    """How many assemblies of a finished experiment would pass without each mechanism."""
+    from motionproof.sensitivity.mechanisms import over_population
+
+    exp = _experiment(home, experiment)
+    with console.status("error budget") as status:
+        out = over_population(exp, samples, lambda p: status.update(
+            f"{p['done']} of {p['total']} runs"))
+    (exp.directory / "budget.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+    console.print(f"{out['passed']} of {out['scenarios']} assemblies pass as they are")
+    table = Table("without", "pass", "95% interval", "now pass", "now fail", "sign test p",
+                  "what helps")
+    for m in sorted(out["mechanisms"], key=lambda m: -(m["pass_fraction"] or 0.0)):
+        table.add_row(m["title"], f"{100 * (m['pass_fraction'] or 0.0):.1f} %",
+                      "-" if m["interval"] is None else
+                      f"{100 * m['interval'][0]:.1f} .. {100 * m['interval'][1]:.1f}",
+                      str(m["fixed"]), str(m["broken"]), f"{m['p_value']:.2g}", m["cure"])
+    console.print(table)
+    console.print(f"[dim]{out['note']}[/dim]")
+
+
+@experiment_app.command("gates")
+@guard
+def experiment_gates(
+        experiment: str,
+        gate: Annotated[list[str] | None, typer.Option(
+            help="band of parts that are accepted, as TOLERANCE:LOW:HIGH in the unit of the "
+                 "tolerance; leave a side empty for no limit there; repeat for several")] = None,
+        accept: Annotated[float, typer.Option(
+            min=0.05, max=0.99, help="share of the parts a suggested gate must let through")] = 0.8,
+        check: Annotated[int, typer.Option(
+            min=0, help="fresh assemblies to simulate behind the gates")] = 0,
+        seed: int = 0, home: HomeOpt = None) -> None:
+    """Pass rate when parts are sorted by a dimension, from the assemblies already simulated.
+
+    Without ``--gate`` it suggests the dimensions where sorting helps most. ``--check 200``
+    simulates 200 new assemblies built only from accepted parts.
+    """
+    from motionproof.statistics.population import Gate, behind_gates, suggest, verify
+
+    exp = _experiment(home, experiment)
+
+    def band(low: float | None, high: float | None) -> str:
+        return f"{'' if low is None else f'{low:.6g}'} .. {'' if high is None else f'{high:.6g}'}"
+
+    def percent(interval: list[float]) -> str:
+        return f"{100 * interval[0]:.1f} .. {100 * interval[1]:.1f}"
+
+    if not gate:
+        found = suggest(exp, accept)
+        console.print(f"without a gate {100 * found['without']:.1f} % pass")
+        table = Table("sort by", "accept", "unit", "parts used", "then pass", "95% interval")
+        for g in found["gates"]:
+            table.add_row(g["tolerance"], band(g["low"], g["high"]), g["unit"],
+                          f"{100 * g['accepted']:.0f} %", f"{100 * g['pass_fraction']:.1f} %",
+                          percent(g["interval"]))
+        console.print(table)
+        console.print("[dim]each band was chosen on one half of the assemblies and judged on the "
+                      "other[/dim]")
+        return
+    gates = []
+    for text in gate:
+        name, _, rest = text.partition(":")
+        low, _, high = rest.partition(":")
+        try:
+            gates.append(Gate(tolerance=name, low=float(low) if low else None,
+                              high=float(high) if high else None))
+        except ValueError as exc:
+            raise typer.BadParameter(f"--gate {text!r}: use TOLERANCE:LOW:HIGH ({exc})") from exc
+    out = behind_gates(exp, gates)
+    for g in out["gates"]:
+        console.print(f"{g['tolerance']} {band(g['low'], g['high'])} lets "
+                      f"{100 * g['accepted']:.0f} % of the parts through")
+    if out["pass_fraction"] is None:
+        console.print("[yellow]no simulated assembly lies inside these bands[/yellow]")
+    else:
+        console.print(f"pass rate {100 * out['pass_fraction']:.1f} % ({percent(out['interval'])}) "
+                      f"from {out['scenarios']} assemblies inside; without gates "
+                      f"{100 * out['without']['pass_fraction']:.1f} %")
+    for n in out["notes"]:
+        console.print(f"[yellow]{n}[/yellow]")
+    if check:
+        with console.status("fresh assemblies") as status:
+            new = verify(exp, gates, check, seed, progress=lambda p: status.update(
+                f"{p['done']} of {p['total']} assemblies"))
+        (exp.directory / "gates.json").write_text(json.dumps(new, indent=1), encoding="utf-8")
+        console.print(f"checked with {new['scenarios']} fresh assemblies: "
+                      f"{100 * new['pass_fraction']:.1f} % ({percent(new['interval'])})")
 
 
 @experiment_app.command("compare")

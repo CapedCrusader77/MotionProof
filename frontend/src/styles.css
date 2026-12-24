@@ -588,7 +588,7 @@ table.grid tr.same td { border-top: none; } table.grid tr:has(+ tr.same) td { bo
 .choices, .exports { list-style: none; margin: 0; padding: 0; max-width: 760px; border-top: 1px solid var(--border-strong); }
 .choices button, .exports a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: baseline; width: 100%; padding: 12px 8px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
 .choices button:hover, .exports a:hover { background: var(--accent-weak); } .choices b, .exports b { font-weight: 600; } .choices span, .exports span { color: var(--muted); }
-.exports a { grid-template-columns: 110px minmax(0, 1fr); } .exports b { color: var(--accent-text); }
+.exports a { grid-template-columns: 110px minmax(0, 1fr); } .exports b { color: var(--accent); }
 .checks.two { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
 .measured + .measured { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); } .measured .kv { margin-top: 6px; }
 .pane-scroll .col > .btn { align-self: flex-start; }

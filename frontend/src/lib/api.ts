@@ -134,6 +134,8 @@ export const api = {
   runTask: (modelId: string, task: T.Task, values: T.Dict = {}, drives?: Record<string, T.Drive>, motion = false) =>
     request<T.SimResult>("/tasks", json("POST", { model_id: modelId, task, values, ...(drives ? { drives } : {}), ...(motion ? { motion } : {}) })),
 
+  /** A job whose result is the error budget itself. */
+  budget: (modelId: string, task: T.Task, values: T.Dict = {}) => request<T.Job>("/tasks/budget", json("POST", { model_id: modelId, task, values })),
   taskLoads: (modelId: string, task: T.Task, drives?: Record<string, T.Drive>) =>
     request<{ joints: T.JointLoad[]; payload_mass: number; assumptions: string[] }>("/tasks/loads", json("POST", { model_id: modelId, task, ...(drives ? { drives } : {}) })),
   suggestDrives: (modelId: string, joints: string[]) =>

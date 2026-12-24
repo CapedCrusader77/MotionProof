@@ -4,7 +4,7 @@ import { api } from "../lib/api";
 import { isActive, useAsync, useJob } from "../hooks/useAsync";
 import { useExperiment, useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
-import type { Allocation, Analysis, Comparison, Minimised, Oat, SimResult, Sobol, WorstCase } from "../lib/types";
+import type { Allocation, Analysis, Comparison, Minimised, Oat, PopulationBudget, SimResult, Sobol, WorstCase } from "../lib/types";
 import { nameOf, plainName, unitText, words } from "../lib/names";
 import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Screen, Spinner, Stat, Tabs, cap, fmt, metricFmt, metricLabel, metricUnit, pct, signed } from "../components/ui";
 import { HBars, Lines, Points, Rate, ZoneMark } from "../components/charts";
@@ -74,7 +74,26 @@ export function Picks({ items, value, onChange, name, extra }: { items: string[]
 
 // ---------------------------------------------------------------- sensitivity
 
-type SensTab = "rank" | "regression" | "oat" | "sobol";
+type SensTab = "rank" | "regression" | "mechanism" | "oat" | "sobol";
+
+/** The same question for the physics instead of the dimensions: would it pass without backlash? */
+function Mechanisms({ experimentId }: { experimentId: string }) {
+  const [samples, setSamples] = useState(60);
+  const a = useAnalysis<PopulationBudget>(experimentId, "budget"), r = a.result?.mechanisms ? a.result : null;
+  const rows = [...(r?.mechanisms ?? [])].sort((x, y) => (y.pass_fraction ?? 0) - (x.pass_fraction ?? 0)), top = rows[0];
+  const sure = (m: (typeof rows)[number]) => m.p_value < 0.05;
+  return (
+    <Panel title={r && top ? (top.fixed > top.broken ? `Without ${top.title.toLowerCase()} ${top.passed} of ${top.scenarios} would pass, instead of ${r.passed}` : "No single mechanism decides how many pass") : "How many would pass without backlash, friction or windup?"}
+      actions={<><label className="row center muted" style={{ gap: 8 }}>Assemblies<div style={{ width: 84 }}><Num ariaLabel="Assemblies to simulate again" value={samples} min={10} max={5000} step={10} onChange={setSamples} /></div></label>
+        <button className="btn primary" disabled={a.busy || !(samples >= 10)} onClick={() => void a.start({ samples })}>{r ? "Run again" : "Run"}</button></>}>
+      <JobLine job={a.job} onCancel={a.cancel} />
+      {!r ? !a.busy && <Empty title="Not run yet">Simulates the same assemblies again, each time with one mechanism taken out, and compares every assembly with itself. That tells whether to look for a better gear pair, a stiffer gearbox or another bearing.</Empty> : (<>
+        <div className="table-wrap"><table className="grid"><thead><tr><th>Without</th><th className="num">Pass</th><th style={{ width: "26%", minWidth: 130 }}>with 95 % interval, as it is dashed</th><th className="num">Now pass</th><th className="num">Now fail</th><th>What helps</th></tr></thead><tbody>
+          {rows.map((m) => <tr key={m.key}><td><b style={{ fontWeight: 600 }}>{m.title}</b></td><td className="num">{pct(m.pass_fraction)}</td><td className="mid"><Rate value={m.pass_fraction} interval={m.interval} target={r.pass_fraction ?? undefined} tone={sure(m) ? (m.fixed > m.broken ? "ok" : "fails") : "open"} /></td>
+            <td className="num" title={`Exact sign test: p = ${fmt(m.p_value, 2)}`}>{m.fixed}</td><td className={`num ${m.broken ? "neg" : ""}`}>{m.broken}</td><td className="muted">{m.fixed > m.broken ? cap(m.cure) : ""}</td></tr>)}</tbody></table></div>
+        <p className="note">From {r.scenarios} assemblies, of which {r.passed} pass as they are ({pct(r.pass_fraction)}). A grey mark may be chance: too few of them change sides. Windup is not taken out but cut to a tenth, by a gearbox ten times as stiff.</p></>)}
+    </Panel>);
+}
 
 export function SensitivityScreen() {
   const { experimentId } = useApp();
@@ -98,9 +117,9 @@ export function SensitivityScreen() {
   const title = !s ? "What drives a result" : !strong.length ? `No single dimension stands out for the ${metricLabel(metric)}` : `${label(metric)} depends most on ${lead.length > 1 ? `${lead.slice(0, -1).join(", ")} and ${lead[lead.length - 1]}` : lead[0]}`;
   const bad = (baseSamples & (baseSamples - 1)) !== 0 || !(baseSamples >= 8);
   return (
-    <Screen title={title} about={s ? `From the ${s.scenarios.toLocaleString("en-GB")} assemblies already simulated. A trend among them is a strong hint, not proof of a cause; the last two tabs change one thing at a time.` : undefined}
+    <Screen title={title} about={s ? `From the ${s.scenarios.toLocaleString("en-GB")} assemblies already simulated. A trend among them is a strong hint, not proof of a cause. The last three tabs simulate again to find causes.` : undefined}
       actions={base.data && <Field label="Result to explain"><div style={{ width: 260 }}><MetricSelect metrics={base.data.metrics} value={metric} onChange={(m) => { setMetric(m); setParam(null); }} /></div></Field>}>
-      <Tabs tabs={[["rank", "Rank correlation"], ["regression", "Regression and interactions"], ["oat", "One-at-a-time"], ["sobol", "Sobol indices"]]} value={tab} onChange={setTab} />
+      <Tabs tabs={[["rank", "Rank correlation"], ["regression", "Regression and interactions"], ["mechanism", "By mechanism"], ["oat", "One-at-a-time"], ["sobol", "Sobol indices"]]} value={tab} onChange={setTab} />
       {(tab === "rank" || tab === "regression") && <Load state={a} label="Analysing">{(d) => {
         const sens = d.sensitivity;
         if (!sens) return <Empty title="Choose a result to explain" />;
@@ -136,6 +155,7 @@ export function SensitivityScreen() {
             </Panel>
           </div>);
       }}</Load>}
+      {tab === "mechanism" && <Mechanisms experimentId={experimentId} />}
       {tab === "oat" && <Panel title="Each dimension alone, from its lower to its upper limit" actions={<button className="btn primary" disabled={oat.busy || !metric} onClick={() => oat.start({ metric })}>{oat.result ? "Run again" : "Run"} for {metricLabel(metric)}</button>}>
         <JobLine job={oat.job} onCancel={oat.cancel} />
         {!oat.result ? !oat.busy && <Empty title="Not run yet">Two new simulations for every dimension and one for the nominal machine. It shows what each does on its own; what they do together, it cannot show.</Empty> : (() => { const [f, unit] = metricUnit(oat.result.metric); return (<>

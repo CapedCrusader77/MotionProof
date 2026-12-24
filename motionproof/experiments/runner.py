@@ -142,14 +142,18 @@ def apply_conditions(spec: MechanicalModelSpec, variant: Variant, operating: dic
 
 def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
                       row: dict[str, float], keep_trace: bool = False,
-                      motion: bool = False) -> dict[str, Any]:
+                      motion: bool = False,
+                      adjust: Callable[[Variant], Variant] | None = None) -> dict[str, Any]:
     """Build the variant for one design row, simulate the task and judge the constraints.
-    ``motion`` adds where every body is along the run (see ``Engine.motion``)."""
+    ``motion`` adds where every body is along the run (see ``Engine.motion``); ``adjust`` changes
+    the finished variant before it is simulated (see ``sensitivity.mechanisms``)."""
     values = {k: v for k, v in row.items() if not k.startswith("op.")}
     values.update(config.fixed)
     operating = {k[3:]: v for k, v in row.items() if k.startswith("op.")}
     variant = model.variant(values)
     apply_conditions(model.spec, variant, operating)
+    if adjust is not None:
+        variant = adjust(variant)
     result = model.engine.run(variant, apply_operating(config.task, operating),
                               keep_trace or motion)
     checks: dict[str, dict[str, Any]] = {}

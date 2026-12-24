@@ -27,7 +27,7 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from motionproof.core.schema import MechanicalModelSpec
+from motionproof.core.schema import Distribution, MechanicalModelSpec
 from motionproof.experiments.runner import (
     Experiment,
     ExperimentError,
@@ -171,27 +171,26 @@ def behind_gates(exp: Experiment, gates: list[Gate], confidence: float = 0.95) -
     }
 
 
-def _best_band(x: NDArray[np.float64], passed: NDArray[np.bool_], accept: float
-               ) -> tuple[float, float]:
-    """The run of neighbouring values, at least ``accept`` of them, with the highest pass rate."""
-    order = np.argsort(x, kind="stable")
-    xs, ok = x[order], np.concatenate([[0], np.cumsum(passed[order])])
-    n, width = len(xs), max(1, math.ceil(accept * len(xs)))
-    rates = (ok[width:] - ok[:n - width + 1]) / width
-    best = int(np.argmax(rates))
-    # halfway to the neighbours that stay out, so that the band does not end on a part
-    low = -math.inf if best == 0 else (xs[best - 1] + xs[best]) / 2
-    end = best + width
-    high = math.inf if end == n else (xs[end - 1] + xs[end]) / 2
-    return float(low), float(high)
+def _best_band(dist: Distribution, x: NDArray[np.float64], passed: NDArray[np.bool_],
+               accept: float) -> tuple[float, float]:
+    """Of the bands that hold ``accept`` of the distribution, the one in which most pass."""
+    starts = np.linspace(0.0, 1.0 - accept, 41)
+    lows, highs = D.ppf(dist, starts), D.ppf(dist, starts + accept)
+    lows[0], highs[-1] = -math.inf, math.inf  # the first and the last band are open at the end
+    best, share = (-math.inf, math.inf), -1.0
+    for low, high in zip(lows, highs, strict=True):
+        inside = (x >= low) & (x <= high)
+        if inside.any() and float(passed[inside].mean()) > share:
+            best, share = (float(low), float(high)), float(passed[inside].mean())
+    return best
 
 
 def suggest(exp: Experiment, accept: float = 0.8, top: int = 8, confidence: float = 0.95
             ) -> dict[str, Any]:
     """The dimension whose inspection helps most when ``accept`` of the parts may be used.
 
-    The band is chosen on every second scenario and judged on the others, so that its gain is not
-    flattered by the choice.
+    Every band holds that share of the distribution of its dimension. It is chosen on every second
+    scenario and judged on the others, so that its gain is not flattered by the choice.
     """
     if not 0 < accept < 1:
         raise ExperimentError("the share of accepted parts must lie between 0 and 1")
@@ -214,7 +213,7 @@ def suggest(exp: Experiment, accept: float = 0.8, top: int = 8, confidence: floa
         x = design[:, exp.names.index(t.id)]
         if np.ptp(x) == 0:
             continue
-        low, high = _best_band(x[choose], passed[choose], accept)
+        low, high = _best_band(t.distribution, x[choose], passed[choose], accept)
         lo, hi = D.bounds(t.distribution)
         gate = Gate(tolerance=t.id, low=None if low <= lo else low,
                     high=None if high >= hi else high) if low > lo or high < hi else None

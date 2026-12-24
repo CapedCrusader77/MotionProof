@@ -1,0 +1,114 @@
+"""A finished experiment through the REST API: its population, gates, error budget, playback."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from motionproof.api.app import create_app
+from tests.conftest import signed_in
+
+API = "/api/v1"
+TASK = {"type": "reversal", "target": {"shoulder": 1.5708}, "joint": "shoulder",
+        "payload_mass": 0.2}
+
+
+def wait(client: TestClient, job: dict[str, Any]) -> dict[str, Any]:
+    for _ in range(1200):
+        now = client.get(f"{API}/jobs/{job['id']}").json()
+        if now["status"] not in ("queued", "running"):
+            assert now["status"] == "completed", now
+            return now
+        time.sleep(0.05)
+    raise AssertionError("the job did not end")
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory: pytest.TempPathFactory) -> tuple[TestClient, str, str]:
+    client = signed_in(TestClient(create_app(tmp_path_factory.mktemp("workspace"))))
+    pid = client.post(f"{API}/projects", json={"name": "p"}).json()["id"]
+    mid = client.post(f"{API}/models/reference", json={"project_id": pid}).json()["id"]
+    exp = client.post(f"{API}/experiments", json={"model_id": mid, "config": {
+        "name": "reversal", "task": TASK, "sampling": {"method": "monte_carlo", "samples": 60,
+                                                       "seed": 5},
+        "constraints": [{"name": "direction", "metric": "direction_error_ee", "op": "<=",
+                         "limit": 0.0018}]}}).json()
+    wait(client, client.post(f"{API}/experiments/{exp['id']}/run").json())
+    return client, mid, exp["id"]
+
+
+def test_the_population_comes_as_columns(run) -> None:  # type: ignore[no-untyped-def]
+    client, _, eid = run
+    pop = client.get(f"{API}/experiments/{eid}/population?values=true").json()
+    assert len(pop["ids"]) == len(pop["passed"]) == 60 and pop["independent"]
+    assert set(pop["metrics"]) == {"direction_error_ee"}  # those of the requirements
+    assert len(pop["values"]["output_friction"]) == 60
+    passed = client.get(f"{API}/experiments/{eid}/analysis").json()["summary"]
+    assert sum(pop["passed"]) == passed["all_constraints"]["passed"]
+    more = client.get(f"{API}/experiments/{eid}/population?metric=lost_motion").json()
+    assert set(more["metrics"]) == {"lost_motion"} and "values" not in more
+
+
+def test_gates_are_judged_suggested_and_checked(run) -> None:  # type: ignore[no-untyped-def]
+    client, _, eid = run
+    gate = {"tolerance": "output_friction", "low": None, "high": 0.06}
+    out = client.post(f"{API}/experiments/{eid}/gates", json={"gates": [gate]}).json()
+    pop = client.get(f"{API}/experiments/{eid}/population?values=true").json()
+    inside = [p for p, f in zip(pop["passed"], pop["values"]["output_friction"], strict=True)
+              if f <= 0.06]
+    assert (out["scenarios"], out["passed"]) == (len(inside), sum(inside))
+    assert 0 < out["gates"][0]["accepted"] < 1
+    ideas = client.get(f"{API}/experiments/{eid}/gates/suggest?accept=0.7").json()
+    # every band holds the share that was asked for, whatever the sample
+    assert ideas["gates"] and all(g["accepted"] >= 0.7 - 1e-6 for g in ideas["gates"])
+    assert client.get(f"{API}/experiments/{eid}/gates/suggest?accept=1.5").status_code == 422
+    job = client.post(f"{API}/experiments/{eid}/optimise",
+                      json={"kind": "gates", "gates": [gate], "samples": 10}).json()
+    wait(client, job)
+    fresh = client.get(f"{API}/experiments/{eid}/analyses/gates").json()["result"]
+    assert fresh["scenarios"] == 10 and fresh["gates"] == [gate]
+    refused = client.post(f"{API}/experiments/{eid}/optimise", json={"kind": "gates"})
+    assert 400 <= refused.status_code < 500 and "gate" in refused.text
+
+
+def test_error_budget_of_a_machine_and_of_the_population(run) -> None:  # type: ignore[no-untyped-def]
+    client, mid, eid = run
+    job = client.post(f"{API}/tasks/budget", json={"model_id": mid, "task": TASK})
+    assert job.status_code == 202
+    budget = wait(client, job.json())["result"]
+    left = {m["key"]: m["without"]["direction_error_ee"] for m in budget["mechanisms"]}
+    # the direction error of the reference joint is made of backlash
+    assert left["backlash"] < 0.1 * budget["metrics"]["direction_error_ee"]
+    assert min(left, key=left.get) == "backlash"  # type: ignore[arg-type]
+    wait(client, client.post(f"{API}/experiments/{eid}/optimise",
+                             json={"kind": "budget", "samples": 12}).json())
+    every = client.get(f"{API}/experiments/{eid}/analyses/budget").json()["result"]
+    got = {m["key"]: m for m in every["mechanisms"]}
+    assert every["scenarios"] == 12 and got["backlash"]["passed"] == 12
+    assert got["backlash"]["fixed"] == 12 - every["passed"]
+
+
+def test_a_stored_assembly_is_played_back(run) -> None:  # type: ignore[no-untyped-def]
+    client, _, eid = run
+    out = client.post(f"{API}/experiments/{eid}/replay",
+                      json={"scenario": "S000001", "motion": True}).json()
+    assert out["reproduced"] and out["deviations"]
+    motion = out["replayed"]["motion"]
+    n = len(motion["t"])
+    assert n > 20 and len(motion["actual"]["tool"]) == len(motion["nominal"]["tool"]) == n
+    assert set(motion["actual"]["bodies"]) == set(motion["nominal"]["bodies"])
+    assert all(len(b["pos"]) == len(b["quat"]) == n for b in motion["actual"]["bodies"].values())
+    plain = client.post(f"{API}/experiments/{eid}/replay", json={"scenario": "S000001"}).json()
+    assert "motion" not in plain["replayed"]
+
+
+def test_meshes_are_kept_by_the_browser_under_their_stamp(run) -> None:  # type: ignore[no-untyped-def]
+    client, mid, _ = run
+    part = next(c for c in client.get(f"{API}/models/{mid}").json()["components"] if c["mesh"])
+    url = f"{API}/models/{mid}/meshes/{part['id']}"
+    assert "immutable" in client.get(f"{url}?v=abc").headers["cache-control"]
+    assert "immutable" not in client.get(url).headers.get("cache-control", "")
+    assert client.get(f"{API}/models/{mid}/meshes/nothing").status_code == 404

@@ -270,6 +270,16 @@ export interface GateSuggestions {
   gates: (Gate & { unit: string; accepted: number; scenarios: number; passed: number; pass_fraction: number; interval: [number, number]; gain: number })[];
 }
 export interface GateCheck { status: string; gates: Gate[]; scenarios: number; passed: number; invalid: number; pass_fraction: number | null; interval: [number, number] | null; seed: number; notes: string[]; method: string }
+/** What the error of a task is made of: the results without each mechanism, and with each alone. */
+export interface BudgetRow { key: string; title: string; cure: string; joints: Dict<{ name: string; value: number; unit: string }[]>; without: Dict | null; alone: Dict | null }
+export interface Budget {
+  status: string; metrics?: Dict; ideal?: Dict | null; mechanisms?: BudgetRow[]; joints?: { joint: string; without: Dict | null; alone: Dict | null }[]; notes: string[]; note?: string; values?: Dict; task?: Task;
+}
+/** How many assemblies of an experiment would pass without each mechanism. */
+export interface PopulationBudget {
+  status: string; scenarios: number; passed: number; pass_fraction: number | null; interval: [number, number] | null; note: string;
+  mechanisms: { key: string; title: string; cure: string; scenarios: number; passed: number; pass_fraction: number | null; interval: [number, number] | null; fixed: number; broken: number; p_value: number; invalid: number }[];
+}
 export interface Hist { x: number[]; count: number[]; width?: number }
 export interface RankRow { parameter: string; rho: number; interval: [number, number]; p_value: number; direction: string; note?: string }
 export interface Sensitivity {

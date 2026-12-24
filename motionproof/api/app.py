@@ -56,6 +56,7 @@ from motionproof.optimisation import worst_case
 from motionproof.persistence.store import NotFound, Store, default_home
 from motionproof.reporting import report as reporting
 from motionproof.sensitivity import analysis as sens
+from motionproof.sensitivity import mechanisms
 from motionproof.simulation.engine import SimulationError
 from motionproof.simulation.tasks import Task
 from motionproof.statistics import population
@@ -143,7 +144,7 @@ class ReplayIn(_Body):
 
 class OptimiseIn(_Body):
     kind: Literal["worst_case", "minimise", "allocation", "sobol", "one_at_a_time", "comparison",
-                  "procurement", "gates"]
+                  "procurement", "gates", "budget"]
     metric: str | None = None
     direction: Literal["maximise", "minimise"] = "maximise"
     algorithm: worst_case.Algorithm = "differential_evolution"
@@ -533,6 +534,17 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             out["motion"] = model.engine.motion(variant, res.trace)
         return out
 
+    @app.post(f"{API}/tasks/budget", status_code=202)
+    def task_budget(body: TaskRun) -> dict[str, Any]:
+        """Error budget by mechanism of one machine, as a job whose result is the budget."""
+        model = services.load_model(store, body.model_id)
+        if body.drives is not None:
+            model = model.with_drives(body.drives)
+        if not model.spec.drives:
+            raise ValueError("no joint of this model is driven")
+        return jobs.submit("budget", body.model_id, lambda progress, cancel:
+                           mechanisms.error_budget(model, body.task, body.values, progress, cancel))
+
     @app.post(f"{API}/tasks/loads")
     def task_loads(body: TaskRun) -> dict[str, Any]:
         """What the task asks of every driven joint, and how well its drive covers that."""
@@ -749,6 +761,8 @@ def create_app(home: str | Path | None = None) -> FastAPI:
                 progress({"done": 0, "total": total})
                 out = proc.run(pcfg, model, cfg, exp.directory / "procurement_batches",
                                workers=default_workers(), progress=step, cancel=cancel)
+            elif body.kind == "budget":
+                out = mechanisms.over_population(exp, body.samples, progress, cancel)
             elif body.kind == "gates":
                 out = population.verify(exp, body.gates or [], body.samples, body.seed,
                                         progress=progress, cancel=cancel)
@@ -762,7 +776,7 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     @app.get(f"{API}/experiments/{{experiment_id}}/analyses/{{name}}")
     def experiment_analysis_file(experiment_id: str, name: str) -> Any:
         if name not in ("worst_case", "minimise", "allocation", "sobol", "one_at_a_time",
-                        "comparison", "procurement", "gates"):
+                        "comparison", "procurement", "gates", "budget"):
             raise NotFound(f"unknown analysis {name!r}")
         path = experiment(experiment_id).directory / f"{name}.json"
         job_state = jobs.latest(experiment_id, name)
