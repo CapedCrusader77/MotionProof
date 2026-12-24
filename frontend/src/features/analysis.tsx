@@ -88,8 +88,8 @@ function Mechanisms({ experimentId }: { experimentId: string }) {
         <button className="btn primary" disabled={a.busy || !(samples >= 10)} onClick={() => void a.start({ samples })}>{r ? "Run again" : "Run"}</button></>}>
       <JobLine job={a.job} onCancel={a.cancel} />
       {!r ? !a.busy && <Empty title="Not run yet">Simulates the same assemblies again, each time with one mechanism taken out, and compares every assembly with itself. That tells whether to look for a better gear pair, a stiffer gearbox or another bearing.</Empty> : (<>
-        <div className="table-wrap"><table className="grid"><thead><tr><th>Without</th><th className="num">Pass</th><th style={{ width: "26%", minWidth: 130 }}>with 95 % interval, as it is dashed</th><th className="num">Now pass</th><th className="num">Now fail</th><th>What helps</th></tr></thead><tbody>
-          {rows.map((m) => <tr key={m.key}><td><b style={{ fontWeight: 600 }}>{m.title}</b></td><td className="num">{pct(m.pass_fraction)}</td><td className="mid"><Rate value={m.pass_fraction} interval={m.interval} target={r.pass_fraction ?? undefined} tone={sure(m) ? (m.fixed > m.broken ? "ok" : "fails") : "open"} /></td>
+        <div className="table-wrap"><table className="grid"><thead><tr><th>Without</th><th className="num">Pass</th><th className="opt" style={{ width: "26%", minWidth: 130 }}>with 95 % interval, as it is dashed</th><th className="num">Now pass</th><th className="num">Now fail</th><th>What helps</th></tr></thead><tbody>
+          {rows.map((m) => <tr key={m.key}><td><b style={{ fontWeight: 600 }}>{m.title}</b></td><td className="num">{pct(m.pass_fraction)}</td><td className="mid opt"><Rate value={m.pass_fraction} interval={m.interval} target={r.pass_fraction ?? undefined} tone={sure(m) ? (m.fixed > m.broken ? "ok" : "fails") : "open"} /></td>
             <td className="num" title={`Exact sign test: p = ${fmt(m.p_value, 2)}`}>{m.fixed}</td><td className={`num ${m.broken ? "neg" : ""}`}>{m.broken}</td><td className="muted">{m.fixed > m.broken ? cap(m.cure) : ""}</td></tr>)}</tbody></table></div>
         <p className="note">From {r.scenarios} assemblies, of which {r.passed} pass as they are ({pct(r.pass_fraction)}). A grey mark may be chance: too few of them change sides. Windup is not taken out but cut to a tenth, by a gearbox ten times as stiff.</p></>)}
     </Panel>);
@@ -193,8 +193,10 @@ export function WorstCaseScreen() {
   const wc = useAnalysis<WorstCase>(experimentId, "worst_case");
   const mini = useAnalysis<Minimised>(experimentId, "minimise");
   const unitOf = useUnits();
-  if (!experimentId) return <NoExperiment />;
   const r = wc.result?.confirmation ? wc.result : null;
+  // the settings beside a stored result are those it came from
+  useEffect(() => { if (r) { setMetric(r.metric); setDirection(r.direction); setAlgorithm(r.algorithm); setSeed(r.seed); } }, [wc.result]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!experimentId) return <NoExperiment />;
   const f = r ? metricUnit(r.metric) : [1, ""] as [number, string];
   const essential = mini.result?.status === "minimised" ? mini.result.essential_parameters : null;
   const at = (name: string) => { const [lo, hi] = r!.bounds[name]; return hi > lo ? (r!.configuration[name] - lo) / (hi - lo) : 0.5; };
@@ -291,9 +293,9 @@ export function OptimisationScreen() {
             xLabel={cap(r.cost_label.split(" (")[0]) as string} yLabel="Assemblies that pass, %" height={300} onPick={setPick} describe={(p) => <><b>{fmt(p.y, 3)} %</b> pass<br />cost {fmt(p.x)}<br />{candidate(p.label ?? "")}</>} />
           <p className="note">Diamonds: nothing else is both cheaper and better. Choose one to see its tolerances.</p></Panel>
         <div className="grid2">
-          <Panel title="Candidates"><div className="table-wrap" style={{ maxHeight: 360 }}><table className="grid"><thead><tr><th>Candidate</th><th className="num">Cost</th><th className="num">Pass</th><th style={{ width: 84 }} /><th className="num" title={r.objective} style={{ whiteSpace: "normal" }}>{label(metric)}, 95 %</th></tr></thead><tbody>
+          <Panel title="Candidates"><div className="table-wrap" style={{ maxHeight: 360 }}><table className="grid"><thead><tr><th>Candidate</th><th className="num">Cost</th><th className="num">Pass</th><th className="opt" style={{ width: 84 }} /><th className="num" title={r.objective} style={{ whiteSpace: "normal" }}>{label(metric)}, 95 %</th></tr></thead><tbody>
             {[...r.candidates].sort((x, y) => x.cost - y.cost).map((c) => (<tr key={c.id} className={`click ${sel?.id === c.id ? "selected" : ""}`} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") setPick(c.id); }} onClick={() => setPick(c.id)}>
-              <td>{candidate(c.id)}{c.id === r.recommended && <> <Badge kind="ok">recommended</Badge></>}</td><td className="num">{fmt(c.cost, 3)}</td><td className="num">{pct(c.pass_fraction)}</td><td className="mid"><Rate value={c.pass_fraction} interval={c.pass_interval} target={r.target_pass_fraction} /></td><td className="num">{metricFmt(metric, c.objective)}</td></tr>))}
+              <td>{candidate(c.id)}{c.id === r.recommended && <> <Badge kind="ok">recommended</Badge></>}</td><td className="num">{fmt(c.cost, 3)}</td><td className="num">{pct(c.pass_fraction)}</td><td className="mid opt"><Rate value={c.pass_fraction} interval={c.pass_interval} target={r.target_pass_fraction} /></td><td className="num">{metricFmt(metric, c.objective)}</td></tr>))}
           </tbody></table></div></Panel>
           <Panel title={sel ? `Tolerances of ${sel.id === "current" ? "today" : candidate(sel.id).toLowerCase()}` : "Tolerances"}>
             {sel && <div className="table-wrap"><table className="grid"><thead><tr><th>Dimension</th><th className="num">Width of the zone</th><th /></tr></thead><tbody>{Object.entries(sel.scales).map(([t, x]) => <tr key={t}><td title={t}>{nameOf(t)}</td><td className="num">{pct(x, 0)}</td><td className="muted">{x < 0.98 ? "tighter" : x > 1.02 ? "looser" : "as today"}</td></tr>)}</tbody></table></div>}

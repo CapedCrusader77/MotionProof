@@ -308,11 +308,11 @@ export function Viewer(props: ViewerProps) {
           </Suspense>
           {loaded && <Frame group={group} view={view} turn={turn} drawing={stamp} onBox={setBox} />}
           {paths && moved(paths.nominal) && <><Line points={paths.nominal} color={paint.nominal} lineWidth={1.6} depthTest={false} renderOrder={4} /><Line points={paths.actual} color={play?.failed === false ? paint.axis : paint.actual} lineWidth={2.2} depthTest={false} renderOrder={5} /></>}
-          {axes && !play && (props.pose?.joints ?? []).map((j) => {
+          {axes && !play && loaded && (props.pose?.joints ?? []).map((j) => {
             const a = new THREE.Vector3(j.anchor[0], j.anchor[1], j.anchor[2]), d = new THREE.Vector3(j.axis[0], j.axis[1], j.axis[2]).multiplyScalar(box.size * 0.17);
             return <CentreLine key={j.name} from={a.clone().sub(d)} to={a.clone().add(d)} colour={j.driven ? paint.nominal : paint.axis} width={j.driven ? 2 : 1.4} />;
           })}
-          {axes && !props.plain && !play && <axesHelper args={[box.size * 0.09]} />}
+          {axes && !props.plain && !play && loaded && <axesHelper args={[box.size * 0.09]} />}
           <Floor z={box.floor} size={box.size} colour={paint.grid} />
           <OrbitControls makeDefault enableDamping dampingFactor={0.2} />
           {!props.plain && <GizmoHelper alignment="bottom-right" margin={[54, 54]}>

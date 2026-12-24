@@ -40,7 +40,7 @@ export function ReportsScreen() {
       {experimentId && <Load state={report} label="Assembling the report">{(r) => (<>
         <div className="exports">{FORMATS.map(([f, name, about]) => <a key={f} href={api.reportUrl(experimentId, f)} target="_blank" rel="noreferrer" download={f === "csv" || f === "pdf" ? "" : undefined}><b>{name}</b><span>{about}</span></a>)}</div>
         <div className="grid2">
-          <Panel title="What it assumes"><ul className="notes">{r.assumptions.length ? r.assumptions.map((a, i) => <li key={i}>{cap(a)}</li>) : <li>Nothing is recorded for this model.</li>}</ul></Panel>
+          <Panel title="What it assumes"><ul className="notes">{r.assumptions.length ? r.assumptions.map((a, i) => <li key={i}>{cap(a.replace(/\^3/g, "³"))}</li>) : <li>Nothing is recorded for this model.</li>}</ul></Panel>
           <Panel title="What it cannot say"><ul className="notes">{r.synthetic_notice && <li>{r.synthetic_notice}</li>}{r.limitations.map((a, i) => <li key={i}>{cap(a)}</li>)}</ul></Panel></div>
       </>)}</Load>}
       {experimentId && <Panel title="Simulate one assembly again">

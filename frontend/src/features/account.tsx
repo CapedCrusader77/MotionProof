@@ -153,9 +153,12 @@ function NameEditor({ name, onSaved }: { name: string; onSaved: () => void }) {
 export function SettingsPage() {
   const s = useApp();
   const acct = useAsync(() => auth.account(), []);
+  const user = acct.data;
   const sys = useAsync(() => api.health(), []);
   const projects = useAsync(() => api.projects(), []);
+  const local = !!useAsync(() => auth.config(), []).data?.local;  // no sign-in: nothing about passwords and accounts
   const [active, setActive] = useState("account");
+  const sections = SECTIONS.filter(([id]) => (id !== "admin" || user?.admin) && !(local && ["security", "admin", "danger"].includes(id)));
   const count = (k: "models" | "experiments") => (projects.data ?? []).reduce((n, p) => n + (typeof p[k] === "number" ? (p[k] as number) : Array.isArray(p[k]) ? (p[k] as unknown[]).length : 0), 0);
 
   useEffect(() => {
@@ -166,7 +169,6 @@ export function SettingsPage() {
     return () => io.disconnect();
   }, [acct.data]);
 
-  const user = acct.data;
   const jump = (id: string) => document.getElementById(`st-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   async function endOthers() {
@@ -175,25 +177,25 @@ export function SettingsPage() {
   }
 
   return (
-    <Screen title="Settings" about={user ? `Signed in as ${user.email}` : undefined} leftLabel="Sections" leftWidth={220} leftFlush
-      left={<nav className="list" style={{ paddingTop: 10 }} aria-label="Settings sections">{SECTIONS.filter(([id]) => id !== "admin" || user?.admin).map(([id, label]) => (
+    <Screen title="Settings" about={local ? "This server runs on your own computer and asks nobody to sign in." : user ? `Signed in as ${user.email}` : undefined} leftLabel="Sections" leftWidth={220} leftFlush
+      left={<nav className="list" style={{ paddingTop: 10 }} aria-label="Settings sections">{sections.map(([id, label]) => (
         <button key={id} className={`list-item ${active === id ? "selected" : ""}`} onClick={() => jump(id)} aria-current={active === id}><span className="name">{label}</span></button>))}</nav>}>
       <div className="st-body">
           <Section id="account" title="Account">
             {!user ? <p className="muted small">Loading…</p> : <>
-              <Row label="Email"><span className="mono">{user.email}</span></Row>
+              {!local && <Row label="Email"><span className="mono">{user.email}</span></Row>}
               <Row label="Name" hint="Shown in the top bar and in the account list."><NameEditor name={user.name} onSaved={acct.reload} /></Row>
-              <Row label="Role"><span>{user.admin ? "Administrator" : "Member"}</span></Row>
+              {!local && <Row label="Role"><span>{user.admin ? "Administrator" : "Member"}</span></Row>}
             </>}
           </Section>
 
-          <Section id="security" title="Security">
+          {!local && <Section id="security" title="Security">
             <Row label="Password" hint="Changing it signs out your other sessions."><ChangePassword /></Row>
             <Row label="Sessions" hint="Each browser that is signed in. Sessions last 14 days.">
               <div className="st-inline"><span>{user ? `${user.sessions} active` : "…"}</span>
                 <button className="btn" onClick={endOthers} disabled={!user || user.sessions < 2}>Sign out other sessions</button></div>
             </Row>
-          </Section>
+          </Section>}
 
           <Section id="appearance" title="Appearance">
             <Row label="Theme" hint="Figures are always saved in light colours.">
@@ -204,7 +206,7 @@ export function SettingsPage() {
           </Section>
 
           <Section id="workspace" title="Workspace">
-            <Row label="Contents"><span>{projects.data ? `${projects.data.length} projects, ${count("models")} models, ${count("experiments")} experiments` : "…"}{sys.data && sys.data.active_jobs > 0 ? `, ${sys.data.active_jobs} running now` : ""}</span></Row>
+            <Row label="Contents"><span>{projects.data ? [[projects.data.length, "project"], [count("models"), "model"], [count("experiments"), "experiment"]].map(([n, w]) => `${n} ${w}${n === 1 ? "" : "s"}`).join(", ") : "…"}{sys.data && sys.data.active_jobs > 0 ? `, ${sys.data.active_jobs} running now` : ""}</span></Row>
             <Row label="Folder" hint="Only your account can see this workspace."><span className="mono st-path">{sys.data?.workspace ?? "…"}</span></Row>
           </Section>
 
@@ -220,11 +222,10 @@ export function SettingsPage() {
             <Row label="Scope of results"><span className="muted">Model predictions conditional on the supplied geometry, tolerances and drive-train values. Not a certification of strength, fatigue life, thermal behaviour or real-world reliability.</span></Row>
           </Section>
 
-          {user?.admin && <Section id="admin" title="Accounts"><Accounts me={user} /></Section>}
+          {user?.admin && !local && <Section id="admin" title="Accounts"><Accounts me={user} /></Section>}
 
-          <Section id="danger" title="Delete account" tone="danger">
-            {user && <Row label="This account" hint="Your projects stay on disk, but no account can open them."><DeleteAccount user={user} /></Row>}
-          </Section>
+          {user && !local && <Section id="danger" title="Delete account" tone="danger">
+            <Row label="This account" hint="Your projects stay on disk, but no account can open them."><DeleteAccount user={user} /></Row></Section>}
       </div>
     </Screen>
   );

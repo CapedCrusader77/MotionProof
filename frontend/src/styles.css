@@ -509,7 +509,8 @@ table.grid td .btn { margin: -3px 0; }
   .screen { display: flex; flex-direction: column; height: auto; }
   .screen-head { order: 0; } .pane-left { order: 1; } .screen-main { order: 2; } .pane-right { order: 3; }
   .screen-main { overflow: visible; padding-top: 20px; }
-  .screen-main.bleed { min-height: 62vh; display: flex; }
+  .screen-main.bleed { min-height: 62vh; display: flex; } .screen-main.first { order: 0; }
+  .pane-scroll.flush { max-height: 44vh; overflow: auto; }  /* a long list does not push the results away */
   .screen-main.bleed > * { flex: 1; }
   .pane { width: auto !important; }
   .pane-scroll { overflow: visible; }
@@ -518,6 +519,7 @@ table.grid td .btn { margin: -3px 0; }
 }
 .here { display: none; font-weight: 600; white-space: nowrap; }
 @media (max-width: 760px) {
+  .opt { display: none; }
   .bar { padding: 0 10px 0 14px; }
   .brand { padding-right: 8px; }
   .find span { display: none; }

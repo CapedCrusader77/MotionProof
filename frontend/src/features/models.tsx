@@ -164,7 +164,7 @@ export function WorkbenchScreen() {
       const r = readiness.data;
       const open = r?.checks.filter((c) => c.status === "warning" || c.status === "error").length ?? 0;
       return (
-        <Screen title={m.name} bleed about={<>{count(m.components.length, "part")}, {count(m.joints.length, "joint")}. {r && (r.status === "ready" ? "Ready for an experiment." : r.status === "blocked" ? <span className="neg">Not ready for an experiment: see the checks on the right.</span> : `Ready for an experiment, with ${count(open, "thing")} to know.`)}{m.spec.synthetic && " Synthetic reference design, not hardware."}</>}
+        <Screen title={m.name} bleed viewFirst about={<>{count(m.components.length, "part")}, {count(m.joints.length, "joint")}. {r && (r.status === "ready" ? "Ready for an experiment." : r.status === "blocked" ? <span className="neg">Not ready for an experiment: see the checks on the right.</span> : `Ready for an experiment, with ${count(open, "thing")} to know.`)}{m.spec.synthetic && " Synthetic reference design, not hardware."}</>}
           actions={<><button className="btn" onClick={() => go("mechanics")}>Mechanical model</button><button className="btn" onClick={() => go("tolerances")}>Tolerances</button></>}
           leftLabel="Parts and joints" leftWidth={272} leftFlush left={<>
             {joints.length > 0 && <div className="tree-group">Joints</div>}
@@ -245,7 +245,7 @@ export function FeaturesScreen() {
       const f = m.spec.features.find((x) => x.id === selected);
       const part = (id: string) => { const c = m.components.find((x) => x.id === id); return c ? partName(m, c) : id; };
       return (
-        <Screen title="Features and datums" bleed about="The shafts, bores, seats and planes that tolerances and fits refer to."
+        <Screen title="Features and datums" bleed viewFirst about="The shafts, bores, seats and planes that tolerances and fits refer to."
           actions={<button className="btn" onClick={() => setDraft(blank(comp))}>Register a feature</button>}
           leftLabel="Registered features" leftWidth={272} leftFlush left={<>
             {m.spec.features.length === 0 ? <Empty title="No feature yet">Register the shafts, bores, seats and planes of this model, so that tolerances can refer to them.</Empty>

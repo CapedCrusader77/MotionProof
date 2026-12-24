@@ -68,13 +68,13 @@ function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: Popul
     <Screen title={head.title} about={<>{head.about}{synthetic && " The design is a synthetic reference with assumed tolerances: it shows the method, not a piece of hardware."}</>}
       actions={<><button className="btn" onClick={() => go("sensitivity")}>What drives it</button>{s.scenarios.failed > 0 && <button className="btn" onClick={() => go("gates")}>What would help</button>}<button className="btn" onClick={() => go("reports")}>Report</button></>}>
       <Panel title="Requirements" flush>
-        <div className="table-wrap"><table className="grid"><thead><tr><th>Requirement</th><th>Limit</th><th className="num">Meet it</th><th style={{ width: "26%", minWidth: 130 }}>with 95 % interval, 0 to 100 %</th><th className="num">Median</th><th className="num">Worst</th></tr></thead><tbody>
+        <div className="table-wrap"><table className="grid"><thead><tr><th>Requirement</th><th>Limit</th><th className="num">Meet it</th><th className="opt" style={{ width: "26%", minWidth: 130 }}>with 95 % interval, 0 to 100 %</th><th className="num">Median</th><th className="num">Worst</th></tr></thead><tbody>
           {cons.map((x) => { const p = s.constraints[x.name], m = s.metrics[x.metric]; return (
             <tr key={x.name} className={`click ${x.name === shown ? "selected" : ""}`} aria-selected={x.name === shown} tabIndex={0} onClick={() => { setShown(x.name); setMoved(null); }} onKeyDown={(e) => { if (e.key === "Enter") { setShown(x.name); setMoved(null); } }}>
               <td><b style={{ fontWeight: 600 }}>{nameOf(x.name)}</b></td><td>{cap(metricLabel(x.metric)) as string} {sign(x.op)} {metricFmt(x.metric, x.limit)}</td>
-              <td className="num">{p.pass_fraction === null ? `${whole(p.passed)} of ${whole(p.n)}` : pct(p.pass_fraction)}</td><td className="mid"><Rate value={p.pass_fraction} interval={p.interval} /></td>
+              <td className="num">{p.pass_fraction === null ? `${whole(p.passed)} of ${whole(p.n)}` : pct(p.pass_fraction)}</td><td className="mid opt"><Rate value={p.pass_fraction} interval={p.interval} /></td>
               <td className="num">{metricFmt(x.metric, m?.p50)}</td><td className={`num ${p.failed ? "neg" : ""}`}>{metricFmt(x.metric, x.op === "<=" ? m?.max : m?.min)}</td></tr>); })}
-          {loose > 0 && <tr><td><b style={{ fontWeight: 600 }}>Goes together</b></td><td>No fit or gear mesh binds</td><td className="num">{pct(1 - loose / nValid)}</td><td className="mid"><Rate value={1 - loose / nValid} interval={pop.independent ? wilson(nValid - loose, nValid) : null} /></td><td /><td className="num neg">{whole(loose)} bind</td></tr>}
+          {loose > 0 && <tr><td><b style={{ fontWeight: 600 }}>Goes together</b></td><td>No fit or gear mesh binds</td><td className="num">{pct(1 - loose / nValid)}</td><td className="mid opt"><Rate value={1 - loose / nValid} interval={pop.independent ? wilson(nValid - loose, nValid) : null} /></td><td /><td className="num neg">{whole(loose)} bind</td></tr>}
           {cons.length === 0 && <tr><td colSpan={6} className="muted">This experiment has no requirement, so every assembly passes. Add one in the experiment builder.</td></tr>}
         </tbody></table></div>
       </Panel>

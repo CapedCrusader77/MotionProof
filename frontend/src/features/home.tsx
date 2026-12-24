@@ -184,6 +184,8 @@ const STAGES: { key: string; name: string; shot: string; alt: string; text: stri
 function Work() {
   const [on, setOn] = useState(3);
   const s = STAGES[on];
+  // on a narrow window the chosen tab may lie outside: bring it in without moving the page
+  useEffect(() => { const tab = document.getElementById(`wt-${s.key}`), row = tab?.parentElement; if (tab && row) row.scrollLeft = tab.offsetLeft - row.offsetLeft - 16; }, [s.key]);
   const move = (e: React.KeyboardEvent) => { const k = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]; if (!k) return; e.preventDefault(); const n = (on + k + STAGES.length) % STAGES.length; setOn(n); document.getElementById(`wt-${STAGES[n].key}`)?.focus(); };
   return (
     <section className="hm-sec" id="work" aria-labelledby="h-work">

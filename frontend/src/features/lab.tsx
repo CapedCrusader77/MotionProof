@@ -324,7 +324,7 @@ export function TrustScreen() {
       const groups = [...new Set((t.parameters as AnyJson[]).map((p) => p.group as string))];
       const rows = (t.parameters as AnyJson[]).filter((p) => (group === "all" || p.group === group) && (!status || p.status === status));
       return (
-        <Screen title={good === 0 ? `Nothing here is measured or specified yet; ${assumed} of ${total} values are assumed` : `${good} of ${total} values are measured or specified`} about={cap(t.note)}>
+        <Screen title={good === 0 ? `Nothing here is measured or specified yet; ${assumed} of ${total} values are assumed` : `${good} of ${total} values ${good === 1 ? "is" : "are"} measured or specified`} about={cap(t.note)}>
           <div><div className="evidence" role="group" aria-label="Values by the evidence behind them">{counts.map(([k, n], i) => <button key={k} className={status === k ? "on" : ""} aria-pressed={status === k} title={`${words(k)}: ${n}`} onClick={() => setStatus(status === k ? null : k)}
             style={{ flexGrow: n, background: strong(k) ? "var(--data)" : `color-mix(in oklab, var(--border-strong) ${Math.max(18, 78 - 22 * i)}%, var(--surface))` }} />)}</div>
             <div className="keys" style={{ marginTop: 8 }}>{counts.map(([k, n], i) => <button key={k} className="linkish plain key" onClick={() => setStatus(status === k ? null : k)} aria-pressed={status === k}><i className="dot" style={{ borderRadius: 1, background: strong(k) ? "var(--data)" : `color-mix(in oklab, var(--border-strong) ${Math.max(18, 78 - 22 * i)}%, var(--surface))` }} />{words(k)} <b>{n}</b></button>)}</div></div>

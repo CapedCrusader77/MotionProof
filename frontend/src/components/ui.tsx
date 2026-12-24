@@ -5,7 +5,7 @@ import { Chooser } from "./Chooser";
 
 /** One screen: settings on grey at the sides, the title and the results on white between them.
  *  On a narrow window they follow one another: title, settings, results, details. */
-export function Screen(props: { title: ReactNode; about?: ReactNode; actions?: ReactNode; bleed?: boolean; children: ReactNode;
+export function Screen(props: { title: ReactNode; about?: ReactNode; actions?: ReactNode; bleed?: boolean; /** on a narrow window the main part comes before the settings */ viewFirst?: boolean; children: ReactNode;
   left?: ReactNode; leftWidth?: number; leftLabel?: string; leftFoot?: ReactNode; leftFlush?: boolean;
   right?: ReactNode; rightWidth?: number; rightLabel?: string; rightFoot?: ReactNode; rightFlush?: boolean }) {
   const pane = (side: "left" | "right", body: ReactNode, width: number, label: string, foot: ReactNode, flush?: boolean) => (
@@ -20,7 +20,7 @@ export function Screen(props: { title: ReactNode; about?: ReactNode; actions?: R
         {props.actions && <div className="screen-actions">{props.actions}</div>}
       </div>
       {props.left && pane("left", props.left, props.leftWidth ?? 320, props.leftLabel ?? "Settings", props.leftFoot, props.leftFlush)}
-      <div className={`screen-main ${props.bleed ? "bleed" : ""}`}>{props.children}</div>
+      <div className={`screen-main ${props.bleed ? "bleed" : ""} ${props.viewFirst ? "first" : ""}`}>{props.children}</div>
       {props.right && pane("right", props.right, props.rightWidth ?? 340, props.rightLabel ?? "Details", props.rightFoot, props.rightFlush)}
     </div>
   );
