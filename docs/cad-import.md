@@ -25,16 +25,21 @@ What you get:
   in a format that MuJoCo cannot read (`.dae`). STL (binary or text), OBJ and MSH can be read.
 * A missing mesh is no obstacle when the file states the mass of that link. When the mass would have
   to come from the mesh, the import says which file is missing.
+* Mistakes that published URDF files often contain are put right, and the import says which: an inertia
+  that no solid can have, a mass without an inertia, a moving link without mass, vectors with commas
+  or too many numbers. A stated mass is never changed.
 * Bodies and joints without a name get one (`joint_3`). A base that floats in the file is held in
   place, because contacts with the ground are not simulated.
 * A xacro file must be expanded first: `xacro robot.urdf.xacro > robot.urdf`.
 
 An upload can only refer to its own files, never to files of the server.
 
-Checked on 15 arms and robots published with robosuite 1.5 and on the Fetch robot of
-gymnasium-robotics 1.4: all load. With [suggested drives](drive-sizing.md#a-drive-to-start-with), the
-holding torques of the first seven joints of the 15 agree with a separate calculation from masses and
-centres of mass within 0.2 % of the largest load.
+Checked on published files. The 15 arms and robots of robosuite 1.5 and the Fetch and Franka scenes of
+gymnasium-robotics 1.4 all load; of 121 URDF and MJCF files that come with PyBullet, 108 do. The others
+are damaged XML, unresolved xacro, formats that MuJoCo has dropped, or scenery. With
+[suggested drives](drive-sizing.md#a-drive-to-start-with), the holding torques of the first seven joints
+of 52 of these machines agree with a separate calculation from masses, centres of mass and springs
+within 0.5 % of the largest load. One more has a link too light for any drive to turn, and says so.
 
 The original file is copied to `original/` and never changed. Mass is undefined for STEP and
 mesh imports until a density is stated, because they carry no reliable one. Import failures say what is wrong and what

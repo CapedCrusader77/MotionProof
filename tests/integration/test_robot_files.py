@@ -20,6 +20,7 @@ from motionproof.cad.importers import ImportFailure
 from motionproof.cad.robots import differences
 from motionproof.model import MechanicalModel
 from motionproof.simulation.tasks import PointToPoint, StaticHold
+from motionproof.transmissions.sizing import requirements
 from tests.conftest import signed_in
 from tests.physics.test_linear_axis import drive as slide_drive
 
@@ -106,11 +107,12 @@ def test_meshes_that_are_missing_are_not_needed_for_stated_masses(tmp_path: Path
         services.import_to_directory(path, tmp_path / "m2")
 
 
-MAIN = """<mujoco model="lift"><include file="parts/shared.xml"/>
-<compiler meshdir="assets"/>
+MAIN = """<mujoco model="lift"><include file="../robot/shared.xml"/>
+<compiler meshdir="../robot/assets"/>
 <worldbody><body name="base"><freejoint/><inertial pos="0 0 0" mass="5" diaginertia="0.1 0.1 0.1"/>
 <body name="arm" euler="0 0 0.12345678901234567"><joint axis="0 -1 0" range="-1.2 1.3333333333333333"/>
-<geom class="look" mesh="arm"/><geom mesh="arm" type="mesh" density="800"/>
+<geom class="look" mesh="arm"/><geom class="look" type="box" pos="0.1 0 0" size="0.01 0.01 0.01"/>
+<geom mesh="arm" type="mesh" density="800"/>
 <geom type="sphere" size="0.02" pos="0.4 0 0" mass="0.25"/>
 <body name="tool" pos="0.4 0 0"/></body></body></worldbody>
 <actuator><adhesion name="m" body="tool" ctrlrange="0 1"/></actuator></mujoco>"""
@@ -122,11 +124,11 @@ material="wood"/></default></default></mujocoinclude>"""
 
 
 def scene(root: Path) -> Path:
-    (root / "parts").mkdir(parents=True)
-    (root / "scene.xml").write_text(MAIN, encoding="utf-8")
-    (root / "parts" / "shared.xml").write_text(SHARED, encoding="utf-8")
-    box(root / "assets" / "arm.obj", (400.0, 50.0, 50.0), (200.0, 0, 0))
-    return root / "scene.xml"
+    (root / "scenes").mkdir(parents=True)
+    (root / "scenes" / "scene.xml").write_text(MAIN, encoding="utf-8")
+    box(root / "robot" / "assets" / "arm.obj", (400.0, 50.0, 50.0), (200.0, 0, 0))
+    (root / "robot" / "shared.xml").write_text(SHARED, encoding="utf-8")
+    return root / "scenes" / "scene.xml"
 
 
 def test_a_model_of_several_files_becomes_one_with_the_same_numbers(tmp_path: Path) -> None:
@@ -413,3 +415,57 @@ def test_a_start_outside_the_travel_names_the_cause(tmp_path: Path) -> None:
     r = turning(model, "shoulder", "arm", 0.4).simulate(
         PointToPoint(start={"shoulder": 1.9}, target={"shoulder": 0.0}, duration=0.4))
     assert "sends 'shoulder' to 1.9 rad, past the end of its travel at 1.5 rad" in r.message
+
+
+def link(name: str, mass: str = "", inertia: tuple[float, ...] | None = None) -> str:
+    keys = ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")
+    tensor = "" if inertia is None else "<inertia " + " ".join(
+        f'{k}="{v}"' for k, v in zip(keys, (*inertia, 0, 0, 0)[:6], strict=True)) + "/>"
+    body = f'<inertial><origin xyz="0.2 0 0"/><mass value="{mass}"/>{tensor}</inertial>'
+    return f'<link name="{name}">{body if mass else ""}</link>'
+
+
+def test_untidy_urdf_files_are_put_right_and_say_so(tmp_path: Path) -> None:
+    """What published files contain and other programs overlook."""
+    joints = "".join(
+        f'<joint name="{j}" type="revolute"><parent link="{a}"/><child link="{b}"/>'
+        f'<origin {o}/><axis xyz="0 -1 0"/>{extra}<limit lower="-3" upper="3" effort="9" '
+        'velocity="2"/></joint>' for j, a, b, o, extra in (
+            ("one", "base", "bent", 'xyz="0, 0, 1"', '<axis xyz="0 -1 0"/>'),
+            ("two", "bent", "ball", 'xyz="0.4 0 0" rpy="0 0 0 0"', ""),
+            ("three", "ball", "frame", 'xyz="0.4 0 0"', ""),
+            ("four", "frame", "tool", 'xyz="0 0 0"', "")))
+    (tmp_path / "r.urdf").write_text(
+        '\n<!-- made by hand -->\n<?xml version="1.0"?>\n<robot name="r"><link name="base"/>'
+        + link("bent", "2", (0.001, 0.002, 0.01)) + link("ball", "1", (0, 0, 0)) + link("frame")
+        + link("tool", "0.5", (0.001, 0.001, 0.001)) + joints + "</robot>", encoding="utf-8")
+    model, inv = services.import_to_directory(tmp_path / "r.urdf", tmp_path / "m")
+    m = model.mj_model
+    assert m is not None
+    said = " ".join(inv["warnings"])
+    assert "inertia stated for bent" in said and "ball: a mass without an inertia" in said
+    assert "frame: moves but has no mass" in said and "1 vectors have more than three" in said
+    low, mid, high = sorted(m.body("bent").inertia)
+    assert high == pytest.approx(0.01) and low + mid == pytest.approx(high, rel=1e-4)
+    assert mid - low == pytest.approx(0.001)  # both raised by the same amount
+    radius = (3 * 1 / (4 * math.pi * 2700)) ** (1 / 3)
+    assert m.body("ball").inertia == pytest.approx([0.4 * radius**2] * 3, rel=1e-6)
+    assert m.body("frame").mass[0] == pytest.approx(1e-6)
+    assert m.body("bent").pos == pytest.approx([0, 0, 1])
+    # no mass was changed: the first joint holds 2 kg, 1 kg and 0.5 kg
+    row = requirements(model, StaticHold(pose={"one": 0.0}, duration=0.2), ["one"])["joints"][0]
+    assert row["load_hold"] == pytest.approx(G * (2 * 0.2 + 1 * 0.6 + 0.5 * 1.0), rel=1e-4)
+
+
+def test_a_urdf_with_unresolved_expressions_is_refused(tmp_path: Path) -> None:
+    text = urdf().replace('<axis xyz="0 -1 0"/>', '<axis xyz="0 -1 0"/><origin xyz="${a} 0 0"/>')
+    with pytest.raises(ImportFailure, match="expand the file first"):
+        services.import_to_directory(package(tmp_path, text), tmp_path / "m")
+
+
+def test_an_impossible_inertia_in_mjcf(tmp_path: Path) -> None:
+    (tmp_path / "a.xml").write_text(
+        '<mujoco><worldbody><body name="b"><joint name="j"/><inertial pos="0 0 0" mass="1" '
+        'diaginertia="0.01 0.001 0.001"/></body></worldbody></mujoco>', encoding="utf-8")
+    _, inv = services.import_to_directory(tmp_path / "a.xml", tmp_path / "m")
+    assert any("evened its moments out" in w for w in inv["warnings"])

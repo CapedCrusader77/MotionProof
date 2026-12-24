@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -29,6 +30,7 @@ import numpy as np
 
 from motionproof.cad.importers import ImportFailure, quote_name
 
+Array = np.ndarray[Any, np.dtype[np.float64]]
 MESHES = {".stl", ".obj", ".msh"}  # the formats MuJoCo reads
 MAX_LISTED = 5000  # files looked at below the folder of the model
 VAGUE = {"robot", "model", "scene", "main", "urdf", "mjcf"}  # file names that name no machine
@@ -156,8 +158,12 @@ def _suffix(name: str) -> str:
 
 
 def _parse(path: Path) -> ET.Element:
+    data = path.read_bytes()
+    start = data.find(b"<?xml")
+    if start > 0 and b"<" not in re.sub(rb"<!--.*?-->", b"", data[:start], flags=re.S):
+        data = data[start:]  # blank lines or comments before the declaration
     try:
-        root = ET.fromstring(path.read_bytes())
+        root = ET.fromstring(data)
     except ET.ParseError as exc:
         raise ImportFailure(f"{unquote(path.name)} is not valid XML: {exc}") from exc
     if any("xacro" in e.tag for e in root.iter() if isinstance(e.tag, str)):
@@ -166,19 +172,113 @@ def _parse(path: Path) -> ET.Element:
     return root
 
 
-def _includes(files: _Files, element: ET.Element, found: dict[str, bytes], depth: int = 0) -> None:
+TRIPLES = ("xyz", "rpy", "scale")
+BALL = 2700.0  # kg/m3
+
+
+def _tidy(files: _Files, urdf: ET.Element) -> list[str]:
+    """Puts right what other programs overlook in a URDF and MuJoCo refuses. Whatever changes a
+    number is said in a warning."""
+    said: list[str] = []
+    cut = 0
+    for element in urdf.iter():
+        for key in TRIPLES:
+            text = element.get(key)
+            if text is None:
+                continue
+            try:
+                numbers = [float(v) for v in re.split(r"[,\s]+", text.strip())]
+            except ValueError:
+                hint = " It looks like xacro: expand the file first." if "$" in text else ""
+                raise ImportFailure(f"{files.name}: {key}={text!r} is no list of numbers."
+                                    f"{hint}") from None
+            if len(numbers) > 3:
+                cut += 1
+            element.set(key, " ".join(repr(v) for v in numbers[:3]))
+        axes = element.findall("axis")
+        for extra in axes[1:]:
+            if extra.attrib == axes[0].attrib:
+                element.remove(extra)
+    if cut:
+        said.append(f"{cut} vectors have more than three numbers: the first three were used")
+    moving = {child.get("link") for joint in urdf.findall("joint") if joint.get("type") != "fixed"
+              for child in joint.findall("child")}
+    bent, balls, light = [], [], []
+    for link in urdf.findall("link"):
+        name = link.get("name", "")
+        inertial = link.find("inertial")
+        stated = None if inertial is None else inertial.find("mass")
+        mass = float(stated.get("value", "0")) if stated is not None else 0.0
+        if mass <= 0:
+            if name in moving and (inertial is not None or link.find("collision") is None):
+                if inertial is not None:
+                    link.remove(inertial)
+                inertial = ET.SubElement(link, "inertial")
+                ET.SubElement(inertial, "mass", {"value": "1e-6"})
+                _set_inertia(inertial, np.eye(3) * 1e-9)
+                light.append(name)
+            continue
+        assert inertial is not None
+        given = inertial.find("inertia")
+        if given is None:
+            values, axes_ = np.zeros(3), np.eye(3)
+        else:
+            i = {k: float(given.get(k, "0")) for k in ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")}
+            values, axes_ = np.linalg.eigh(np.array([
+                [i["ixx"], i["ixy"], i["ixz"]], [i["ixy"], i["iyy"], i["iyz"]],
+                [i["ixz"], i["iyz"], i["izz"]]]))
+        if values.max() <= 0:
+            radius = (3 * mass / (4 * np.pi * BALL)) ** (1 / 3)
+            _set_inertia(inertial, np.eye(3) * 0.4 * mass * radius**2)
+            balls.append(name)
+        elif values[0] < 1e-9 * values[2] or values[0] + values[1] < values[2] * (1 - 1e-9):
+            values = np.maximum(values, 1e-6 * values[2])
+            values[:2] += max(values[2] * (1 + 1e-6) - values[0] - values[1], 0.0) / 2
+            _set_inertia(inertial, axes_ @ np.diag(values) @ axes_.T)
+            bent.append(name)
+    if bent:
+        said.append(f"no solid body can have the inertia stated for {_some(bent)}: the smaller "
+                    "moments were raised to the least that is possible")
+    if balls:
+        said.append(f"{_some(balls)}: a mass without an inertia. That of a solid aluminium ball of "
+                    "the same mass was used")
+    if light:
+        said.append(f"{_some(light)}: moves but has no mass. A negligible one (1 mg) was used")
+    return said
+
+
+def _set_inertia(inertial: ET.Element, tensor: Array) -> None:
+    for old in inertial.findall("inertia"):
+        inertial.remove(old)
+    t = 0.5 * (tensor + tensor.T)
+    ET.SubElement(inertial, "inertia", {k: repr(float(t[at])) for k, at in (
+        ("ixx", (0, 0)), ("iyy", (1, 1)), ("izz", (2, 2)), ("ixy", (0, 1)), ("ixz", (0, 2)),
+        ("iyz", (1, 2)))})
+
+
+def _some(names: list[str]) -> str:
+    return ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
+
+
+def _inline(files: _Files, element: ET.Element, depth: int = 0) -> bool:
+    """Puts the contents of included files where the <include> stands; True when there was one."""
     if depth > 20:
         raise ImportFailure(f"{files.name} includes itself")
-    for inc in element.iter("include"):
-        name = inc.get("file", "")
-        if name in found:
-            continue
-        path = files.find(name)
-        if path is None:
-            raise ImportFailure(f"{files.name} includes {name!r}, which was not found. Import "
-                                "the whole folder of the model.")
-        found[name] = path.read_bytes()
-        _includes(files, _parse(path), found, depth + 1)
+    found = False
+    for parent in list(element.iter()):
+        for at, inc in reversed([(i, e) for i, e in enumerate(parent) if e.tag == "include"]):
+            name = inc.get("file", "")
+            path = files.find(name)
+            if path is None:
+                raise ImportFailure(f"{files.name} includes {name!r}, which was not found. Import "
+                                    "the whole folder of the model.")
+            content = _parse(path)
+            _inline(files, content, depth + 1)
+            parent.remove(inc)
+            for child in reversed(list(content)):
+                parent.insert(at, child)
+            found = True
+    return found
 
 
 def _mesh_bytes(path: Path) -> bytes:
@@ -223,13 +323,13 @@ def _unique_meshes(urdf: ET.Element) -> dict[str, str]:
     return {new: old for (old, _), new in names.items()}
 
 
-def _compile(files: _Files, text: str, includes: dict[str, bytes], renamed: dict[str, str],
+def _compile(files: _Files, text: str, renamed: dict[str, str],
              ) -> tuple[Any, mujoco.MjModel, list[str], list[str], bool]:
     """Compile ``text`` with the meshes that can be found and read. Also returns the names of the
     other meshes and of the bodies that floated, and whether anything without a name got one."""
     left_out: list[str] = []
     try:
-        spec = mujoco.MjSpec.from_string(text, include=includes)
+        spec = mujoco.MjSpec.from_string(text)
         folder, assets = spec.meshdir or "", {}
         for mesh in list(spec.meshes):
             if not mesh.file:
@@ -260,7 +360,16 @@ def _compile(files: _Files, text: str, includes: dict[str, bytes], renamed: dict
         floating = fix_floating(spec)
         spec.meshdir, spec.strippath, spec.assets = "", False, assets
         spec.compiler.saveinertial = True
-        return spec, spec.compile(), left_out, floating, named
+        try:
+            model = spec.compile()
+        except ValueError as exc:
+            if "balanceinertia" not in str(exc):
+                raise
+            spec.compiler.balanceinertia = True  # an impossible inertia in an MJCF file
+            model = spec.compile()
+        return spec, model, left_out, floating, named
+    except ImportFailure:
+        raise
     except (ValueError, mujoco.FatalError) as exc:
         raise ImportFailure(f"MuJoCo could not compile {files.name}: {exc}") from exc
 
@@ -352,6 +461,7 @@ def _self_contained(spec: Any, model: mujoco.MjModel) -> str:
         for element in root.findall(section):
             root.remove(element)
     for parent in root.iter():
+        parent.attrib.pop("material", None)  # a default class may still name one
         for geom in parent.findall("geom"):
             if geom.get("mesh") or geom.get("type") in ("mesh", "hfield", "sdf"):
                 parent.remove(geom)
@@ -460,16 +570,21 @@ def assemble(main: Path, root: Path | None = None) -> Assembled:
     tree = _parse(main)
     urdf = tree.tag == "robot"
     name = tree.get("name" if urdf else "model") if Path(files.name).stem.lower() in VAGUE else None
-    includes: dict[str, bytes] = {}
     renamed: dict[str, str] = {}
+    includes = False
+    repaired: list[str] = []
     if urdf:
+        repaired = _tidy(files, tree)
         renamed = _unique_meshes(tree)
     else:
-        _includes(files, tree, includes)
+        includes = _inline(files, tree)
     spec, dynamics, left_out, floating, named = _compile(
-        files, ET.tostring(tree, encoding="unicode"), includes, renamed)
+        files, ET.tostring(tree, encoding="unicode"), renamed)
     limits = _stated_limits(tree) if urdf else _actuator_limits(dynamics)
-    warnings = []
+    warnings = repaired
+    if spec.compiler.balanceinertia and "balanceinertia" not in ET.tostring(tree, "unicode"):
+        warnings.append("no solid body can have one of the inertias stated in the file: MuJoCo "
+                        "evened its moments out")
     if floating:
         warnings.append(f"{', '.join(floating)} {'floats' if len(floating) == 1 else 'float'} in "
                         "the file and is held in place here, because contacts with the ground are "
@@ -485,13 +600,13 @@ def assemble(main: Path, root: Path | None = None) -> Assembled:
             warnings.append(f"{_count(hidden)} not found or in a format that cannot be read: "
                             f"{_listed(hidden)}. Collision shapes are drawn instead.")
         try:
-            _, model, _, _, _ = _compile(files, ET.tostring(shown, encoding="unicode"), {}, renamed)
+            _, model, _, _, _ = _compile(files, ET.tostring(shown, encoding="unicode"), renamed)
             drawing = model if model.nbody == dynamics.nbody else dynamics
         except ImportFailure as exc:
             warnings.append(f"the visual shapes could not be read ({exc}): collision shapes are "
                             "drawn")
-    alone = not (named or floating or includes or left_out or len(spec.meshes)
-                 or any(e.get("file") for e in tree.iter()))
+    alone = not (repaired or named or floating or includes or left_out or len(spec.meshes)
+                 or any(e.get("file") for e in tree.iter())) and _loads(main)
     if alone:
         return Assembled(drawing, dynamics, None, files.used, warnings, limits, name, urdf)
     out = _self_contained(spec, dynamics)
@@ -543,6 +658,15 @@ def _actuator_limits(model: mujoco.MjModel) -> dict[str, dict[str, float]]:
         if 0.0 < effort < 1e6:
             out[str(mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j))] = {"effort": effort}
     return out
+
+
+def _loads(path: Path) -> bool:
+    """True when MuJoCo reads the file just as it is."""
+    try:
+        mujoco.MjModel.from_xml_path(str(path))
+        return True
+    except (ValueError, mujoco.FatalError):
+        return False
 
 
 def _count(names: list[str]) -> str:

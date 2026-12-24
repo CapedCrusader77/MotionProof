@@ -19,8 +19,9 @@
   drive, results are bit-identical.
 * **Robots import as they are published** ([docs](docs/cad-import.md)). A URDF or MJCF file only worked
   when every mesh lay right beside it. Now a whole folder can be dropped: subfolders, `package://`
-  paths, includes, missing or unreadable meshes, floating bases. Of 16 published robot files 2 loaded
-  before and 16 do now; the holding torques of 15 agree with a separate calculation within 0.2 %.
+  paths, includes, missing or unreadable meshes, floating bases, impossible inertias. Of 16 robot files
+  published with robosuite and gymnasium-robotics 2 loaded before and 16 do now, and 108 of 121 of
+  PyBullet; the holding torques of 52 machines agree with a separate calculation within 0.5 %.
 * **Mimic joints and closed linkages** of a model file (its equality constraints) take part: the joints
   that nothing drives are placed where the linkage wants them, the drives carry their share of the load,
   and the coupling is as rigid as the links. Before, such a machine started torn apart, and MuJoCo's soft
