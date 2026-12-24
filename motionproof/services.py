@@ -9,15 +9,16 @@ import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import mujoco
 import numpy as np
 import yaml
+from pydantic import BaseModel, ConfigDict, Field
 
 from motionproof.cad.importers import detect_format, import_file
 from motionproof.core.files import write_atomic
-from motionproof.core.schema import Confidence, JointAxis, MechanicalModelSpec
+from motionproof.core.schema import Confidence, EffectTarget, JointAxis, MechanicalModelSpec
 from motionproof.core.transforms import quat_to_matrix
 from motionproof.core.units import length_factor
 from motionproof.experiments.runner import Experiment, ExperimentConfig
@@ -563,6 +564,71 @@ def variant_detail(model: MechanicalModel, values: dict[str, float]) -> dict[str
             "levels_note": "A = regenerated parametric geometry measured with OpenCascade; "
                            "B = real features of the imported solids, changed and measured; "
                            "C = reduced-order relation (geometry not regenerated)"}
+
+
+# which characteristic a tolerance has when it acts on a drive parameter; the rest are "other"
+_CHARACTERISTIC = {
+    "backlash": "backlash", "stiffness": "stiffness", "friction": "friction",
+    "static_friction": "friction", "efficiency": "efficiency", "torque_scale": "torque_scale",
+    "lead_error": "lead", "tilt_x": "angular_misalignment", "tilt_y": "angular_misalignment",
+    "offset_x": "offset", "offset_y": "offset", "offset_z": "offset",
+    "radial_play": "radial_clearance"}
+_DEVIATIONS = {"tilt_x", "tilt_y", "offset_x", "offset_y", "offset_z", "zero_offset", "radial_play"}
+
+
+class JointTolerances(BaseModel):
+    """One tolerance of the same size on the same drive parameter of several joints."""
+
+    model_config = ConfigDict(extra="forbid")
+    joints: list[str] = Field(min_length=1)
+    target: EffectTarget
+    nominal: float
+    lower: float = Field(description="lower deviation from nominal (signed)")
+    upper: float = Field(description="upper deviation from nominal (signed)")
+    unit: str
+    distribution: Literal["uniform", "normal"] = Field(
+        "uniform", description="uniform between the limits, or normal with the limits at 3 sigma")
+    source: str = Field(min_length=1)
+    confidence: Confidence
+
+
+def add_joint_tolerances(store: Store, model_id: str, want: JointTolerances) -> MechanicalModel:
+    """Adds ``<joint>_<parameter>`` for every joint: a tolerance and its effect on the drive. All of
+    them or, when one is refused, none."""
+    if not want.lower < want.upper:
+        raise ModelError("the upper deviation has to lie above the lower one")
+    with _editing(store, model_id):
+        model = load_model(store, model_id)
+        missing = [j for j in want.joints if j not in model.spec.drives]
+        if missing:
+            raise ModelError(f"no drive on {', '.join(missing)}: a tolerance can only act on the "
+                             "drive of a joint that has one")
+        m, parts = model.mj_model, model.inventory.get("components", [])
+        low, high = want.nominal + want.lower, want.nominal + want.upper
+        spread = {"type": "uniform", "low": low, "high": high} if want.distribution == "uniform" \
+            else {"type": "normal", "mean": (low + high) / 2, "std": (high - low) / 6}
+        added, effects = [], []
+        for joint in dict.fromkeys(want.joints):
+            tid = f"{joint}_{want.target}"
+            if any(t.id == tid for t in model.spec.tolerances):
+                raise ModelError(f"tolerance {tid!r} already exists")
+            body = "" if m is None else str(m.body(int(m.joint(joint).bodyid[0])).name)
+            part = next((c for c in parts if c["body"] == body), parts[0] if parts else {})
+            added.append({
+                "id": tid, "component": part.get("id", joint),
+                "parameter": want.target.replace("_", " "),
+                "characteristic": _CHARACTERISTIC.get(want.target, "other"),
+                "category": "mechanical", "nominal": want.nominal, "lower": want.lower,
+                "upper": want.upper, "unit": want.unit, "distribution": spread,
+                "source": want.source, "confidence": want.confidence.value})
+            effects.append({"tolerance": tid, "joint": joint, "target": want.target,
+                            "mode": "add" if want.target in _DEVIATIONS else "set"})
+        raw = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+        raw["tolerances"] = [*raw.get("tolerances", []), *added]
+        raw["effects"] = [*raw.get("effects", []), *effects]
+        # a unit that does not suit the parameter shows here, before anything is stored
+        MechanicalModel.from_dict(raw, model.directory).nominal_variant()
+        return save_spec(store, model_id, raw)
 
 
 def edit_spec(store: Store, model_id: str, mutate: Any) -> MechanicalModel:

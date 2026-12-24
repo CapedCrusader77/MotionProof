@@ -47,6 +47,9 @@
   be started. A progression can act on any joint.
 * Failure investigation showed the travel of a sliding joint in degrees.
 * A robot file without features is no longer "blocked".
+* Tolerances screen, *For several joints*: one size of backlash, stiffness, friction, tilt, ... for the
+  drives of all joints you tick. A six-axis robot needed six forms. Angles can be given in mrad, arcmin
+  and arcsec.
 * New metrics `ee_rotation_error_final` and `ee_rotation_error_max` for machines with several drives:
   the angle by which the tool points elsewhere. In the quasi-static model as well.
 * A run names the joints that are neither driven nor held.

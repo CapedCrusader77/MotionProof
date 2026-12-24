@@ -445,6 +445,12 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         services.edit_spec(store, model_id, mutate)
         return tolerance_list(model_id)
 
+    @app.post(f"{API}/tolerances/joints", status_code=201)
+    def tolerance_create_joints(model_id: str, body: services.JointTolerances) -> dict[str, Any]:
+        """The same tolerance on a drive parameter of several joints, with its effects."""
+        services.add_joint_tolerances(store, model_id, body)
+        return tolerance_list(model_id)
+
     @app.put(f"{API}/tolerances/{{tolerance_id}}")
     def tolerance_update(tolerance_id: str, model_id: str, tol: Tolerance) -> dict[str, Any]:
         if tol.id != tolerance_id:

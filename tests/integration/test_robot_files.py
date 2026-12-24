@@ -570,3 +570,42 @@ def test_a_mimic_joint_of_a_urdf_follows(tmp_path: Path) -> None:
     assert abs(r.trace["tau_out"][-1]) == pytest.approx(2 * 0.1 * G * 0.05 * math.sin(0.5), rel=0.01)
     poses = ready.body_poses({"left": 0.5, "right": 0.0})["bodies"]
     assert poses["right"]["quat"][2] == pytest.approx(-poses["left"]["quat"][2], abs=1e-9)
+
+
+def test_one_tolerance_for_several_joints(tmp_path: Path, client: TestClient) -> None:
+    """Six gearboxes with up to 3 arcmin of backlash in one request; all or none."""
+    folder = tmp_path / "arm"
+    folder.mkdir()
+    (folder / "arm.urdf").write_bytes(EXAMPLE_ARM.read_bytes())
+    mid = send(client, folder).json()["id"]
+    joints = [j["name"] for j in client.get(f"{A}/models/{mid}").json()["dynamics"]["joints"]]
+    want = {"joints": joints, "target": "backlash", "nominal": 0.0, "lower": 0.0, "upper": 3.0,
+            "unit": "arcmin", "source": "catalogue", "confidence": "specified"}
+    url = f"{A}/tolerances/joints?model_id={mid}"
+    r = client.post(url, json=want)
+    assert r.status_code == 422 and "no drive on base_yaw" in r.text
+    drives = client.post(f"{A}/mechanics/suggest", json={"model_id": mid, "joints": joints}).json()
+    r = client.post(f"{A}/mechanics/configure", json={
+        "model_id": mid, "drives": drives, "end_effector": {"body": "flange", "offset": [0, 0, 0]}})
+    assert r.status_code == 200, r.text
+    for wrong, said in (({"unit": "mm"}, "angle"), ({"upper": 0.0}, "above the lower"),
+                        ({"joints": ["base_yaw", "nose"]}, "no drive on nose")):
+        r = client.post(url, json=want | wrong)
+        assert r.status_code == 422 and said in r.text
+    assert client.get(f"{A}/models/{mid}").json()["spec"]["tolerances"] == []
+
+    assert client.post(url, json=want).status_code == 201
+    spec = client.get(f"{A}/models/{mid}").json()["spec"]
+    assert [t["id"] for t in spec["tolerances"]] == [f"{j}_backlash" for j in joints]
+    assert spec["tolerances"][1]["component"] == "upper_arm"  # the part that this joint carries
+    variant = client.post(f"{A}/assemblies/generate-variants", json={
+        "model_id": mid, "samples": 400, "seed": 1}).json()["variants"]
+    seen = [v["joints"]["elbow_pitch"]["backlash"] for v in variant]
+    most = math.radians(3 / 60)
+    assert 0 <= min(seen) < 0.1 * most and 0.9 * most < max(seen) <= most
+    again = client.post(url, json=want | {"joints": ["elbow_pitch"]})
+    assert again.status_code == 422 and "already exists" in again.text
+    r = client.post(url, json=want | {"target": "tilt_x", "lower": -1.0, "upper": 1.0,
+                                      "distribution": "normal", "joints": ["base_yaw"]})
+    last = r.json()["tolerances"][-1]
+    assert last["distribution"] == {"type": "normal", "mean": 0.0, "std": pytest.approx(1 / 3)}

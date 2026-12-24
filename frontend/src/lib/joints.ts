@@ -44,7 +44,7 @@ export const outputRatio = (d: Drive): number => d.gearbox.ratio * (d.gearbox.tr
 
 /** What a tolerance can change in a drive, with the unit its value needs. */
 export function effectTargets(slides: boolean): { key: string; label: string; units: string[] }[] {
-  const length = ["mm", "um", "m", "in"], angle = ["rad", "deg"];
+  const length = ["mm", "um", "m", "in"], angle = ["rad", "mrad", "arcmin", "deg"];
   const position = slides ? length : angle;
   return [
     { key: "backlash", label: "Backlash", units: position },

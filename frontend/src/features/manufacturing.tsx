@@ -6,7 +6,7 @@ import { useAsync } from "../hooks/useAsync";
 import { useModel, usePose } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import type { AsMade, Distribution, Effect, Feature, GeometryEffect, GeometryParameter, ModelDetail, Tolerance, ToleranceReviewRow, Variant } from "../lib/types";
-import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, cap, fmt, pct, signed } from "../components/ui";
+import { Alert, Badge, Empty, Field, Load, Modal, NeedSelection, Num, Panel, cap, fmt, pct, signed } from "../components/ui";
 import { Viewer, type Marker } from "../components/Viewer";
 import { drivenJoints, effectTargets, unitsOf } from "../lib/joints";
 
@@ -109,6 +109,44 @@ function GeometryField({ model, feature, tolerance, value, onChange }: { model: 
 const ADDED = ["tilt_x", "tilt_y", "offset_x", "offset_y", "offset_z", "zero_offset", "radial_play"];
 const spelled: Record<string, string> = { "N*m": "N·m", "N*m/rad": "N·m/rad", "N*m*s/rad": "N·m·s/rad", "N*s/m": "N·s/m", um: "µm", "um/m": "µm/m", "um/mm": "µm/mm", "-": "no unit" };
 
+/** One size of tolerance for the drives of several joints: a robot has six gearboxes, not one. */
+function SeveralJoints({ model, onClose, onDone }: { model: ModelDetail; onClose: () => void; onDone: (n: number) => void }) {
+  const all = drivenJoints(model);
+  const slides = all.every((j) => j.slides);
+  const joints = all.filter((j) => j.slides === slides); // metres and radians do not share a tolerance
+  const targets = effectTargets(slides);
+  const [f, setF] = useState({ target: "backlash", unit: targets[0].units[slides ? 0 : 2], nominal: 0, lower: 0, upper: NaN, distribution: "uniform", source: "", confidence: "specified" });
+  const [on, setOn] = useState<string[]>(joints.map((j) => j.name));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const target = targets.find((t) => t.key === f.target) ?? targets[0];
+  const ok = on.length > 0 && f.source.trim() !== "" && [f.nominal, f.lower, f.upper].every(Number.isFinite) && f.upper > f.lower;
+  const save = async () => {
+    setBusy(true); setError(null);
+    try { await api.createJointTolerances(model.id, { ...f, joints: on }); onDone(on.length); }
+    catch (e) { setError((e as Error).message); setBusy(false); }
+  };
+  return (
+    <Modal title="Tolerance for several joints" onClose={onClose} foot={<>
+      <button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok || busy} onClick={() => void save()}>Add {on.length} tolerance{on.length === 1 ? "" : "s"}</button></>}>
+      <div className="form">
+        <Field label="Acts on" wide><select value={f.target} onChange={(e) => { const t = targets.find((x) => x.key === e.target.value)!; setF({ ...f, target: t.key, unit: t.units.includes(f.unit) ? f.unit : t.units[0] }); }}>
+          {targets.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}</select></Field>
+        <Field label="Nominal value"><Num value={f.nominal} onChange={(v) => setF({ ...f, nominal: v })} /></Field>
+        <Field label="Unit"><select value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })}>{target.units.map((u) => <option key={u} value={u}>{spelled[u] ?? u}</option>)}</select></Field>
+        <Field label="Lower deviation"><Num value={f.lower} onChange={(v) => setF({ ...f, lower: v })} /></Field>
+        <Field label="Upper deviation"><Num value={f.upper} onChange={(v) => setF({ ...f, upper: v })} /></Field>
+        <Field label="Distribution"><select value={f.distribution} onChange={(e) => setF({ ...f, distribution: e.target.value })}><option value="uniform">uniform between the limits</option><option value="normal">normal, limits at 3 sigma</option></select></Field>
+        <Field label="Data confidence"><select value={f.confidence} onChange={(e) => setF({ ...f, confidence: e.target.value })}>{["specified", "measured", "estimated", "assumed"].map((c) => <option key={c}>{c}</option>)}</select></Field>
+        <Field label="Source" wide><input className="input" value={f.source} placeholder="Catalogue page, test report…" onChange={(e) => setF({ ...f, source: e.target.value })} /></Field>
+      </div>
+      <div className="row wrap" style={{ gap: 12, margin: "10px 0" }}>{joints.map((j) => <label key={j.name} className="check"><input type="checkbox" checked={on.includes(j.name)}
+        onChange={(e) => setOn(joints.map((q) => q.name).filter((q) => (q === j.name ? e.target.checked : on.includes(q))))} />{j.name}</label>)}</div>
+      {error && <Alert kind="bad">{error}</Alert>}
+      <p className="small muted">Each joint gets a tolerance of its own, so the joints vary independently. Every one can be edited afterwards.</p>
+    </Modal>);
+}
+
 function EffectsEditor({ model, tolerance, effects, onChange, onUnit }: { model: ModelDetail; tolerance: Tolerance; effects: Effect[];
   onChange: (e: Effect[]) => void; onUnit: (unit: string) => void }) {
   const joints = drivenJoints(model);
@@ -157,9 +195,10 @@ export function TolerancesScreen() {
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<Tolerance | null>(null);
   const [isNew, setIsNew] = useState(false);
+  const [several, setSeveral] = useState(false);
   const made = useRef<string | null>(null);  // a new tolerance that is stored although saving it all failed
   // a form that was filled in for one model is not saved into another
-  useEffect(() => { made.current = null; setIsNew(false); setSelected(null); setDraft(null); }, [modelId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { made.current = null; setIsNew(false); setSelected(null); setDraft(null); setSeveral(false); }, [modelId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [geo, setGeo] = useState<GeometryParameter | "">("");
@@ -229,7 +268,10 @@ export function TolerancesScreen() {
     <div className="page">
       <div className="page-head"><h1>Manufacturing tolerances</h1><span className="sub">{model.data?.name}</span><span className="spacer" />
         <input className="input" style={{ width: 200 }} placeholder="Filter by id or component" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter tolerances" />
+        {model.data && drivenJoints(model.data).length > 1 && <button className="btn" onClick={() => setSeveral(true)}><Plus />For several joints</button>}
         <button className="btn primary" onClick={create}><Plus />Add tolerance</button></div>
+      {several && model.data && <SeveralJoints model={model.data} onClose={() => setSeveral(false)}
+        onDone={(n) => { setSeveral(false); notify("ok", `${n} tolerances added, each acting on its own joint`); list.reload(); model.reload(); }} />}
       <Load state={list}>{(data) => {
         const rows = data.tolerances.filter((t) => `${t.id} ${t.component} ${t.parameter}`.toLowerCase().includes(filter.toLowerCase()));
         const review = Object.fromEntries(data.review.map((r) => [r.id, r]));

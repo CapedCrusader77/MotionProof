@@ -362,6 +362,15 @@ test("every joint of an imported machine can be driven, held and traced", async 
   await expect(page.getByRole("tab", { name: "y", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "x", exact: true }).click();
   await expect(page.locator(".toast.error, .toasts .error")).toHaveCount(0);
+  // both screws get the same play in one go
+  await page.goto("/#/tolerances");
+  await page.getByRole("button", { name: "For several joints" }).click();
+  const form = page.getByRole("dialog", { name: "Tolerance for several joints" });
+  await form.getByLabel("Upper deviation").fill("0.02");
+  await form.getByLabel("Source").fill("screw catalogue");
+  await form.getByRole("button", { name: "Add 2 tolerances" }).click();
+  await expect(page.locator("tr.click")).toHaveCount(2);
+  await expect(page.getByText("x_backlash").first()).toBeVisible();
   expect(errors).toEqual([]);
 });
 

@@ -118,6 +118,9 @@ export const api = {
 
   tolerances: (modelId: string) => request<T.ToleranceList>(`/tolerances${qs({ model_id: modelId })}`),
   createTolerance: (modelId: string, t: T.Tolerance) => request<T.ToleranceList>(`/tolerances${qs({ model_id: modelId })}`, json("POST", t)),
+  /** The same tolerance on a drive parameter of several joints, with its effects: all of them or none. */
+  createJointTolerances: (modelId: string, body: { joints: string[]; target: string; nominal: number; lower: number; upper: number; unit: string; distribution: string; source: string; confidence: string }) =>
+    request<T.ToleranceList>(`/tolerances/joints${qs({ model_id: modelId })}`, json("POST", body)),
   updateTolerance: (modelId: string, t: T.Tolerance) =>
     request<T.ToleranceList>(`/tolerances/${encodeURIComponent(t.id)}${qs({ model_id: modelId })}`, json("PUT", t)),
   deleteTolerance: (modelId: string, id: string) =>
