@@ -494,6 +494,46 @@ class Engine:
         off = data.xmat[self.ee_body].reshape(3, 3) - reference
         return 2.0 * math.asin(min(float(np.linalg.norm(off)) / math.sqrt(8.0), 1.0))
 
+    def motion(self, variant: Variant, trace: dict[str, list[float]], frames: int = 160
+               ) -> dict[str, Any]:
+        """Where every body is along a recorded run: of the nominal machine that follows the
+        command, and of the assembly that was simulated. For looking at, not for metrics."""
+        n = len(trace.get("t", []))
+        if n < 2:
+            return {}
+        # the last moment of the run is always shown
+        picks = sorted({*np.linspace(0, n - 1, min(frames, n)).round().astype(int).tolist()})
+
+        def column(key: str, joint: str) -> list[float]:
+            return trace[f"{key}@{joint}"] if f"{key}@{joint}" in trace else trace[key]
+
+        out: dict[str, Any] = {"t": [trace["t"][i] for i in picks]}
+        for which, model, key in (("nominal", self._rigid, "q_cmd"),
+                                  ("actual", self.build_model(variant, 0.0), "q_out")):
+            data = mujoco.MjData(model)
+            couplings = Couplings(model, self.given)  # goes on from where a linkage is
+            pos, quat = (np.empty((len(picks), model.nbody, k)) for k in (3, 4))
+            tool = np.empty((len(picks), 3))
+            for name, value in self.spec.held_joints.items():
+                jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+                data.qpos[model.jnt_qposadr[jid]] = value
+            columns = [(int(model.jnt_qposadr[mujoco.mj_name2id(
+                model, mujoco.mjtObj.mjOBJ_JOINT, name)]), column(key, name))
+                for name in self.driven]
+            for row, i in enumerate(picks):
+                for adr, values in columns:
+                    data.qpos[adr] = values[i]
+                couplings.close(data)
+                mujoco.mj_kinematics(model, data)
+                pos[row], quat[row], tool[row] = data.xpos, data.xquat, self._ee(data)
+            out[which] = {
+                "bodies": {mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, b) or "world":
+                           {"pos": np.round(pos[:, b], 9).tolist(),
+                            "quat": np.round(quat[:, b], 9).tolist()}
+                           for b in range(model.nbody)},
+                "tool": np.round(tool, 9).tolist()}
+        return out
+
     def focus(self, task: _Task) -> str:
         """The joint a task is about (the one it names, or the first that moves)."""
         return self.driven[build_plan(task, self.driven).focus]
