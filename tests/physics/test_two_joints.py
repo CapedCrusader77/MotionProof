@@ -218,3 +218,11 @@ def test_the_direction_of_the_tool(tmp_path: Path) -> None:
     one = MechanicalModel.from_dict(raw, tmp_path).simulate(
         StaticHold(pose={"j1": 0.0}, duration=0.2)).metrics
     assert "ee_rotation_error_final" not in one
+
+
+@pytest.mark.parametrize("payload", [1e6, 1e12, 1e18])
+def test_an_absurd_payload_is_an_invalid_run(tmp_path: Path, payload: float) -> None:
+    """One such scenario must not end a whole experiment. Its result says what is wrong."""
+    m = _arm(tmp_path, _drive(), _drive())
+    r = m.simulate(StaticHold(pose={"j1": 1.5, "j2": 3.0}, duration=0.05, payload_mass=payload))
+    assert not r.valid and r.message

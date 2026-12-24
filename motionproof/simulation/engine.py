@@ -636,7 +636,11 @@ class Engine:
             for n in self.driven
         ]
         if len(drives) > 1 or couplings.active:
-            self._couple(model, plan, drives)
+            try:
+                self._couple(model, plan, drives)
+            except np.linalg.LinAlgError:
+                raise FloatingPointError("the masses of the machine are too far apart to compute "
+                                         "how it swings; check the links and the payload") from None
         return model, data, drives
 
     def _couple(self, model: mujoco.MjModel, plan: Plan, drives: list[_Drive]) -> None:
