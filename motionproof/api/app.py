@@ -82,7 +82,7 @@ class VariantRequest(_Body):
     model_id: str
     method: SamplingMethod = "monte_carlo"
     samples: int = Field(default=20, ge=1, le=500)
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
 
 
 class VariantValues(_Body):
@@ -145,7 +145,7 @@ class OptimiseIn(_Body):
     direction: Literal["maximise", "minimise"] = "maximise"
     algorithm: worst_case.Algorithm = "differential_evolution"
     budget: int = Field(default=300, ge=10, le=20000)
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
     scenario: str | None = None
     allocation: alloc.AllocationConfig | None = None
     base_samples: int = Field(default=32, ge=8, le=1024)
@@ -683,6 +683,9 @@ def create_app(home: str | Path | None = None) -> FastAPI:
                         raise ExperimentError(f"scenario {body.scenario!r} not found")
                     failing = exp.row(stored["index"])
                 else:
+                    if not (exp.directory / "worst_case.json").is_file():
+                        raise ExperimentError("name a scenario that fails, or run the worst-case "
+                                              "search first")
                     wc = json.loads((exp.directory / "worst_case.json").read_text("utf-8"))
                     failing = wc["configuration"]
                 out = worst_case.minimise_failure(model, cfg, failing)

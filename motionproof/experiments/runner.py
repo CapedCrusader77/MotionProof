@@ -84,7 +84,7 @@ class Sampling(BaseModel):
     model_config = ConfigDict(extra="forbid")
     method: SamplingMethod = "monte_carlo"
     samples: int = Field(default=100, ge=1, le=100_000)
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
     replicates: int = Field(default=1, ge=1, le=64,
                             description="independent randomised repeats of the design")
 

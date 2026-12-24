@@ -556,7 +556,10 @@ def variant_detail(model: MechanicalModel, values: dict[str, float]) -> dict[str
     if model.spec.source.kind == "reference_design":
         from motionproof.reference.nema17_arm import measure_variant_geometry
 
-        geometry = measure_variant_geometry(variant.values)
+        try:
+            geometry = measure_variant_geometry(variant.values)
+        except Exception as exc:  # OpenCascade has error types of its own
+            raise ModelError(f"the parts cannot be built with these dimensions: {exc}") from exc
     elif model.inventory.get("format") == "step" and geometry_effects(model.spec):
         geometry = as_made(model, values)
     return {"variant": variant.to_dict(), "nominal": nominal.to_dict(),

@@ -42,7 +42,7 @@ class FidelityIn(_B):
     model_id: str
     pose: dict[str, float]
     samples: int = Field(default=10, ge=1, le=500)
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
     payload_mass: float = Field(default=0.0, ge=0)
 
 

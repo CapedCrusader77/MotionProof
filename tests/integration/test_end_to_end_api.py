@@ -105,6 +105,21 @@ def test_03_virtual_variants_change_geometry_and_fits(client: TestClient, state:
         assert shaft["interference_mm3"] > 0
 
 
+def test_03b_values_that_make_no_sense_are_client_errors(client: TestClient, state: dict) -> None:
+    def ask(values: dict[str, float]) -> tuple[int, str]:
+        r = client.post(f"{API}/assemblies/validate",
+                        json={"model_id": state["model"], "values": values})
+        return r.status_code, r.text
+
+    code, text = ask({"output_shaft_diameter": -0.001})
+    assert code == 422 and "cannot be built with these dimensions" in text
+    code, text = ask({"output_shaft_diametre": 7.99})  # used to be ignored without a word
+    assert code == 422 and "no tolerance is named 'output_shaft_diametre'" in text
+    r = client.post(f"{API}/assemblies/generate-variants",
+                    json={"model_id": state["model"], "samples": 2, "seed": -1})
+    assert r.status_code == 422 and "greater than or equal to 0" in r.text
+
+
 def test_04_task_simulation_reports_backlash_position_and_torque(
         client: TestClient, state: dict) -> None:
     r = client.post(f"{API}/tasks", json={"model_id": state["model"], "task": TASK}).json()
@@ -157,6 +172,10 @@ def test_06_experiment_statistics_and_replay(client: TestClient, state: dict) ->
 def test_07_worst_case_search_finds_and_confirms_a_failure(
         client: TestClient, state: dict) -> None:
     eid = state["experiment"]
+    early = client.post(f"{API}/experiments/{eid}/optimise", json={"kind": "minimise"}).json()
+    while early["status"] in ("queued", "running"):
+        early = client.get(f"{API}/jobs/{early['id']}").json()
+    assert early["status"] == "failed" and "run the worst-case search first" in str(early)
     job = client.post(f"{API}/experiments/{eid}/optimise", json={
         "kind": "worst_case", "metric": "direction_error_ee", "algorithm": "corners",
         "budget": 60, "seed": 2}).json()

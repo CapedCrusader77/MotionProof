@@ -86,7 +86,7 @@ class ChallengeConfig(_M):
     refine_generations: int = Field(default=4, ge=0, le=100)
     search_fidelity: Literal["L1", "L2"] = "L2"
     l1_pose: dict[str, float] | None = None
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def _check(self) -> ChallengeConfig:

@@ -95,6 +95,9 @@
   completed.
 * Deleting a project also removes its scans, batches and runs, and is refused while a job of it runs.
 * The simulation loop is 1.6 times faster, with the same bits as before.
+* A misspelled tolerance name in the values of a variant is an error; it used to be ignored, and the
+  result was the nominal one. Dimensions that give no solid, infinite numbers and negative seeds are
+  refused with a message.
 * An infinite metric in one scenario no longer makes the whole analysis fail. Histograms show a limit
   that lies outside the data. Deleting an unknown tolerance is an error. Several layout defects on
   phones and on the Virtual assemblies, Worst case, Parts choice and Calibration screens.

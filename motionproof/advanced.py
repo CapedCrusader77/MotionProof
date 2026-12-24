@@ -311,7 +311,7 @@ class AdaptiveRequest(_M):
     budget: int = Field(default=150, ge=4, le=20_000)
     population: int = Field(default=5000, ge=100, le=200_000)
     max_seconds: float | None = Field(default=None, gt=0)
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
 
 
 def adaptive_run(store: Store, req: AdaptiveRequest, progress: Progress = None,
@@ -367,7 +367,7 @@ class WorkspaceRequest(_M):
     model_id: str
     grid: dict[str, list[float]]
     samples: int = Field(default=30, ge=1, le=2000)
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
     source: Literal["nominal", "virtual", "as_built"] = "virtual"
     position_tolerance: float | None = Field(default=None, gt=0)
     payload_mass: float = Field(default=0.0, ge=0)
@@ -479,7 +479,7 @@ class HardwareRequest(_M):
     simulated_truth: dict[str, float] = Field(default_factory=dict)
     simulated_noise: float = Field(default=0.0, ge=0)
     simulated_faults: dict[str, Any] = Field(default_factory=dict)
-    seed: int = 0
+    seed: int = Field(default=0, ge=0)
 
 
 def hardware_run(store: Store, req: HardwareRequest) -> dict[str, Any]:

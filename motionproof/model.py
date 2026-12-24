@@ -170,6 +170,9 @@ class MechanicalModel:
         return resolve_variant(self.spec, nominal_values(self.spec))
 
     def variant(self, values: dict[str, float]) -> Variant:
+        unknown = sorted(set(values) - {t.id for t in self.spec.tolerances})
+        if unknown:
+            raise ModelError(f"no tolerance is named {', '.join(map(repr, unknown[:5]))}")
         return resolve_variant(self.spec, {**nominal_values(self.spec), **values})
 
     def simulate(self, task: _Task, values: dict[str, float] | None = None,
