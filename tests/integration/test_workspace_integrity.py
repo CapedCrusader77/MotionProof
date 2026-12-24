@@ -188,8 +188,12 @@ def test_resume_from_the_command_line(server: tuple[TestClient, Store, str, str]
     out = CliRunner().invoke(cli, ["experiment", "resume", eid, "--home", str(store.home)])
     assert out.exit_code in (0, 1) and "7 to run" in out.stdout.replace("\n", " ")
     assert len(exp.results()) == 12 and store.experiment(eid)["status"] == "completed"
+    # stopped after the last scenario, before its summary was stored
+    store.update_experiment(eid, "interrupted", {})
     again = CliRunner().invoke(cli, ["experiment", "resume", eid, "--home", str(store.home)])
-    assert again.exit_code == 0 and "is complete" in again.stdout
+    assert again.exit_code == out.exit_code and "is complete" in again.stdout
+    row = store.experiment(eid)
+    assert row["status"] == "completed" and row["summary"]["scenarios"]["completed"] == 12
 
 
 def test_deleting_a_project_removes_everything_of_it(

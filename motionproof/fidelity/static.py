@@ -24,6 +24,7 @@ import numpy as np
 
 from motionproof.manufacturing.variants import Variant
 from motionproof.model import MechanicalModel
+from motionproof.simulation.couplings import Couplings
 from motionproof.simulation.engine import joint_load
 from motionproof.simulation.tasks import StaticHold
 from motionproof.transmissions.motor import available_torque
@@ -52,9 +53,13 @@ def static_pose(model: MechanicalModel, variant: Variant, pose: dict[str, float]
     for _, _, qadr, _, cmd in joints:
         data.qpos[qadr] = cmd
     loads: dict[str, float] = {}
+    couplings = Couplings(mj, engine.given)
     for _ in range(8):
+        couplings.close(data)
         mujoco.mj_forward(mj, data)
-        loads = {name: joint_load(data, dadr) for name, _, _, dadr, _ in joints}
+        through = couplings.share(data, data.qfrc_bias - data.qfrc_spring)
+        loads = {name: joint_load(data, dadr) + float(through[dadr])
+                 for name, _, _, dadr, _ in joints}
         for name, jv, qadr, _, cmd in joints:
             load = loads[name]
             s = -load / jv.stiffness
@@ -72,6 +77,7 @@ def static_pose(model: MechanicalModel, variant: Variant, pose: dict[str, float]
         avail = available_torque(motor, 0.0, jv.torque_scale)
         util = max(util, abs(loads[name]) / jv.ratio / avail if avail > 0 else math.inf)
     ambiguous = bool(lower)
+    couplings.close(data)
     mujoco.mj_kinematics(mj, data)
     ref = engine.reference_ee(pose)
     err = float(np.linalg.norm(engine._ee(data) - ref))
@@ -85,6 +91,7 @@ def static_pose(model: MechanicalModel, variant: Variant, pose: dict[str, float]
             data.qpos[:] = base
             for (qadr, half), sign in zip(sides, signs, strict=True):
                 data.qpos[qadr] += sign * half
+            couplings.close(data)
             mujoco.mj_kinematics(mj, data)
             err = max(err, float(np.linalg.norm(engine._ee(data) - ref)))
     for slides, value in errors.items():

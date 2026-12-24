@@ -10,7 +10,7 @@ import { Alert, Badge, Empty, Field, Load, MetricNum, NeedSelection, Num, Panel,
 import { Lines, Points } from "../components/charts";
 import { PoseFields, TaskEditor, restPose, taskMetrics } from "../components/TaskEditor";
 import { useTask } from "../hooks/useTask";
-import { drivenJoints, jointOf, sweepRange, unitsOf } from "../lib/joints";
+import { drivenJoints, jointOf, sweepRange, unitsOf, type Joint } from "../lib/joints";
 import { TraceCharts } from "./mechanics";
 
 function History({ kind, modelId, onPick, current }: { kind: string; modelId: string; onPick: (id: string) => void; current: string | null }) {
@@ -37,7 +37,9 @@ export function AdaptiveScreen() {
   const [cfg, setCfg] = useState({ initial: 30, budget: 120, population: 5000, seed: 0 });
   const [payload, setPayload] = useState<[number, number] | null>(null);
   const job = useArtifactJob("adaptive");
-  useEffect(() => { if (task) setMetric(taskMetrics(task, joints)[0]); }, [task?.type]); // eslint-disable-line react-hooks/exhaustive-deps
+  const offered = task ? taskMetrics(task, joints) : [];
+  // a task of another type, or on a joint that slides instead of turning, reports other metrics
+  useEffect(() => { if (offered.length && !offered.includes(metric)) setMetric(offered[0]); }, [offered.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!modelId) return needModel(go);
   const run = () => task && job.start(() => adv.adaptive({ model_id: modelId, ...cfg, config: {
     name: `adaptive ${metric}`, task, constraints: [{ name: metric, metric, op, limit }],
@@ -98,6 +100,10 @@ export function AdaptiveScreen() {
     </div>
   );
 }
+
+/** Where the joints of this model are: values edited for another model do not count. */
+const poseOf = (joints: Joint[], edited: Record<string, number>) =>
+  Object.fromEntries(Object.entries(restPose(joints)).map(([j, v]) => [j, edited[j] ?? v]));
 
 // ================================================================ workspace
 
@@ -212,10 +218,11 @@ export function DegradationScreen() {
   const job = useArtifactJob("degradation");
   if (!modelId) return needModel(go);
   const joint = joints[0]?.name;
-  const pose = { ...restPose(joints), ...edited };
+  const pose = poseOf(joints, edited);
+  const actsOn = (m: AnyJson) => (joints.some((j) => j.name === m.joint) ? m.joint : joint) as string;
   const cyc = cycles.split(/[,\s]+/).filter(Boolean).map(Number);
   const ok = joint && mechs.length > 0 && mechs.every((m) => Number.isFinite(m.rate)) && Number.isFinite(cons.limit) && cyc.length >= 2;
-  const run = () => job.start(() => adv.degradation({ model_id: modelId, mechanisms: mechs.map((m) => ({ ...m, joint: m.joint ?? joint, rate_std: Number.isFinite(m.rate_std) ? m.rate_std : null })),
+  const run = () => job.start(() => adv.degradation({ model_id: modelId, mechanisms: mechs.map((m) => ({ ...m, joint: actsOn(m), rate_std: Number.isFinite(m.rate_std) ? m.rate_std : null })),
     cycles: cyc, constraints: [{ name: cons.metric, metric: cons.metric, op: "<=", limit: cons.limit }], pose, payload_mass: payload, inspect_every: inspect || null }));
   const r = job.result;
   const series = (r?.series ?? []).filter((s: AnyJson) => s.valid);
@@ -231,7 +238,7 @@ export function DegradationScreen() {
             {mechs.length === 0 ? <Empty title="No mechanisms">Add a parameter progression. Rates come from your data or are labelled assumed.</Empty> : mechs.map((m, i) => {
               const upd = (p: AnyJson) => setMechs(mechs.map((x, j) => (j === i ? { ...x, ...p } : x)));
               return <div key={i} className="form" style={{ borderBottom: "1px solid var(--border)", paddingBottom: 8, marginBottom: 8 }}>
-                {joints.length > 1 && <Field label="Joint" wide><select value={m.joint ?? joint} onChange={(e) => upd({ joint: e.target.value })}>{joints.map((j) => <option key={j.name}>{j.name}</option>)}</select></Field>}
+                {joints.length > 1 && <Field label="Joint" wide><select value={actsOn(m)} onChange={(e) => upd({ joint: e.target.value })}>{joints.map((j) => <option key={j.name}>{j.name}</option>)}</select></Field>}
                 <Field label={`${(m.parameter as string).replace("_", " ")} changes`}><select value={m.kind} onChange={(e) => upd({ kind: e.target.value })}><option value="linear">linear</option><option value="exponential">exponential</option></select></Field>
                 <Field label="Basis"><select value={m.basis} onChange={(e) => upd({ basis: e.target.value })}>{["measured", "fitted", "specified", "assumed"].map((b) => <option key={b}>{b}</option>)}</select></Field>
                 <Field label="Rate per cycle"><Num value={m.rate} onChange={(v) => upd({ rate: v })} /></Field>
@@ -280,7 +287,7 @@ export function FidelityScreen() {
   const model = useModel();
   const joints = useMemo(() => drivenJoints(model.data), [model.data]);
   const [edited, setPose] = useState<Record<string, number>>({});
-  const pose = { ...restPose(joints), ...edited };
+  const pose = poseOf(joints, edited);
   const [samples, setSamples] = useState(10);
   const job = useArtifactJob("fidelity");
   if (!modelId) return needModel(go);

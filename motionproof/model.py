@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from motionproof.core.files import write_atomic
 from motionproof.core.schema import MechanicalModelSpec
 from motionproof.manufacturing.variants import Variant, nominal_values, resolve_variant
+from motionproof.simulation.couplings import Couplings, followers
 from motionproof.simulation.engine import Engine, SimResult, apply_axes
 from motionproof.simulation.tasks import _Task
 
@@ -202,6 +203,11 @@ class MechanicalModel:
             if jid < 0:
                 raise ModelError(f"unknown joint {name!r}")
             data.qpos[model.jnt_qposadr[jid]] = value
+        if model.neq and self.spec.drives:  # the joints of a linkage follow the driven ones
+            tied = followers(model)
+            Couplings(model, [int(model.jnt_dofadr[j]) for j, name in enumerate(self.joint_names())
+                              if j not in tied or name in self.spec.drives
+                              or name in self.spec.held_joints]).close(data)
         mujoco.mj_kinematics(model, data)
         bodies = {}
         for b in range(model.nbody):

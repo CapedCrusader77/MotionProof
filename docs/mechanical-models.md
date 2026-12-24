@@ -14,7 +14,8 @@ end effector and simulation settings. `motionproof model validate` checks it.
 Every result carries the fidelity that produced it. Joints that turn and joints that slide
 ([linear axes](linear-axes.md)) can be driven. Joints listed under `held_joints` are locked at a fixed
 position (an ideal servo); a joint that is neither driven nor held moves freely, and the readiness
-report says so.
+report says so. Joints that a model file ties to others (a mimic joint, the passive joints of a closed
+linkage) follow them, and the drives carry the whole linkage.
 
 With several drives, torque, speed and saturation figures are those of the motor that is worst off,
 lost motion is that of the joint the task reverses, and the trace holds every joint

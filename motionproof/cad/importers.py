@@ -8,11 +8,13 @@ user states one.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, unquote
 
 import numpy as np
 import trimesh
@@ -34,6 +36,25 @@ def safe_name(name: str) -> str:
     if not stem:
         raise ImportFailure("file name contains no usable characters")
     return stem[:120]
+
+
+def quote_name(part: str) -> str:
+    """One part of a path as uploads are stored: plain characters, nothing lost, never the same for
+    two names (left arm.stl and left_arm.stl, or names in another script)."""
+    return part if part in ("", ".", "..") else quote(part, safe=" +,=@()[]{}")
+
+
+def stored_name(name: str) -> str:
+    """Like ``safe_name``, and with a made-up name for one that has no usable character."""
+    end = Path(name).suffix.lower()
+    try:
+        safe = safe_name(name)
+    except ImportFailure:
+        safe = ""
+    if safe and safe.lower().endswith(end):  # not .stl alone, which is left of a name in Chinese
+        return safe
+    made_up = hashlib.sha256(name.encode()).hexdigest()[:8]
+    return f"file_{made_up}{end if end.isascii() else ''}"
 
 
 def detect_format(filename: str) -> str:
@@ -179,7 +200,7 @@ def _geom_mesh(model: Any, gid: int) -> trimesh.Trimesh | None:
     return None  # planes and height fields are not exported
 
 
-def _import_mujoco(src: Path, original: Path, geo: Path, fmt: str, root: Path | None,
+def _import_mujoco(src: Path, given: str, original: Path, geo: Path, fmt: str, root: Path | None,
                    ) -> dict[str, Any]:
     import mujoco
 
@@ -188,7 +209,7 @@ def _import_mujoco(src: Path, original: Path, geo: Path, fmt: str, root: Path | 
 
     robot = assemble(src, root)
     model, drawing = robot.dynamics, robot.drawing
-    file = file_name = safe_name(src.name)
+    file = file_name = stored_name(given)
     if robot.text is None:
         shutil.copy2(src, geo / file)
     else:
@@ -196,13 +217,18 @@ def _import_mujoco(src: Path, original: Path, geo: Path, fmt: str, root: Path | 
         (geo / file).write_text(robot.text, encoding="utf-8")
         top = common_folder(robot.files)
         for used in robot.files:  # the folder of the model as it was, without what it does not use
-            target = original.joinpath(*(safe_name(p) for p in used.relative_to(top).parts))
+            where = [unquote(p) if root else p for p in used.relative_to(top).parts]
+            target = original.joinpath(*(stored_name(p) for p in where))
             target.parent.mkdir(parents=True, exist_ok=True)
+            n = 2
+            while target.exists() and target.read_bytes() != used.read_bytes():
+                target = target.with_name(f"{target.stem}_{n}{target.suffix}")
+                n += 1
             shutil.copy2(used, target)
         if top != src.resolve().parent:
             (original / file_name).unlink()  # it is in its folder now
     components, warnings = [], list(robot.warnings)
-    bare = []  # frames without a shape
+    bare: list[str] = []  # frames without a shape
     # body 0 is the world: the frame of the machine, and for a URDF its base link
     for body in range(model.nbody):
         name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, body) or f"body_{body}"
@@ -227,14 +253,14 @@ def _import_mujoco(src: Path, original: Path, geo: Path, fmt: str, root: Path | 
         if body == 0:
             components.append({"id": name, "name": "fixed parts", "body": name, "group": "fixed",
                                "mesh": mesh_file, "mesh_units": "mm", "valid": True,
-                               "body_frame": True, "source": f"fixed geometry in {src.name}"})
+                               "body_frame": True, "source": f"fixed geometry in {given}"})
             continue
         components.append({"id": name, "name": name, "body": name, "group": "body",
                            "mesh": mesh_file, "mesh_units": "mm", "valid": True,
                            "mass_kg": float(model.body_mass[body]),
                            "com_m": model.body_ipos[body].tolist(),
                            "inertia_principal_kgm2": model.body_inertia[body].tolist(),
-                           "body_frame": True, "source": f"{fmt.upper()} body in {src.name}"})
+                           "body_frame": True, "source": f"{fmt.upper()} body in {given}"})
     if bare:
         more = f" and {len(bare) - 4} more" if len(bare) > 4 else ""
         warnings.append(f"{', '.join(bare[:4])}{more}: no shape to draw")
@@ -262,21 +288,23 @@ def import_file(source: str | Path, model_dir: str | Path, mesh_units: str | Non
                 root: Path | None = None) -> dict[str, Any]:
     """Import ``source`` into ``model_dir``; returns the written inventory.
 
-    ``root``: the folder of an upload. A robot file may only name files inside it.
+    ``root``: the folder of an upload, whose files are stored under quoted names. A robot file may
+    only name files inside it.
     """
     src = Path(source)
     out = Path(model_dir)
     if not src.is_file():
         raise ImportFailure(f"file not found: {src}")
+    name = unquote(src.name) if root else src.name
     if src.stat().st_size == 0:
-        raise ImportFailure(f"{src.name} is empty")
+        raise ImportFailure(f"{name} is empty")
     if src.stat().st_size > MAX_UPLOAD_BYTES:
-        raise ImportFailure(f"{src.name} exceeds the {MAX_UPLOAD_BYTES >> 20} MB limit")
-    fmt = detect_format(src.name)
+        raise ImportFailure(f"{name} exceeds the {MAX_UPLOAD_BYTES >> 20} MB limit")
+    fmt = detect_format(name)
     geo = out / "geometry"
     (geo / "meshes").mkdir(parents=True, exist_ok=True)
     (out / "original").mkdir(parents=True, exist_ok=True)
-    original = out / "original" / safe_name(src.name)
+    original = out / "original" / stored_name(name)
     if original.resolve() != src.resolve():
         shutil.copy2(src, original)
     if fmt == "step":
@@ -284,8 +312,8 @@ def import_file(source: str | Path, model_dir: str | Path, mesh_units: str | Non
     elif fmt in ("stl", "obj"):
         inv = _import_mesh(original, geo, fmt, mesh_units)
     else:
-        inv = _import_mujoco(src, out / "original", geo, fmt, root)
-    inv |= {"source_file": src.name, "source_sha256": file_sha256(src), "synthetic": False,
+        inv = _import_mujoco(src, name, out / "original", geo, fmt, root)
+    inv |= {"source_file": name, "source_sha256": file_sha256(src), "synthetic": False,
             "geometry_processing": "motionproof.cad.importers/1"}
     (geo / "inventory.json").write_text(json.dumps(inv, indent=1), encoding="utf-8")
     return inv

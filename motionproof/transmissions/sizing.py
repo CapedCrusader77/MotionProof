@@ -15,6 +15,7 @@ as assumed and serve to get a first result before data sheets are at hand.
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ import numpy as np
 from motionproof.core.schema import JointDrive
 from motionproof.manufacturing.variants import JointVariant
 from motionproof.model import MechanicalModel, ModelError
+from motionproof.simulation.couplings import Couplings, followers
 from motionproof.simulation.engine import apply_payload, machine
 from motionproof.simulation.tasks import Plan, _Task, build_plan
 from motionproof.transmissions.motor import stepper_torque_factor, torque_limit
@@ -114,6 +116,15 @@ def _machine(model: MechanicalModel, joints: dict[str, int], payload: float) -> 
     return m
 
 
+def _linked(m: mujoco.MjModel, given: Sequence[int]) -> tuple[Couplings, mujoco.MjData]:
+    """The couplings of the file, on a copy of the machine that has no other constraints."""
+    tied = copy.copy(m)
+    tied.opt.disableflags = int(
+        mujoco.mjtDisableBit.mjDSBL_CONTACT | mujoco.mjtDisableBit.mjDSBL_ACTUATION
+        | mujoco.mjtDisableBit.mjDSBL_LIMIT | mujoco.mjtDisableBit.mjDSBL_FRICTIONLOSS)
+    return Couplings(tied, given), mujoco.MjData(tied)
+
+
 def _held(model: MechanicalModel, data: mujoco.MjData, m: mujoco.MjModel) -> None:
     for name, value in model.spec.held_joints.items():
         jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, name)
@@ -138,15 +149,44 @@ def joint_loads(model: MechanicalModel, task: _Task, joints: Sequence[str] | Non
     dadr = m.jnt_dofadr[list(ids.values())]
     load, inertia = np.zeros_like(q), np.zeros_like(q)
     full = np.zeros((m.nv, m.nv))
+    given = [*dadr, *(int(m.jnt_dofadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, j)])
+                      for j in model.spec.held_joints)]
+    couplings, linked = _linked(m, given)
+    linked.qpos[:] = data.qpos
+    speeds, accelerations = _followers(m, couplings, linked, qadr, q, time)
     for i in range(len(time)):
-        data.qpos[qadr], data.qvel[dadr], data.qacc[dadr] = q[i], v[i], a[i]
+        linked.qpos[qadr] = q[i]
+        couplings.close(linked)
+        data.qpos[:] = linked.qpos
+        data.qvel[:], data.qacc[:] = speeds[i], accelerations[i]
+        data.qvel[dadr], data.qacc[dadr] = v[i], a[i]
         mujoco.mj_inverse(m, data)
-        load[i] = data.qfrc_inverse[dadr]
+        through = couplings.share(linked, data.qfrc_inverse)
+        load[i] = data.qfrc_inverse[dadr] - through[dadr]
         mujoco.mj_fullM(m, data, full)
-        inertia[i] = full[dadr, dadr]
+        ways = [couplings.ride(linked, int(d)) for d in dadr]
+        inertia[i] = [way @ full @ way for way in ways]
     return {name: JointLoads(name, int(m.jnt_type[jid]) == int(mujoco.mjtJoint.mjJNT_SLIDE), time,
                              q[:, k], v[:, k], a[:, k], load[:, k], inertia[:, k])
             for k, (name, jid) in enumerate(ids.items())}
+
+
+def _followers(m: mujoco.MjModel, couplings: Couplings, data: mujoco.MjData, qadr: Array, q: Array,
+               time: Array) -> tuple[Array, Array]:
+    """Speeds and accelerations of the joints that follow the driven ones, from their positions."""
+    still = np.zeros((len(time), m.nv))
+    if not couplings.active or len(time) < 3:
+        return still, still
+    places = np.zeros((len(time), m.nq))
+    for i in range(len(time)):
+        data.qpos[qadr] = q[i]
+        couplings.close(data)
+        places[i] = data.qpos
+    speeds = still.copy()
+    hinges = [j for j in range(m.njnt) if int(m.jnt_type[j]) in ONE_AXIS]
+    dofs, at = m.jnt_dofadr[hinges], m.jnt_qposadr[hinges]
+    speeds[:, dofs] = np.gradient(places[:, at], time, axis=0, edge_order=2)
+    return speeds, np.asarray(np.gradient(speeds, time, axis=0, edge_order=2))
 
 
 def _through_gearbox(load: JointLoads, jv: JointVariant) -> Array:
@@ -273,16 +313,26 @@ def _worst(model: MechanicalModel, joint: str) -> tuple[float, float, float]:
         lo, hi = m.jnt_range[jid] if m.jnt_limited[jid] else wide
         low.append(lo)
         high.append(hi)
-    qadr = m.jnt_qposadr[list(moving.values())]
+    tied = followers(m)  # joints that others move along are not ours to place
+    placed = [jid for name, jid in moving.items() if name == joint or jid not in tied]
+    picked = [list(moving.values()).index(jid) for jid in placed]
+    low, high = [low[i] for i in picked], [high[i] for i in picked]
+    qadr = m.jnt_qposadr[placed]
+    couplings, linked = _linked(m, [int(d) for d in m.jnt_dofadr[placed]])
+    linked.qpos[:] = data.qpos
     dof = int(m.jnt_dofadr[moving[joint]])
     full = np.zeros((m.nv, m.nv))
     load, light, heavy = 0.0, math.inf, 0.0
     for _ in range(POSES):
-        data.qpos[qadr] = rng.uniform(low, high)
+        linked.qpos[qadr] = rng.uniform(low, high)
+        couplings.close(linked)
+        data.qpos[:] = linked.qpos
         mujoco.mj_inverse(m, data)
-        load = max(load, abs(float(data.qfrc_inverse[dof])))
+        through = couplings.share(linked, data.qfrc_inverse)
+        load = max(load, abs(float(data.qfrc_inverse[dof] - through[dof])))
         mujoco.mj_fullM(m, data, full)
-        light, heavy = min(light, float(full[dof, dof])), max(heavy, float(full[dof, dof]))
+        way = couplings.ride(linked, dof)
+        light, heavy = min(light, float(way @ full @ way)), max(heavy, float(way @ full @ way))
     return load, light, heavy
 
 

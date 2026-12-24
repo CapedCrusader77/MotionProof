@@ -328,6 +328,10 @@ def test_the_command_line_does_the_same(tmp_path: Path) -> None:
     assert r.exit_code == 0 and "torque_utilisation_peak" in r.output
     r = run(app, ["model", "drives", str(folder)])
     assert r.exit_code == 2 and "every joint is driven or held" in r.output
+    before = (folder / "model.yaml").read_bytes()
+    r = run(app, ["model", "drives", str(folder), "shoulder", "--save"])  # not over real data
+    assert r.exit_code == 2 and "already driven" in r.output
+    assert (folder / "model.yaml").read_bytes() == before
 
 
 def test_limits_of_the_actuators_in_a_file_size_the_drive(tmp_path: Path) -> None:
@@ -344,3 +348,68 @@ def test_limits_of_the_actuators_in_a_file_size_the_drive(tmp_path: Path) -> Non
     assert {j["name"]: j.get("effort") for j in inv["dynamics"]["joints"]} == {"j": 6.0, "k": 3.0}
     alone = turning(model, "j", "hand", 0.1).simulate(StaticHold(pose={"j": 0.0}, duration=0.3))
     assert "k is neither driven nor held and moves freely" in alone.message
+
+
+def test_robots_do_not_get_each_others_meshes(tmp_path: Path) -> None:
+    """MuJoCo keeps meshes under their name for the whole process. Two files, one mesh each."""
+    for name, size in (("large", 0.4), ("small", 0.1)):
+        box(tmp_path / name / "part.stl", (size, size, size), (0, 0, 0))
+        (tmp_path / name / "m.xml").write_text(
+            '<mujoco><asset><mesh name="part" file="part.stl"/></asset><worldbody><body name="b">'
+            '<joint name="j"/><geom type="mesh" mesh="part"/></body></worldbody></mujoco>',
+            encoding="utf-8")
+        model, inv = services.import_to_directory(tmp_path / name / "m.xml", tmp_path / f"{name}-m")
+        assert inv["dynamics"]["total_mass_kg"] == pytest.approx(1000 * size**3, rel=1e-6)
+        assert extent(model, "b") == [size * 1000] * 3
+
+
+def test_file_names_with_spaces_and_other_scripts(tmp_path: Path, client: TestClient) -> None:
+    """Names that differ only in what a safe file name leaves out stay two files."""
+    folder = tmp_path / "机器人"
+    box(folder / "左arm.stl", (0.4, 0.05, 0.05), (0.2, 0, 0))
+    box(folder / "右arm.stl", (0.2, 0.05, 0.05), (0.1, 0, 0))
+    box(folder / "图" / "my link.stl", (0.1, 0.1, 0.1), (0, 0, 0))
+    (folder / "机.xml").write_text(
+        '<mujoco><compiler meshdir="."/><asset><mesh file="左arm.stl"/><mesh file="右arm.stl"/>'
+        '<mesh file="图/my link.stl"/></asset><worldbody><body name="left"><joint name="l"/>'
+        '<geom type="mesh" mesh="左arm"/></body><body name="right"><joint name="r"/>'
+        '<geom type="mesh" mesh="右arm"/></body><body name="tool"><joint name="t"/>'
+        '<geom type="mesh" mesh="my link"/></body></worldbody></mujoco>', encoding="utf-8")
+    r = send(client, folder, main="机器人/机.xml")
+    assert r.status_code == 201, r.text
+    masses = {c["id"]: c["mass_kg"] for c in r.json()["inventory"]["components"]}
+    assert masses == pytest.approx({"left": 1.0, "right": 0.5, "tool": 1.0}, rel=1e-6)
+    assert r.json()["name"] == "机"
+    # the same from the disk, with a difference in capitals
+    text = (folder / "机.xml").read_text(encoding="utf-8")
+    (folder / "机.xml").write_text(text.replace('file="左arm.stl"', 'file="左ARM.STL" name="左arm"'),
+                                  encoding="utf-8")
+    model, inv = services.import_to_directory(folder / "机.xml", tmp_path / "m")
+    assert inv["dynamics"]["total_mass_kg"] == pytest.approx(2.5, rel=1e-6)
+    assert len([p for p in (model.directory / "original").rglob("*.*") if p.is_file()]) == 4
+
+
+def test_bodies_inside_frames_keep_their_place(tmp_path: Path) -> None:
+    box(tmp_path / "part.stl", (0.1, 0.1, 0.1), (0, 0, 0))
+    (tmp_path / "m.xml").write_text(
+        '<mujoco><compiler angle="radian"/><asset><mesh name="part" file="part.stl"/></asset>'
+        '<default><default class="stiff"><joint stiffness="7"/></default></default><worldbody>'
+        '<frame pos="1 0 0" euler="0 0 0.5"><frame pos="0 0 2" childclass="stiff"><body name="a" '
+        'pos="0 0.1 0"><joint name="j" pos="0.02 0 0"/><geom type="mesh" mesh="part"/>'
+        '<frame pos="0 0 0.3"><site name="tip"/><geom type="box" size="0.01 0.01 0.01"/></frame>'
+        '</body></frame></frame></worldbody></mujoco>', encoding="utf-8")
+    model, inv = services.import_to_directory(tmp_path / "m.xml", tmp_path / "m")
+    m = model.mj_model
+    assert m is not None and "frame" not in (
+        model.directory / model.spec.source.file).read_text(encoding="utf-8")
+    assert m.body("a").pos == pytest.approx([1 - 0.1 * math.sin(0.5), 0.1 * math.cos(0.5), 2.0])
+    assert m.site("tip").pos == pytest.approx([0, 0, 0.3])
+    assert m.joint("j").stiffness == pytest.approx(7) and inv["dynamics"]["joints"][0]["pos"] == [
+        0.02, 0, 0]
+
+
+def test_a_start_outside_the_travel_names_the_cause(tmp_path: Path) -> None:
+    model, _ = services.import_to_directory(package(tmp_path, urdf()), tmp_path / "m")
+    r = turning(model, "shoulder", "arm", 0.4).simulate(
+        PointToPoint(start={"shoulder": 1.9}, target={"shoulder": 0.0}, duration=0.4))
+    assert "sends 'shoulder' to 1.9 rad, past the end of its travel at 1.5 rad" in r.message

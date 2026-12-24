@@ -52,6 +52,7 @@ from motionproof.core.transforms import (
 )
 from motionproof.manufacturing.features import AxisShift, rotation_matrix
 from motionproof.manufacturing.variants import JointVariant, Variant
+from motionproof.simulation.couplings import Couplings, followers
 from motionproof.simulation.tasks import Plan, _Task, build_plan
 from motionproof.transmissions.motor import (
     stepper_current_lag,
@@ -446,6 +447,9 @@ class Engine:
             raise SimulationError(f"end-effector body {ee.body!r} does not exist")
         self.ee_offset = np.asarray(ee.offset, dtype=float)
         self._ref_data = mujoco.MjData(model)
+        self.given = [int(model.jnt_dofadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j)])
+                      for j in [*self.driven, *spec.held_joints]]
+        self._ref_couplings = Couplings(machine(model, spec), self.given)
 
     # ------------------------------------------------------------------ helpers
 
@@ -461,6 +465,7 @@ class Engine:
         for name, value in {**self.spec.held_joints, **pose}.items():
             jid = mujoco.mj_name2id(self.nominal, mujoco.mjtObj.mjOBJ_JOINT, name)
             d.qpos[self.nominal.jnt_qposadr[jid]] = value
+        self._ref_couplings.close(d)
         mujoco.mj_kinematics(self.nominal, d)
         return self._ee(d).copy()
 
@@ -497,6 +502,9 @@ class Engine:
             model.jnt_range[jid] = drive.limits
             model.jnt_solref[jid] = (max(4.0 * model.opt.timestep, 2e-3), 1.0)
             model.jnt_solimp[jid, :3] = (0.99, 0.999, 1e-4)
+        if model.neq:  # couplings and closed linkages of the file: as rigid as the links
+            model.eq_solref[:] = (2.0 * model.opt.timestep, 1.0)
+            model.eq_solimp[:, :3] = (0.999, 0.9999, 1e-6)
         # Held joints (ideal servo): a zero-width joint range enforced by the constraint
         # solver. This is unconditionally stable, unlike a stiff explicit PD loop.
         for name, value in self.spec.held_joints.items():
@@ -512,8 +520,9 @@ class Engine:
 
     def _swinging(self, model: mujoco.MjModel) -> list[str]:
         """Joints that nothing moves or holds: whatever they do is part of the result."""
+        tied = followers(model)
         loose = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j) or f"joint {j}"
-                 for j in range(model.njnt)]
+                 for j in range(model.njnt) if j not in tied]
         loose = [j for j in loose if j not in self.driven and j not in self.spec.held_joints]
         what = "is neither driven nor held and moves" if len(loose) == 1 else \
             "are neither driven nor held and move"
@@ -565,13 +574,14 @@ class Engine:
         for name, q in zip(self.driven, q0, strict=True):
             jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
             data.qpos[model.jnt_qposadr[jid]] = q
+        couplings = Couplings(model, self.given)
+        couplings.close(data)
         mujoco.mj_forward(model, data)
 
         def dof_inertia(dof: int) -> float:
-            unit, res = np.zeros(model.nv), np.zeros(model.nv)
-            unit[dof] = 1.0
+            unit, res = couplings.ride(data, dof), np.zeros(model.nv)
             mujoco.mj_mulM(model, data, res, unit)
-            return float(res[dof])
+            return float(unit @ res) if couplings.active else float(res[dof])
 
         drives = [
             _Drive(n, variant.joints[n], spec, model, dof_inertia(int(model.jnt_dofadr[
@@ -668,15 +678,21 @@ class Engine:
                 notes.append(f"time step cut to {step:.3g} s: {why}")
         dt = float(model.opt.timestep)
         q0, _ = plan.command(0.0)
+        couplings = Couplings(model, self.given)
+        coupled = couplings.active
         # start in static equilibrium: the load rests on one flank of the dead band
         for d, q in zip(drives, q0, strict=True):
             d.th_r = q
             for _ in range(4):
                 mujoco.mj_forward(model, data)
                 load = joint_load(data, d.dadr)  # torque the load exerts on the joint
+                if coupled:
+                    load += float(couplings.share(data, data.qfrc_bias - data.qfrc_spring)[d.dadr])
                 s = -load / d.k
                 gap = s + math.copysign(d.half, s) if s != 0.0 else 0.0
                 data.qpos[d.qadr] = d.th_r + d.te(d.th_r) + d.jv.zero_offset - gap
+                if coupled:
+                    couplings.close(data)
 
         n_steps = int(math.ceil(plan.duration / dt))
         stride = max(1, n_steps // max(trace_points, 1))
@@ -711,6 +727,8 @@ class Engine:
             q_cmd, qd_cmd = plan.command(t)
             if bearing:
                 mujoco.mj_rnePostConstraint(model, data)  # joint reaction forces
+            if coupled:
+                through = couplings.acting(data)  # what the other joints of a linkage pass on
             if sj is not None:
                 while win < len(windows) and t > windows[win][1]:
                     win += 1
@@ -750,6 +768,8 @@ class Engine:
                 net = tau_c - float(bias[d.dadr])
                 if d.sprung:  # a counterbalance spring carries part of the load
                     net += float(data.qfrc_spring[d.dadr])
+                if coupled:
+                    net += float(through[d.dadr])
                 if d.stuck and abs(net) > loss:
                     d.stuck = False
                     lim, rng, sref, simp = d.free_limit
@@ -918,12 +938,13 @@ class Engine:
                                      f"non-finite state of {d.name!r} at t = {t:.4f} s")
         trace = _joined_trace(trace, drives, focus)
         if data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number:
-            return SimResult(False, {}, measurements, trace, "MuJoCo reported unstable qacc")
+            return SimResult(False, {}, measurements, trace, "; ".join(
+                [*notes, "MuJoCo reported unstable qacc"]))
 
         if audit.gained() > ENERGY_GAIN:
-            return SimResult(False, {}, measurements, trace, (
+            return SimResult(False, {}, measurements, trace, "; ".join([*notes, (
                 "the numerical solution came loose: the machine gained energy that no motor "
-                "supplied. Reduce the time step or the stiffness of the gearboxes"))
+                "supplied. Reduce the time step or the stiffness of the gearboxes")]))
         steps = n_steps + 1
         metrics = self._metrics(variant, measurements, focus, drives)
         # with several motors these are the values of the one that is worst off

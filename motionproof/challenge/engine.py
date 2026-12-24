@@ -31,7 +31,11 @@ from scipy.optimize import differential_evolution
 from scipy.stats import qmc
 
 from motionproof.core.schema import MechanicalModelSpec
-from motionproof.experiments.runner import ExperimentConfig, evaluate_scenario
+from motionproof.experiments.runner import (
+    ExperimentConfig,
+    apply_conditions,
+    evaluate_scenario,
+)
 from motionproof.fidelity.static import L1, L2, static_pose
 from motionproof.model import MechanicalModel
 from motionproof.optimisation.allocation import CostTerm, scaled_spec
@@ -263,6 +267,8 @@ class Challenge:
                 vals = {k: v for k, v in row.items() if not k.startswith("op.")}
                 payload = row.get("op.payload_mass", cfg.experiment.task.payload_mass)
                 variant = model.variant(vals)
+                apply_conditions(model.spec, variant,
+                                 {k[3:]: v for k, v in row.items() if k.startswith("op.")})
                 m = static_pose(model, variant, cfg.l1_pose or {}, payload)["metrics"]
                 ok_valid = True
                 fails = [{"category": v["category"]} for v in variant.violations]

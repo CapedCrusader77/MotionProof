@@ -24,7 +24,12 @@ from motionproof.ai.assistant import status as ai_status
 from motionproof.api.jobs import JobManager
 from motionproof.api.security import SecurityConfig
 from motionproof.api.security import install as install_security
-from motionproof.cad.importers import MAX_UPLOAD_BYTES, ImportFailure, safe_name
+from motionproof.cad.importers import (
+    MAX_UPLOAD_BYTES,
+    ImportFailure,
+    quote_name,
+    safe_name,
+)
 from motionproof.cad.mechanism import MechanismRequest, find_pairs
 from motionproof.calibration.fit import (
     CalibrationConfig,
@@ -283,7 +288,7 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             total = 0
             for up in files:
                 sent = up.filename or "upload"
-                parts = [safe_name(p) for p in sent.replace("\\", "/").split("/")
+                parts = [quote_name(p) for p in sent.replace("\\", "/").split("/")
                          if p not in ("", ".", "..")]
                 target = Path(tmp).joinpath(*(parts or ["upload"]))
                 target.parent.mkdir(parents=True, exist_ok=True)

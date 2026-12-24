@@ -110,6 +110,7 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
     // until the engineer has chosen, follow the parts; afterwards only drop what no longer applies
     next.pairs = touched.has(active) ? next.pairs.filter((p) => list.some((q) => q.id === p)) : likely(list);
     setBodies(all);
+    if (next.id !== body.id && tip?.body === body.id) setTip({ ...tip, body: next.id }); // the point stays on this part
   };
   const pick = (id: string) => {
     setTouched(new Set(touched).add(active));

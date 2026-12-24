@@ -188,6 +188,30 @@ def test_a_warm_screw_grows(ram: MechanicalModel, tmp_path: Path) -> None:
                                            confidence="assumed", thermal_expansion=1e-5)
 
 
+def test_a_challenge_searched_at_level_1_knows_the_temperature(ram: MechanicalModel) -> None:
+    """The quasi-static search used to leave the warm screw out: every specification looked fine."""
+    from motionproof.challenge.engine import Challenge, ChallengeConfig
+
+    ram.spec.drives["x"].gearbox.thermal_expansion = 11.7e-6
+    found = {}
+    for level in ("L1", "L2"):
+        challenge = Challenge(ram, ChallengeConfig.model_validate({
+            "name": "warm", "search_fidelity": level, "l1_pose": {"x": 0.1},
+            "experiment": {
+                "name": "hold", "task": {"type": "static_hold", "pose": {"x": 0.1}, "duration": 0.05},
+                "operating": {"temperature_change": {"type": "uniform", "low": 400, "high": 500}},
+                "constraints": [{"name": "travel", "metric": "travel_error_final", "op": "<=",
+                                 "limit": 1e-3}]},
+            "variables": [{"tolerance": "lead", "kind": "scale", "lower": 0.2, "upper": 1.0}],
+            "costs": {"lead": {"coefficient": 1.0}}, "cost_source": "invented",
+            "reliability": {"target": 0.9, "confidence": 0.9}}))
+        out = challenge.evaluate({"scale:lead": 0.2}, 10, 3, level)
+        found[level] = out["metrics"]["travel_error_final"]["mean"]
+    # about 450 K on 11.7 um/m/K over 0.1 m, give or take a lead error of 40 um/m
+    assert found["L1"] == pytest.approx(450 * 11.7e-7, rel=0.08)
+    assert found["L1"] == pytest.approx(found["L2"], rel=5e-3)  # the simulation has friction
+
+
 def test_errors_that_turn_with_a_joint_add_up_and_those_that_slide_do_not(
         geometry: MechanicalModel) -> None:
     """Bushing A and the ram lean the same way by 2 mrad. On a sliding joint they stay parallel and

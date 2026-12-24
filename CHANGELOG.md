@@ -21,6 +21,12 @@
   when every mesh lay right beside it. Now a whole folder can be dropped: subfolders, `package://`
   paths, includes, missing or unreadable meshes, floating bases. Of 16 published robot files 2 loaded
   before and 16 do now; the holding torques of 15 agree with a separate calculation within 0.2 %.
+* **Mimic joints and closed linkages** of a model file (its equality constraints) take part: the joints
+  that nothing drives are placed where the linkage wants them, the drives carry their share of the load,
+  and the coupling is as rigid as the links. Before, such a machine started torn apart, and MuJoCo's soft
+  default coupling added more than a millimetre of false error.
+* `motionproof experiment resume` of an experiment whose last scenario was already stored records it as
+  completed.
 * **What a task asks of every joint** ([docs](docs/drive-sizing.md)): torque or force, speed and inertia
   by inverse dynamics, the share of the motor's torque, continuous torque and speed that takes, and the
   gear ratios with which the motor could do it. On the Mechanical model screen and as

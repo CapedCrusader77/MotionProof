@@ -202,10 +202,15 @@ export function MechanicsScreen() {
   const spec = model.data?.spec;
   const driven = Object.keys(spec?.drives ?? {});
   const active = joint ?? driven[0] ?? null;
+  const shownFrom = useRef("");
   useEffect(() => {
-    if (spec && active && spec.drives[active]) setDrive(structuredClone(spec.drives[active]));
-    else setDrive(null);
-  }, [spec, active]);
+    const saved = spec && active ? spec.drives[active] : undefined;
+    // the model is read again after every change; edits of this drive that are not saved yet stay
+    const from = `${modelId} ${active} ${JSON.stringify(saved)}`;
+    if (from === shownFrom.current) return;
+    shownFrom.current = from;
+    setDrive(saved ? structuredClone(saved) : null);
+  }, [spec, active, modelId]);
   if (!modelId) return <NeedSelection what="model" action={<button className="btn primary" onClick={() => go("projects")}>Open projects</button>} />;
 
   const change = async (body: (now: Spec) => Record<string, unknown> | Promise<Record<string, unknown>>, done: string, { kind = "ok" as "ok" | "info", keep = false } = {}) => {

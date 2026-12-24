@@ -461,6 +461,10 @@ def model_drives(
                        if j not in model.spec.drives and j not in model.spec.held_joints]
     if not names:
         fail("every joint is driven or held")
+    known = [j for j in names if j in model.spec.drives]
+    if save and known:
+        fail(f"{', '.join(known)}: already driven. Remove the drive from the model first, or leave "
+             "out --save to see the suggestion only")
     found = {j: suggest_drive(model, j) for j in names}
     console.print(yaml.safe_dump({"drives": found}, sort_keys=False), markup=False)
     if save:
@@ -717,12 +721,15 @@ def _run_and_record(store: Any, eid: str, exp: Any, workers: int | None) -> None
     from motionproof.statistics.robustness import summarise
 
     summary = summarise(exp.manifest, exp.results())
-    store.update_experiment(eid, out["status"], {
-        "scenarios": summary["scenarios"], "all_constraints": summary["all_constraints"],
-        "failure_categories": summary["failure_categories"]})
+    _record(store, eid, out["status"], summary)
     _print_summary(summary)
     console.print(f"stored in {exp.directory}  ({out['elapsed']:.1f} s)")
     raise typer.Exit(1 if summary["scenarios"]["failed"] else 0)
+
+
+def _record(store: Store, eid: str, status: str, summary: dict[str, Any]) -> None:
+    store.update_experiment(eid, status, {k: summary[k] for k in (
+        "scenarios", "all_constraints", "failure_categories")})
 
 
 @experiment_app.command("resume")
@@ -740,8 +747,10 @@ def experiment_resume(experiment: str, home: HomeOpt = None,
     done = len(exp.results())
     if done >= exp.total:
         console.print(f"{experiment} is complete: {done} scenarios")
-        _print_summary(summarise(exp.manifest, exp.results()))
-        return
+        summary = summarise(exp.manifest, exp.results())
+        _record(store, experiment, "completed", summary)  # the stop may have come before this
+        _print_summary(summary)
+        raise typer.Exit(1 if summary["scenarios"]["failed"] else 0)
     console.print(f"{experiment}: {done} of {exp.total} scenarios stored, "
                   f"{exp.total - done} to run")
     _run_and_record(store, experiment, exp, workers)

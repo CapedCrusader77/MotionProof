@@ -14,6 +14,7 @@ Files are only taken from inside ``root``. An upload can therefore not name file
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import xml.etree.ElementTree as ET
@@ -21,11 +22,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import unquote
 
 import mujoco
 import numpy as np
 
-from motionproof.cad.importers import ImportFailure, safe_name
+from motionproof.cad.importers import ImportFailure, quote_name
 
 MESHES = {".stl", ".obj", ".msh"}  # the formats MuJoCo reads
 MAX_LISTED = 5000  # files looked at below the folder of the model
@@ -70,6 +72,7 @@ class _Files:
     def __init__(self, main: Path, root: Path | None) -> None:
         self.main = main.resolve()
         self.root = root.resolve() if root else None
+        self.name = unquote(main.name) if root else main.name
         self.used: list[Path] = [self.main]
         self._index: dict[str, list[tuple[tuple[str, ...], Path]]] | None = None
 
@@ -81,6 +84,11 @@ class _Files:
 
     def _candidates(self, name: str, folder: str) -> Iterable[Path]:
         here = self.main.parent
+        if self.root is not None:  # uploaded files are stored under quoted names
+            scheme = next((s for s in ("package://", "model://") if name.startswith(s)), "")
+            name = scheme + "/".join(quote_name(p) for p in name.removeprefix(scheme).replace(
+                "\\", "/").split("/"))
+            folder = "/".join(quote_name(p) for p in folder.replace("\\", "/").split("/"))
         parts = _parts(name)
         if name.startswith(("package://", "model://")):
             for above in (here, *here.parents[:UPWARDS]):
@@ -101,12 +109,13 @@ class _Files:
                 folders[:] = sorted(f for f in folders if not f.startswith("."))
                 for n in sorted(names):
                     p = Path(folder) / n
-                    key = tuple(_plain(x) for x in p.relative_to(top).parts)
+                    key = tuple((unquote(x) if self.root else x).lower()
+                                for x in p.relative_to(top).parts)
                     self._index.setdefault(key[-1], []).append((key, p))
                 seen += len(names)
                 if seen > MAX_LISTED:
                     break
-        wanted = tuple(_plain(p) for p in parts)
+        wanted = tuple(p.lower() for p in parts)
         best: list[Path] = []
         length = 0
         for key, path in self._index.get(wanted[-1], []) if wanted else []:
@@ -119,7 +128,7 @@ class _Files:
                 best.append(path)
         if len(best) > 1 and len({p.read_bytes() for p in best}) > 1:
             raise ImportFailure(
-                f"{self.main.name} names {'/'.join(parts)}, and there are {len(best)} different "
+                f"{self.name} names {'/'.join(parts)}, and there are {len(best)} different "
                 f"files of that name. Import the folder of the model instead of single files.")
         return self._allowed(best[0]) if best else None
 
@@ -146,34 +155,27 @@ def _suffix(name: str) -> str:
     return PurePosixPath(name.replace("\\", "/")).suffix.lower()
 
 
-def _plain(name: str) -> str:
-    try:
-        return safe_name(name).lower()
-    except ImportFailure:
-        return name.lower()
-
-
 def _parse(path: Path) -> ET.Element:
     try:
         root = ET.fromstring(path.read_bytes())
     except ET.ParseError as exc:
-        raise ImportFailure(f"{path.name} is not valid XML: {exc}") from exc
+        raise ImportFailure(f"{unquote(path.name)} is not valid XML: {exc}") from exc
     if any("xacro" in e.tag for e in root.iter() if isinstance(e.tag, str)):
-        raise ImportFailure(f"{path.name} is a xacro template, not a finished URDF. Expand it "
-                            "first: xacro robot.urdf.xacro > robot.urdf")
+        raise ImportFailure(f"{unquote(path.name)} is a xacro template, not a finished URDF. "
+                            "Expand it first: xacro robot.urdf.xacro > robot.urdf")
     return root
 
 
 def _includes(files: _Files, element: ET.Element, found: dict[str, bytes], depth: int = 0) -> None:
     if depth > 20:
-        raise ImportFailure(f"{files.main.name} includes itself")
+        raise ImportFailure(f"{files.name} includes itself")
     for inc in element.iter("include"):
         name = inc.get("file", "")
         if name in found:
             continue
         path = files.find(name)
         if path is None:
-            raise ImportFailure(f"{files.main.name} includes {name!r}, which was not found. Import "
+            raise ImportFailure(f"{files.name} includes {name!r}, which was not found. Import "
                                 "the whole folder of the model.")
         found[name] = path.read_bytes()
         _includes(files, _parse(path), found, depth + 1)
@@ -229,21 +231,24 @@ def _compile(files: _Files, text: str, includes: dict[str, bytes], renamed: dict
     try:
         spec = mujoco.MjSpec.from_string(text, include=includes)
         folder, assets = spec.meshdir or "", {}
-        for i, mesh in enumerate(list(spec.meshes)):
+        for mesh in list(spec.meshes):
             if not mesh.file:
                 continue  # vertices or a primitive given in the model file itself
             file = renamed.get(mesh.file, mesh.file)
             path = files.mesh(file, folder)
+            # shapes refer to a mesh without a name by the file name in the model file
+            mesh.name = mesh.name or PurePosixPath(*_parts(mesh.file)).stem
             if path is not None:
-                mesh.name = mesh.name or path.stem
-                key = f"{i}{path.suffix.lower()}"
-                assets[key], mesh.file = _mesh_bytes(path), key
+                content = _mesh_bytes(path)
+                # MuJoCo caches meshes under their name for the whole process: the name has to
+                # belong to this content, or the next robot gets the meshes of this one
+                key = hashlib.sha256(content).hexdigest()[:32] + _suffix(file)
+                assets[key], mesh.file = content, key
                 continue
-            name = mesh.name or Path(*_parts(mesh.file)).stem
-            for geom in [g for g in spec.geoms if g.meshname == name]:
+            for geom in [g for g in spec.geoms if g.meshname == mesh.name]:
                 if _carries_mass(spec, geom):
                     raise ImportFailure(
-                        f"{files.main.name}: the mass of {geom.parent.name or 'a body'!r} follows "
+                        f"{files.name}: the mass of {geom.parent.name or 'a body'!r} follows "
                         f"from the mesh {file!r}, which was not found or cannot be read (STL, OBJ "
                         "and MSH can). Import the whole folder of the model, or state an "
                         "<inertial> for that body.")
@@ -257,7 +262,7 @@ def _compile(files: _Files, text: str, includes: dict[str, bytes], renamed: dict
         spec.compiler.saveinertial = True
         return spec, spec.compile(), left_out, floating, named
     except (ValueError, mujoco.FatalError) as exc:
-        raise ImportFailure(f"MuJoCo could not compile {files.main.name}: {exc}") from exc
+        raise ImportFailure(f"MuJoCo could not compile {files.name}: {exc}") from exc
 
 
 def fix_floating(spec: Any) -> list[str]:
@@ -304,6 +309,36 @@ def _drop_pictures(spec: Any) -> None:
             spec.delete(item)
 
 
+def _without_frames(root: ET.Element, model: mujoco.MjModel) -> None:
+    """Takes the contents of every <frame> out of it. The compiled poses that are written for bodies
+    and joints include the frame; sites and shapes get theirs here."""
+    poses = {"site": (model.nsite, mujoco.mjtObj.mjOBJ_SITE, model.site_pos, model.site_quat),
+             "geom": (model.ngeom, mujoco.mjtObj.mjOBJ_GEOM, model.geom_pos, model.geom_quat)}
+    while any(True for _ in root.iter("frame")):
+        for parent in list(root.iter()):
+            for at, frame in reversed([(i, e) for i, e in enumerate(parent) if e.tag == "frame"]):
+                parent.remove(frame)
+                inside = []
+                for child in frame:
+                    if style := frame.get("childclass"):
+                        key = "childclass" if child.tag in ("body", "frame") else "class"
+                        child.attrib.setdefault(key, style)
+                    if child.tag in poses:
+                        count, kind, pos, quat = poses[child.tag]
+                        i = mujoco.mj_name2id(model, kind, child.get("name", ""))
+                        if not 0 <= i < count:
+                            continue  # nothing can refer to it
+                        for other in ("axisangle", "euler", "xyaxes", "zaxis", "fromto"):
+                            child.attrib.pop(other, None)
+                        child.set("pos", _numbers(pos[i]))
+                        child.set("quat", _numbers(quat[i]))
+                    elif child.tag not in ("body", "joint", "freejoint", "frame"):
+                        continue  # cameras and lights
+                    inside.append(child)
+                for child in reversed(inside):
+                    parent.insert(at, child)
+
+
 def _numbers(values: Any) -> str:
     return " ".join(repr(float(v)) for v in np.atleast_1d(values))
 
@@ -320,6 +355,7 @@ def _self_contained(spec: Any, model: mujoco.MjModel) -> str:
         for geom in parent.findall("geom"):
             if geom.get("mesh") or geom.get("type") in ("mesh", "hfield", "sdf"):
                 parent.remove(geom)
+    _without_frames(root, model)
     compiler = root.find("compiler")
     if compiler is None:
         compiler = ET.SubElement(root, "compiler")
@@ -423,7 +459,7 @@ def assemble(main: Path, root: Path | None = None) -> Assembled:
     files = _Files(main, root)
     tree = _parse(main)
     urdf = tree.tag == "robot"
-    name = tree.get("name" if urdf else "model") if main.stem.lower() in VAGUE else None
+    name = tree.get("name" if urdf else "model") if Path(files.name).stem.lower() in VAGUE else None
     includes: dict[str, bytes] = {}
     renamed: dict[str, str] = {}
     if urdf:
@@ -462,11 +498,11 @@ def assemble(main: Path, root: Path | None = None) -> Assembled:
     try:
         written = mujoco.MjModel.from_xml_string(out)
     except ValueError as exc:
-        raise ImportFailure(f"{main.name}: the copy without meshes does not compile: "
+        raise ImportFailure(f"{files.name}: the copy without meshes does not compile: "
                             f"{exc}") from exc
     wrong = differences(dynamics, written)
     if wrong:
-        raise ImportFailure(f"{main.name}: the copy without meshes differs from the original in "
+        raise ImportFailure(f"{files.name}: the copy without meshes differs from the original in "
                             f"{', '.join(wrong)}")
     return Assembled(drawing, dynamics, out, files.used, warnings, limits, name, urdf)
 

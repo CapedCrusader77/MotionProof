@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../lib/api";
@@ -157,6 +157,7 @@ export function TolerancesScreen() {
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<Tolerance | null>(null);
   const [isNew, setIsNew] = useState(false);
+  const made = useRef<string | null>(null);  // a new tolerance that is stored although saving it all failed
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [geo, setGeo] = useState<GeometryParameter | "">("");
@@ -178,7 +179,12 @@ export function TolerancesScreen() {
     if (!draft) return;
     setBusy(true);
     try {
-      if (isNew) await api.createTolerance(modelId, draft); else await api.updateTolerance(modelId, draft);
+      if (isNew && made.current !== draft.id) {
+        // a first try may have stored it, under another id, before its effects were refused
+        if (made.current) { await api.deleteTolerance(modelId, made.current); made.current = null; }
+        await api.createTolerance(modelId, draft);
+        made.current = draft.id;
+      } else await api.updateTolerance(modelId, draft);
       const now = (await api.model(modelId)).spec; // the screen may lag behind the last save
       const feature = model.data?.spec.features.find((f) => f.id === draft.feature);
       const before: GeometryEffect[] = now.geometry_effects;
@@ -192,7 +198,7 @@ export function TolerancesScreen() {
         ...(JSON.stringify(acts) !== JSON.stringify(effects.filter((e) => e.tolerance === draft.id)) ? { effects: acting } : {}) };
       if (Object.keys(changed).length) await api.configureMechanics({ model_id: modelId, ...changed });
       notify("ok", `Tolerance ${draft.id} saved. Existing experiments keep their own snapshot.`);
-      setIsNew(false); setSelected(draft.id); list.reload(); model.reload();
+      made.current = null; setIsNew(false); setSelected(draft.id); list.reload(); model.reload();
     } catch (e) { notify("error", (e as Error).message); } finally { setBusy(false); }
   };
   const remove = async () => {
@@ -202,7 +208,7 @@ export function TolerancesScreen() {
   };
   const create = () => {
     const comp = model.data?.components[0]?.id ?? "";
-    setIsNew(true); setSelected(null); setGeo(""); setActs([]);
+    made.current = null; setIsNew(true); setSelected(null); setGeo(""); setActs([]);
     // a blank entry: every value must be supplied by the engineer, nothing is pre-filled as if specified
     setDraft({ id: "", component: comp, feature: null, parameter: "", characteristic: "diameter", category: "dimensional", nominal: NaN, upper: NaN, lower: NaN,
       unit: "mm", datum: null, zone_group: null, distribution: { type: "uniform", low: NaN, high: NaN }, correlation_group: null, source: "", confidence: "estimated",
