@@ -76,6 +76,11 @@ export default function App() {
       if (s.experimentId && !project.data.experiments.some((e) => e.id === s.experimentId)) s.setExperiment(null);
     }
   }, [project.data, project.error]); // eslint-disable-line react-hooks/exhaustive-deps
+  // an experiment belongs to one model: opening another model leaves it behind
+  useEffect(() => {
+    const exp = project.data?.experiments.find((e) => e.id === s.experimentId);
+    if (exp && s.modelId && exp.model_id !== s.modelId) s.setExperiment(null);
+  }, [project.data, s.modelId]); // eslint-disable-line react-hooks/exhaustive-deps
   const model = project.data?.models.find((m) => m.id === s.modelId);
   const experiment = project.data?.experiments.find((e) => e.id === s.experimentId);
   const has: Record<Exclude<Need, null>, boolean> = { project: !!s.projectId, model: !!s.modelId, experiment: !!s.experimentId };

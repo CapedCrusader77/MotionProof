@@ -7,6 +7,7 @@ import { useApp } from "../stores/app";
 import type { Component, Dict, Feature, ModelDetail, Readiness } from "../lib/types";
 import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, fmt } from "../components/ui";
 import { Viewer, type Marker } from "../components/Viewer";
+import { unitsOf } from "../lib/joints";
 
 const FORMATS = [".step", ".stp", ".stl", ".obj", ".urdf", ".xml"];
 const FEATURE_TYPES = ["shaft", "bore", "bearing_seat", "mounting_hole", "datum_plane", "datum_axis", "mating_face", "joint_interface", "gear_interface"];
@@ -40,8 +41,8 @@ export function ImportScreen() {
   const isMesh = ext === ".stl" || ext === ".obj";
   const supported = !primary || FORMATS.includes(ext);
   const pick = (list: FileList | null) => { if (list && list.length) { setFiles(Array.from(list)); setError(null); setResult(null); setStage("idle"); } };
-  const example = async () => {
-    try { setFiles([await api.exampleStep()]); setError(null); setResult(null); setStage("idle"); }
+  const example = async (name: "hinge" | "slide") => {
+    try { setFiles([await api.exampleStep(name)]); setError(null); setResult(null); setStage("idle"); }
     catch (e) { setError((e as Error).message); }
   };
   const upload = async () => {
@@ -68,7 +69,7 @@ export function ImportScreen() {
               <div className="small">For URDF or MJCF, select the model file first together with its mesh files.</div>
               <input ref={input} type="file" multiple hidden accept={FORMATS.join(",")} onChange={(e) => pick(e.target.files)} />
             </div>
-            {!primary && <p className="small muted">No file at hand? <button className="btn ghost small" onClick={() => void example()}>Use the example hinge</button> A synthetic STEP assembly of three parts, to try the whole path from CAD to motion.</p>}
+            {!primary && <p className="small muted">No file at hand? <button className="btn ghost small" onClick={() => void example("hinge")}>Use the example hinge</button><button className="btn ghost small" onClick={() => void example("slide")}>Use the example linear axis</button> Synthetic STEP assemblies of three parts each, to try the whole path from CAD to motion.</p>}
             {primary && (
               <div className="col" style={{ marginTop: 10 }}>
                 <dl className="kv"><dt>File</dt><dd>{primary.name}</dd><dt>Size</dt><dd>{(primary.size / 1024).toFixed(1)} kB</dd>
@@ -173,14 +174,16 @@ export function WorkbenchScreen() {
               {joints.map((j) => {
                 // a drive's end stops narrow the travel shown on the slider
                 const stops = m.spec.drives[j.name]?.limits ?? null;
-                const lo = stops ? stops[0] : j.range ? j.range[0] : -3.14;
-                const hi = stops ? stops[1] : j.range ? j.range[1] : 3.14;
+                const slides = j.type === "prismatic";
+                const [k, u] = unitsOf(slides).position;
+                const lo = stops ? stops[0] : j.range ? j.range[0] : slides ? -0.2 : -3.14;
+                const hi = stops ? stops[1] : j.range ? j.range[1] : slides ? 0.2 : 3.14;
                 return (
                 <div key={j.name} style={{ padding: "4px 10px" }}>
                   <div className="row center" style={{ gap: 6 }}><span className="grow">{j.name}</span>{j.driven && <Badge kind="info">driven</Badge>}
-                    {stops && <Badge kind="plain" title={`End stops ${fmt((stops[0] * 180) / Math.PI, 3)}° to ${fmt((stops[1] * 180) / Math.PI, 3)}°`}>end stops</Badge>}
-                    <span className="mono faint">{fmt(((q[j.name] ?? m.spec.held_joints[j.name] ?? 0) * 180) / Math.PI, 3)}°</span></div>
-                  <input type="range" style={{ width: "100%" }} aria-label={`${j.name} angle`} min={lo} max={hi} step={0.01}
+                    {stops && <Badge kind="plain" title={`End stops ${fmt(stops[0] * k, 3)} to ${fmt(stops[1] * k, 3)} ${u}`}>end stops</Badge>}
+                    <span className="mono faint">{fmt((q[j.name] ?? m.spec.held_joints[j.name] ?? 0) * k, 3)}{slides ? " " : ""}{u}</span></div>
+                  <input type="range" style={{ width: "100%" }} aria-label={`${j.name} ${slides ? "position" : "angle"}`} min={lo} max={hi} step={slides ? (hi - lo) / 200 : 0.01}
                     value={q[j.name] ?? m.spec.held_joints[j.name] ?? 0} onChange={(e) => setQ({ ...q, [j.name]: Number(e.target.value) })} />
                 </div>); })}
             </Panel>

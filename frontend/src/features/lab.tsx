@@ -5,10 +5,12 @@ import { useAsync } from "../hooks/useAsync";
 import { useArtifactJob } from "../hooks/useArtifactJob";
 import { useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
-import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Spinner, Stat, Tabs, fmt, metricFmt, metricLabel, pct, signed } from "../components/ui";
+import { Alert, Badge, Empty, Field, Load, MetricNum, NeedSelection, Num, Panel, Spinner, Stat, Tabs, fmt, metricFmt, metricLabel, metricUnit, pct, signed } from "../components/ui";
 import { Histogram, Lines, Points } from "../components/charts";
-import { TASK_METRICS, TaskEditor, defaultTask } from "../components/TaskEditor";
-import type { Task, Tolerance } from "../lib/types";
+import { TaskEditor, taskMetrics } from "../components/TaskEditor";
+import { useTask } from "../hooks/useTask";
+import { drivenJoints } from "../lib/joints";
+import type { Tolerance } from "../lib/types";
 
 function History({ kind, modelId, onPick, current }: { kind: string; modelId: string; onPick: (id: string) => void; current: string | null }) {
   const list = useAsync(() => adv.artifacts(kind, undefined, modelId), [kind, modelId, current]);
@@ -138,14 +140,17 @@ export function HardwareScreen() {
   const { modelId, go } = useApp();
   const model = useModel();
   const devices = useAsync(() => adv.devices(), []);
-  const driven = Object.keys(model.data?.spec.drives ?? {});
+  // the rig protocol carries encoder angles: joints that slide are measured with other equipment
+  const joints = drivenJoints(model.data);
+  const driven = joints.filter((j) => !j.slides).map((j) => j.name);
   const [device, setDevice] = useState("simulated");
   const [test, setTest] = useState({ joint: "", kind: "reversal", centre: 1.5708, excursion: 0.15, move_time: 1.0, settle: 0.5, cycles: 1, load_mass: 0 });
   const [limits, setLimits] = useState({ travel_min: 1.2, travel_max: 1.95, max_speed: 0.8, max_duration: 20, watchdog_ms: 200, max_lost_packets: 20 });
   const [truth, setTruth] = useState(0.009);
   const [confirm, setConfirm] = useState(false);
   const job = useArtifactJob("session");
-  useEffect(() => { if (driven.length && !test.joint) setTest((t) => ({ ...t, joint: driven[0] })); }, [driven, test.joint]);
+  const known = driven.includes(test.joint);
+  useEffect(() => { if (!known && (driven[0] ?? "") !== test.joint) setTest((t) => ({ ...t, joint: driven[0] ?? "" })); }, [known, driven, test.joint]);
   if (!modelId) return needModel(go);
   const simulated = device === "simulated";
   const peak = 1.875 * test.excursion / test.move_time;
@@ -161,6 +166,7 @@ export function HardwareScreen() {
         {simulated ? <Badge kind="warn">SIMULATED DEVICE mode</Badge> : <Badge kind="bad">physical device</Badge>}</div>
       <Alert kind="warn"><b>Software limits are not a safety system.</b> They do not replace a wired emergency-stop circuit, mechanical travel stops or an electrical assessment of the rig.
         Nothing moves until you tick the confirmation for that one run.</Alert>
+      {joints.some((j) => j.slides) && <Alert kind="info">The rig measures angles. {joints.filter((j) => j.slides).map((j) => j.name).join(", ")} slides: record it with your own equipment and use Calibration.</Alert>}
       <div className="split two" style={{ gridTemplateColumns: "360px minmax(0, 1fr)" }}>
         <div className="col">
           <Panel title="Device"><Load state={devices}>{(list) => (
@@ -234,7 +240,7 @@ export function ChallengeScreen() {
   const model = useModel();
   const driven = Object.keys(model.data?.spec.drives ?? {});
   const [step, setStep] = useState(0);
-  const [task, setTask] = useState<Task | null>(null);
+  const { joints, task, setTask } = useTask(model.data);
   const [cons, setCons] = useState<{ name: string; metric: string; op: "<=" | ">="; limit: number }[]>([]);
   const [vars, setVars] = useState<{ tolerance: string; kind: "scale" | "shift"; lower: number; upper: number }[]>([]);
   const [costs, setCosts] = useState<Record<string, number>>({});
@@ -244,7 +250,6 @@ export function ChallengeScreen() {
   const [payload, setPayload] = useState<[number, number] | null>(null);
   const job = useArtifactJob("challenge");
   const comp = useAsync(job.artifactId ? () => adv.artifact(job.artifactId as string, "comparison") : null, [job.artifactId]);
-  useEffect(() => { if (driven.length && !task) setTask(defaultTask("reversal", driven[0])); }, [driven, task]);
   if (!modelId) return needModel(go);
   const tols = (model.data?.spec.tolerances ?? []).filter((t) => ["uniform", "normal", "truncated_normal"].includes(t.distribution.type));
   const priced = vars.some((v) => v.kind === "scale" && Number.isFinite(costs[v.tolerance]));
@@ -257,7 +262,7 @@ export function ChallengeScreen() {
     variables: vars, experiment: { name: "challenge task", task, constraints: cons, operating: payload ? { payload_mass: { type: "uniform", low: payload[0], high: payload[1] } } : {} } };
   const run = () => { if (config) { job.start(() => adv.challenge(modelId, config)); setStep(6); } };
   const r = job.result;
-  const metrics = task ? TASK_METRICS[task.type].concat(["min_mesh_backlash_mm", "torque_utilisation_peak"]) : [];
+  const metrics = task ? taskMetrics(task, joints).concat(["min_mesh_backlash_mm", "torque_utilisation_peak"]) : [];
   return (
     <div className="page">
       <div className="page-head"><h1>MotionProof Engineering Challenge</h1><span className="sub">least expensive tolerance specification that meets the requirements</span></div>
@@ -266,14 +271,14 @@ export function ChallengeScreen() {
         {step < 5 ? <button className="btn primary" onClick={() => setStep(step + 1)}>Next</button> : <button className="btn primary" disabled={problems.length > 0 || job.busy} onClick={run}><Play />Run optimisation</button>}</div> : undefined}>
         {step === 0 && <div className="col"><dl className="kv"><dt>Model</dt><dd>{model.data?.name}</dd><dt>Fingerprint</dt><dd>{model.data?.fingerprint}</dd><dt>Driven joints</dt><dd>{driven.join(", ") || "none"}</dd>
           <dt>Tolerances that can vary</dt><dd>{tols.length}</dd></dl>{model.data?.spec.synthetic && <Alert kind="warn">Synthetic reference design: requirements and results are illustrative.</Alert>}
-          {task && <TaskEditor task={task} joints={driven} onChange={setTask} />}
+          {task && <TaskEditor task={task} joints={joints} onChange={setTask} />}
           <label className="check"><input type="checkbox" checked={!!payload} onChange={(e) => setPayload(e.target.checked ? [0, 0.5] : null)} />Vary payload (uniform)</label>
           {payload && <div className="form"><Field label="Low (kg)"><Num value={payload[0]} min={0} onChange={(v) => setPayload([v, payload[1]])} /></Field><Field label="High (kg)"><Num value={payload[1]} min={0} onChange={(v) => setPayload([payload[0], v])} /></Field></div>}</div>}
         {step === 1 && <div className="col"><p className="muted">Requirements are your values; none is suggested. A scenario passes only if it meets all of them.</p>
           <select style={{ width: 260 }} value="" onChange={(e) => e.target.value && setCons([...cons, { name: e.target.value, metric: e.target.value, op: e.target.value.startsWith("min_") ? ">=" : "<=", limit: NaN }])} aria-label="Add requirement">
             <option value="">Add requirement…</option>{metrics.filter((m) => !cons.some((c) => c.metric === m)).map((m) => <option key={m} value={m}>{metricLabel(m)}</option>)}</select>
           <table className="grid"><tbody>{cons.map((c, i) => <tr key={c.metric}><td>{metricLabel(c.metric)}</td><td style={{ width: 70 }}>{c.op}</td>
-            <td style={{ width: 160 }}><Num value={c.limit} onChange={(v) => setCons(cons.map((x, j) => (j === i ? { ...x, limit: v } : x)))} ariaLabel="Limit (SI)" /></td><td className="muted">SI units</td>
+            <td style={{ width: 160 }}><MetricNum metric={c.metric} value={c.limit} onChange={(v) => setCons(cons.map((x, j) => (j === i ? { ...x, limit: v } : x)))} ariaLabel="Limit" /></td><td className="muted">{metricUnit(c.metric)[1]}</td>
             <td><button className="btn ghost small" onClick={() => setCons(cons.filter((_, j) => j !== i))} aria-label="Remove"><Trash2 /></button></td></tr>)}</tbody></table></div>}
         {step === 2 && <div className="col"><p className="muted">Scale multiplies a tolerance's width and spread (below 1 tightens). Shift moves its centre, for example a backlash target.</p>
           <select style={{ width: 260 }} value="" onChange={(e) => e.target.value && setVars([...vars, { tolerance: e.target.value, kind: "scale", lower: 0.5, upper: 1.5 }])} aria-label="Add variable">

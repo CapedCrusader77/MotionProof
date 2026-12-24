@@ -191,7 +191,8 @@ def _import_mujoco(src: Path, out: Path, fmt: str) -> dict[str, Any]:
             f"MuJoCo could not compile {src.name}: {exc}. Mesh files referenced by the model "
             "must be uploaded next to it.") from exc
     components, warnings = [], []
-    for body in range(1, model.nbody):
+    # body 0 is the world: the frame of the machine, and for a URDF its base link
+    for body in range(model.nbody):
         name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, body) or f"body_{body}"
         parts = []
         for gid in range(model.ngeom):
@@ -209,8 +210,15 @@ def _import_mujoco(src: Path, out: Path, fmt: str) -> dict[str, Any]:
             merged: Any = trimesh.util.concatenate(parts)
             merged.apply_scale(1000.0)  # viewer meshes are stored in millimetres
             merged.export(str(out / mesh_file))
+        elif body == 0:
+            continue  # nothing fixed is drawn
         else:
             warnings.append(f"body {name!r} has no exportable geometry (it will not be drawn)")
+        if body == 0:
+            components.append({"id": name, "name": "fixed parts", "body": name, "group": "fixed",
+                               "mesh": mesh_file, "mesh_units": "mm", "valid": True,
+                               "body_frame": True, "source": f"fixed geometry in {src.name}"})
+            continue
         components.append({"id": name, "name": name, "body": name, "group": "body",
                            "mesh": mesh_file, "mesh_units": "mm", "valid": True,
                            "mass_kg": float(model.body_mass[body]),

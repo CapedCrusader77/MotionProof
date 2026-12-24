@@ -6,11 +6,12 @@ import { useAsync } from "../hooks/useAsync";
 import { useArtifactJob } from "../hooks/useArtifactJob";
 import { useExperiment, useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
-import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Spinner, Stat, Tabs, fmt, metricFmt, metricLabel, metricUnit, pct, signed } from "../components/ui";
+import { Alert, Badge, Empty, Field, Load, MetricNum, NeedSelection, Num, Panel, Spinner, Stat, Tabs, fmt, metricFmt, metricLabel, metricUnit, pct, signed } from "../components/ui";
 import { Lines, Points } from "../components/charts";
-import { TASK_METRICS, TaskEditor, defaultTask } from "../components/TaskEditor";
+import { TaskEditor, taskMetrics } from "../components/TaskEditor";
+import { useTask } from "../hooks/useTask";
+import { jointOf, unitsOf } from "../lib/joints";
 import { TraceCharts } from "./mechanics";
-import type { Task } from "../lib/types";
 
 function History({ kind, modelId, onPick, current }: { kind: string; modelId: string; onPick: (id: string) => void; current: string | null }) {
   const list = useAsync(() => adv.artifacts(kind, undefined, modelId), [kind, modelId, current]);
@@ -29,34 +30,34 @@ const needModel = (go: (r: "projects") => void) => <NeedSelection what="model" a
 export function AdaptiveScreen() {
   const { modelId, go } = useApp();
   const model = useModel();
-  const driven = Object.keys(model.data?.spec.drives ?? {});
-  const [task, setTask] = useState<Task | null>(null);
+  const { joints, task, setTask } = useTask(model.data);
   const [metric, setMetric] = useState("");
   const [op, setOp] = useState<"<=" | ">=">("<=");
   const [limit, setLimit] = useState(NaN);
   const [cfg, setCfg] = useState({ initial: 30, budget: 120, population: 5000, seed: 0 });
   const [payload, setPayload] = useState<[number, number] | null>(null);
   const job = useArtifactJob("adaptive");
-  useEffect(() => { if (driven.length && !task) setTask(defaultTask("reversal", driven[0])); }, [driven, task]);
-  useEffect(() => { if (task) setMetric(TASK_METRICS[task.type][0]); }, [task?.type]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (task) setMetric(taskMetrics(task, joints)[0]); }, [task?.type]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!modelId) return needModel(go);
   const run = () => task && job.start(() => adv.adaptive({ model_id: modelId, ...cfg, config: {
     name: `adaptive ${metric}`, task, constraints: [{ name: metric, metric, op, limit }],
     operating: payload ? { payload_mass: { type: "uniform", low: payload[0], high: payload[1] } } : {} } }));
   const r = job.result;
   const live = job.job?.progress as AnyJson | undefined;
+  const varies = !!task && (model.data?.spec.tolerances.length ?? 0) > 0;
   return (
     <div className="page">
       <div className="page-head"><h1>Adaptive experiment</h1><span className="sub">simulations spent near the pass/fail boundary</span></div>
       <Alert kind="info">A Gaussian-process surrogate chooses which scenario to simulate next. It never replaces the simulation: simulated results and surrogate predictions are reported separately.</Alert>
       <div className="split two" style={{ gridTemplateColumns: "360px minmax(0, 1fr)" }}>
         <div className="col">
-          <Panel title="Configuration" actions={<button className="btn primary small" disabled={!task || !Number.isFinite(limit) || job.busy} onClick={run}><Play />Run</button>}>
-            {task && <TaskEditor task={task} joints={driven} onChange={setTask} />}
+          <Panel title="Configuration" actions={<button className="btn primary small" disabled={!task || !varies || !Number.isFinite(limit) || job.busy} onClick={run}><Play />Run</button>}>
+            {model.data && !varies && <Alert kind="warn">{task ? "This model has no tolerances, so nothing varies between scenarios. Define them in Manufacturing first." : "This model has no driven joint. Add a drive under Mechanical model first."}</Alert>}
+            {task && <TaskEditor task={task} joints={joints} onChange={setTask} />}
             <div className="form" style={{ marginTop: 8 }}>
-              <Field label="Limit-state metric" wide><select value={metric} onChange={(e) => setMetric(e.target.value)}>{(task ? TASK_METRICS[task.type] : []).concat("min_mesh_backlash_mm").map((m) => <option key={m} value={m}>{metricLabel(m)}</option>)}</select></Field>
+              <Field label="Limit-state metric" wide><select value={metric} onChange={(e) => setMetric(e.target.value)}>{(task ? taskMetrics(task, joints) : []).concat("min_mesh_backlash_mm").map((m) => <option key={m} value={m}>{metricLabel(m)}</option>)}</select></Field>
               <Field label="Operator"><select value={op} onChange={(e) => setOp(e.target.value as "<=" | ">=")}><option>{"<="}</option><option>{">="}</option></select></Field>
-              <Field label="Limit (SI)"><Num value={limit} onChange={setLimit} /></Field>
+              <Field label={`Limit${metricUnit(metric)[1] ? ` (${metricUnit(metric)[1]})` : ""}`}><MetricNum metric={metric} value={limit} onChange={setLimit} /></Field>
               <Field label="Initial simulations"><Num value={cfg.initial} min={4} step={1} onChange={(v) => setCfg({ ...cfg, initial: v })} /></Field>
               <Field label="Simulation budget"><Num value={cfg.budget} min={4} step={1} onChange={(v) => setCfg({ ...cfg, budget: v })} /></Field>
               <Field label="Population"><Num value={cfg.population} min={100} step={1} onChange={(v) => setCfg({ ...cfg, population: v })} /></Field>
@@ -113,7 +114,9 @@ export function WorkspaceScreen() {
   const [metricKey, setMetricKey] = useState("error_rms");
   const [cell, setCell] = useState<AnyJson | null>(null);
   const job = useArtifactJob("workspace");
-  useEffect(() => { if (joints.length && !Object.keys(grid).length) setGrid(Object.fromEntries(joints.map((j, i) => [j, i === 0 ? "-1.2, -0.6, 0, 0.6, 1.2" : "0, 0.8, 1.6"]))); }, [joints, grid]);
+  useEffect(() => { if (joints.length && !Object.keys(grid).length) setGrid(Object.fromEntries(joints.map((j, i) => { const { range, slides } = jointOf(model.data, j); const n = i === 0 ? 5 : 3;
+    const [lo, hi] = range ?? (slides ? [0, 0.2] : i === 0 ? [-1.2, 1.2] : [0, 1.6]);
+    return [j, Array.from({ length: n }, (_, k) => Number((lo + ((hi - lo) * k) / (n - 1)).toFixed(4))).join(", ")]; }))); }, [joints, grid]);
   if (!modelId) return needModel(go);
   const parsed: Record<string, number[]> = {};
   for (const [k, v] of Object.entries(grid)) {
@@ -135,7 +138,7 @@ export function WorkspaceScreen() {
         <div className="col">
           <Panel title="Map" actions={<button className="btn primary small" disabled={job.busy || size === 0 || size > 400} onClick={run}><Play />Compute</button>}>
             <div className="form">
-              {joints.map((j) => <Field key={j} label={`${j} angles (rad)`} wide><input className="input mono" value={grid[j] ?? ""} onChange={(e) => setGrid({ ...grid, [j]: e.target.value })} /></Field>)}
+              {joints.map((j) => <Field key={j} label={jointOf(model.data, j).slides ? `${j} positions (m)` : `${j} angles (rad)`} wide><input className="input mono" value={grid[j] ?? ""} onChange={(e) => setGrid({ ...grid, [j]: e.target.value })} /></Field>)}
               <Field label="Configuration"><select value={source} onChange={(e) => setSource(e.target.value)}><option value="nominal">nominal design</option><option value="virtual">virtual manufactured</option><option value="as_built">measured as-built</option></select></Field>
               <Field label="Variants"><Num value={samples} min={1} max={2000} step={1} onChange={setSamples} /></Field>
               <Field label="Position tolerance (m)"><Num value={tol} min={0} onChange={setTol} /></Field>
@@ -165,7 +168,7 @@ export function WorkspaceScreen() {
             </Panel>
             <div className="grid2">
               <Panel title="Selected pose">{!cell ? <Empty title="Click a pose on the map" /> : (
-                <dl className="kv">{Object.entries(cell.pose as Record<string, number>).map(([k, v]) => <><dt key={k}>{k}</dt><dd key={`${k}v`}>{fmt(v)} rad</dd></>)}
+                <dl className="kv">{Object.entries(cell.pose as Record<string, number>).map(([k, v]) => <><dt key={k}>{k}</dt><dd key={`${k}v`}>{fmt(v)} {unitsOf(jointOf(model.data, k).slides).si}</dd></>)}
                   <dt>Reachable</dt><dd>{String(cell.reachable)}</dd>{cell.reachable && <><dt>Samples</dt><dd>{cell.samples}</dd><dt>Mean error</dt><dd>{fmt(cell.error_mean * 1000)} mm</dd>
                   <dt>RMS / max</dt><dd>{fmt(cell.error_rms * 1000)} / {fmt(cell.error_max * 1000)} mm</dd>
                   {cell.within_tolerance !== undefined && <><dt>Within tolerance</dt><dd>{pct(cell.within_tolerance)}{cell.interval ? ` (${pct(cell.interval[0])}–${pct(cell.interval[1])})` : " (no interval)"}</dd></>}
@@ -224,10 +227,10 @@ export function DegradationScreen() {
           <Panel title="Projection" actions={<button className="btn primary small" disabled={!ok || job.busy} onClick={run}><Play />Project</button>}>
             <div className="form">
               <Field label="Cycles" wide><input className="input mono" value={cycles} onChange={(e) => setCycles(e.target.value)} /></Field>
-              <Field label={`${joint ?? "joint"} pose (rad)`}><Num value={pose} onChange={setPose} /></Field>
+              <Field label={`${joint ?? "joint"} pose (${unitsOf(jointOf(model.data, joint ?? "").slides).si})`}><Num value={pose} onChange={setPose} /></Field>
               <Field label="Payload (kg)"><Num value={payload} min={0} onChange={setPayload} /></Field>
-              <Field label="Requirement"><select value={cons.metric} onChange={(e) => setCons({ ...cons, metric: e.target.value })}>{["ee_error_final", "angle_error_final", "torque_utilisation_peak"].map((m) => <option key={m} value={m}>{metricLabel(m)}</option>)}</select></Field>
-              <Field label="≤ limit (SI)"><Num value={cons.limit} onChange={(v) => setCons({ ...cons, limit: v })} /></Field>
+              <Field label="Requirement"><select value={cons.metric} onChange={(e) => setCons({ ...cons, metric: e.target.value })}>{["ee_error_final", jointOf(model.data, joint ?? "").slides ? "travel_error_final" : "angle_error_final", "torque_utilisation_peak"].map((m) => <option key={m} value={m}>{metricLabel(m)}</option>)}</select></Field>
+              <Field label={`≤ limit${metricUnit(cons.metric)[1] ? ` (${metricUnit(cons.metric)[1]})` : ""}`}><MetricNum metric={cons.metric} value={cons.limit} onChange={(v) => setCons({ ...cons, limit: v })} /></Field>
               <Field label="Inspect every (cycles)" wide><Num value={inspect} min={0} onChange={setInspect} /></Field>
             </div>{job.busy && <Spinner label="Projecting" />}
           </Panel>
@@ -270,7 +273,7 @@ export function FidelityScreen() {
   return (
     <div className="page">
       <div className="page-head"><h1>Multi-fidelity comparison</h1><span className="sub">{model.data?.name}</span><span className="spacer" />
-        <Field label={`${driven[0] ?? "joint"} pose (rad)`}><div style={{ width: 100 }}><Num value={pose} onChange={setPose} /></div></Field>
+        <Field label={`${driven[0] ?? "joint"} pose (${unitsOf(jointOf(model.data, driven[0] ?? "").slides).si})`}><div style={{ width: 100 }}><Num value={pose} onChange={setPose} /></div></Field>
         <Field label="Variants"><div style={{ width: 90 }}><Num value={samples} min={1} max={500} step={1} onChange={setSamples} /></div></Field>
         <button className="btn primary" disabled={!driven.length || job.busy} onClick={() => job.start(() => adv.fidelity({ model_id: modelId, pose: { [driven[0]]: pose }, samples }))}><Play />Compare L1 and L2</button></div>
       <div className="grid4">
@@ -328,7 +331,7 @@ export function InvestigationScreen() {
                   <td className="num">{c.association ? fmt(c.association.p_value, 2) : "-"}</td></tr>)}</tbody></table>
               <p className="small faint" style={{ padding: 8 }}>Local effect: first-order change of {metricLabel(r.metric)} from this parameter's deviation (positive = makes the failure worse). Reruns are causal evidence within the model; association is not.</p>
             </Panel>
-            {r.trace && <Panel title="Replay of the failure"><TraceCharts r={{ valid: true, metrics: r.metrics, message: "", trace: r.trace, measurements: [] }} /></Panel>}
+            {r.trace && <Panel title="Replay of the failure"><TraceCharts r={{ valid: true, metrics: r.metrics, message: "", trace: r.trace, measurements: [], joints: r.trace_joints, focus: r.trace_focus }} /></Panel>}
           </>)}
         </div>
       </div>

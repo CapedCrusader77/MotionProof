@@ -9,8 +9,8 @@ import { useApp } from "../stores/app";
 import type { Component, Dict, Feature, ModelDetail, MovingBody, PartMaterial, ShaftBorePair } from "../lib/types";
 import { Alert, Badge, Empty, Field, Load, Num, Panel, fmt } from "../components/ui";
 import { Viewer, type Marker } from "../components/Viewer";
+import { unitsOf } from "../lib/joints";
 
-const DEG = 180 / Math.PI;
 /** Handbook densities in kg/m³. A preset is an estimate; a value of your own is taken as stated. */
 const MATERIALS: [string, number][] = [["Steel", 7850], ["Stainless steel", 7950], ["Aluminium", 2700], ["Titanium", 4430],
   ["Brass", 8500], ["PLA", 1240], ["PETG", 1270], ["ABS", 1040], ["Nylon", 1140], ["POM", 1410]];
@@ -54,12 +54,13 @@ function likely(found: ShaftBorePair[]): string[] {
 
 const vec = (v: number[]) => v.map((x) => fmt(Math.abs(x) < 1e-9 ? 0 : x, 5)).join(", ");
 
-/** An angle that may be left empty; clearing either end removes the limits. */
-function Travel({ label, hint, value, onChange }: { label: string; hint?: string; value: number | undefined; onChange: (rad: number | null) => void }) {
+/** An angle or a length that may be left empty; clearing either end removes the limits. */
+function Travel({ label, hint, value, slides, onChange }: { label: string; hint?: string; value: number | undefined; slides: boolean; onChange: (si: number | null) => void }) {
+  const [k, u] = unitsOf(slides).position;
   return (
-    <Field label={label} hint={hint}>
-      <input className="input num" type="number" step="any" placeholder="no limit" value={value === undefined ? "" : Number((value * DEG).toFixed(6))}
-        onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value) / DEG)} /></Field>);
+    <Field label={`${label} (${u})`} hint={hint}>
+      <input className="input num" type="number" step="any" placeholder="no limit" value={value === undefined ? "" : Number((value * k).toFixed(6))}
+        onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value) / k)} /></Field>);
 }
 
 export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDetail; onBuilt: () => void; onCancel?: () => void }) {
@@ -71,6 +72,7 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
     : [{ id: "arm", parent: null, joint: "joint_1", components: [], seats: [], journals: [], pairs: [], range: null, reverse: false }]);
   const [active, setActive] = useState(0);
   const [touched, setTouched] = useState<Set<number>>(new Set());
+  const [named, setNamed] = useState(!!saved);   // until then the body is called after its first part
   const [materials, setMaterials] = useState<Dict<PartMaterial>>(saved?.materials ?? {});
   const ee = model.spec.end_effector;
   const [tip, setTip] = useState<{ body: string; point: number[] } | null>(saved && ee ? { body: ee.body, point: ee.offset.map((v) => v * 1e3) } : null);
@@ -101,7 +103,8 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
   const toggle = (id: string) => {
     if (owner[id] !== undefined && owner[id] !== active) return;
     const components = body.components.includes(id) ? body.components.filter((c) => c !== id) : [...body.components, id];
-    const next = { ...body, components };
+    const first = model.components.find((c) => c.id === components[0])?.name;
+    const next = { ...body, components, ...(!named && bodies.length === 1 && first && first !== "world" ? { id: first } : {}) };
     const all = bodies.map((b, i) => (i === active ? next : b));
     const list = pairs.data ? candidates(pairs.data, next, all) : [];
     // until the engineer has chosen, follow the parts; afterwards only drop what no longer applies
@@ -146,6 +149,7 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
   const tint = Object.fromEntries(Object.entries(owner).map(([c, i]) => [c, BODY_COLORS[i % BODY_COLORS.length]]));
   const shown = model.components.filter((c) => c.name.toLowerCase().includes(filter.toLowerCase()));
   if (!body) return null;
+  const slides = body.motion === "prismatic";
 
   return (
     <Panel title={saved ? "Change the moving model" : "Build the moving model"} actions={<>
@@ -164,7 +168,7 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
             </div>)}
           <h3>1. Parts that move together</h3>
           <div className="form">
-            <Field label="Body name"><input className="input" value={body.id} onChange={(e) => { const id = e.target.value; setBodies(bodies.map((b, i) => (i === active ? { ...b, id } : b.parent === body.id ? { ...b, parent: id } : b))); if (tip?.body === body.id) setTip({ ...tip, body: id }); }} /></Field>
+            <Field label="Body name"><input className="input" value={body.id} onChange={(e) => { const id = e.target.value; setNamed(true); setBodies(bodies.map((b, i) => (i === active ? { ...b, id } : b.parent === body.id ? { ...b, parent: id } : b))); if (tip?.body === body.id) setTip({ ...tip, body: id }); }} /></Field>
             <Field label="Mounted on"><select value={body.parent ?? ""} onChange={(e) => patch({ parent: e.target.value || null, pairs: [] })}><option value="">The fixed parts</option>
               {bodies.filter((_, i) => i !== active).map((b) => <option key={b.id} value={b.id}>{b.id}</option>)}</select></Field>
           </div>
@@ -175,10 +179,12 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
                 <input type="checkbox" checked={owner[c.id] === active} disabled={other} onChange={() => toggle(c.id)} /><span>{c.name}</span></label>); })}
           </div>
           <h3>2. What carries the joint</h3>
-          <div className="form three">
+          <div className="form">
             <Field label="Joint name"><input className="input" value={body.joint} onChange={(e) => patch({ joint: e.target.value })} /></Field>
-            <Travel label="Travel from (°)" hint="Empty = no limit" value={body.range?.[0]} onChange={(v) => patch({ range: v === null ? null : [v, Math.max(body.range?.[1] ?? Math.PI, v)] })} />
-            <Travel label="Travel to (°)" value={body.range?.[1]} onChange={(v) => patch({ range: v === null ? null : [Math.min(body.range?.[0] ?? -Math.PI, v), v] })} />
+            <Field label="The part"><select value={body.motion ?? "revolute"} onChange={(e) => patch({ motion: e.target.value as Draft["motion"], range: null })}>
+              <option value="revolute">turns about this axis</option><option value="prismatic">slides along this axis</option></select></Field>
+            <Travel label="Travel from" hint="Empty = no limit" slides={slides} value={body.range?.[0]} onChange={(v) => patch({ range: v === null ? null : [v, Math.max(body.range?.[1] ?? (slides ? 0.1 : Math.PI), v)] })} />
+            <Travel label="Travel to" slides={slides} value={body.range?.[1]} onChange={(v) => patch({ range: v === null ? null : [Math.min(body.range?.[0] ?? (slides ? 0 : -Math.PI), v), v] })} />
           </div>
           <Load state={pairs} label="Looking for shafts in bores">{() => body.components.length === 0
             ? <p className="small muted">Tick the moving parts first: the shafts that sit in bores between them and the rest are listed here.</p>
@@ -188,7 +194,7 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
                   <tr key={p.id} className="click" onClick={() => pick(p.id)}><td><input type="checkbox" aria-label={`Joint carried by ${p.bore.name} on ${p.shaft.name}`} checked={body.pairs.includes(p.id)} onClick={(e) => e.stopPropagation()} onChange={() => pick(p.id)} /></td>
                     <td>{p.bore.name}</td><td>{p.shaft.name}</td><td className="num">{fmt(p.bore.diameter, 5)}</td><td className="num">{fmt(p.clearance_mm * 1000, 3)} µm</td><td className="num">{vec(p.centre)}</td></tr>))}
               </tbody></table></div>)}</Load>
-          {found.length > 0 && <p className="small muted">The snug ones on a common axis are ticked. Tick only what really guides the joint: the axis is the line through these seats, and their errors move it.
+          {found.length > 0 && <p className="small muted">The snug ones on a common axis are ticked. Tick only what really guides the joint: the axis is the line through these seats, and their errors move it.{slides ? " A part that slides on two parallel rods is guided by the pairs of one of them; the other only keeps it from turning." : ""}
             {" "}<label className="nowrap"><input type="checkbox" checked={!!body.reverse} onChange={(e) => patch({ reverse: e.target.checked })} /> Turn the positive direction around</label></p>}
           {body.seats.length + body.journals.length > 0 && <p className="small muted">Also carried by {[...body.seats, ...body.journals].join(", ")} (registered features).</p>}
           <h3>3. Materials of the moving parts</h3>
@@ -230,9 +236,9 @@ export function MechanismSummary({ model, onEdit }: { model: ModelDetail; onEdit
   const mass = (b: MovingBody) => model.components.filter((c) => c.body === b.id).reduce((s, c) => s + (c.mass_kg ?? 0), 0);
   return (
     <Panel title="Moving model built from the STEP parts" actions={<button className="btn small" onClick={onEdit}><Wrench />Change</button>} flush>
-      <div className="table-wrap"><table className="grid"><thead><tr><th>Joint</th><th>Moves</th><th>Carried by</th><th className="num">Mass</th><th>Material data</th></tr></thead><tbody>
+      <div className="table-wrap"><table className="grid"><thead><tr><th>Joint</th><th>Motion</th><th>Moves</th><th>Carried by</th><th className="num">Mass</th><th>Material data</th></tr></thead><tbody>
         {m.bodies.map((b) => { const weak = b.components.some((c) => !["specified", "measured"].includes(m.materials[c]?.confidence)); return (
-          <tr key={b.id}><td>{b.joint}</td><td className="wrap">{b.components.map((c) => names[c] ?? c).join(", ")}</td><td className="wrap">{[...b.seats, ...b.journals].join(", ")}</td>
+          <tr key={b.id}><td>{b.joint}</td><td>{b.motion === "prismatic" ? "slides" : "turns"}</td><td className="wrap">{b.components.map((c) => names[c] ?? c).join(", ")}</td><td className="wrap">{[...b.seats, ...b.journals].join(", ")}</td>
             <td className="num">{fmt(mass(b) * 1000, 4)} g</td><td><Badge kind={weak ? "warn" : "ok"}>{weak ? "estimated" : "stated"}</Badge></td></tr>); })}
       </tbody></table></div>
     </Panel>

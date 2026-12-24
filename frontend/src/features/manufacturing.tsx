@@ -5,14 +5,15 @@ import { api } from "../lib/api";
 import { useAsync } from "../hooks/useAsync";
 import { useModel, usePose } from "../hooks/useModel";
 import { useApp } from "../stores/app";
-import type { AsMade, Distribution, Feature, GeometryEffect, GeometryParameter, ModelDetail, Tolerance, ToleranceReviewRow, Variant } from "../lib/types";
+import type { AsMade, Distribution, Effect, Feature, GeometryEffect, GeometryParameter, ModelDetail, Tolerance, ToleranceReviewRow, Variant } from "../lib/types";
 import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, cap, fmt, pct, signed } from "../components/ui";
 import { Viewer, type Marker } from "../components/Viewer";
+import { drivenJoints, effectTargets, unitsOf } from "../lib/joints";
 
 const CHARACTERISTICS = ["length", "diameter", "thickness", "centre_distance", "gear_dimension", "position_x", "position_y",
   "radial_position", "runout", "concentricity", "phase", "parallelism", "perpendicularity", "angularity", "flatness",
   "circularity", "offset", "angular_misalignment", "radial_clearance", "axial_clearance", "backlash", "efficiency",
-  "friction", "stiffness", "torque_scale", "other"];
+  "friction", "stiffness", "torque_scale", "lead", "other"];
 const confKind = { specified: "ok", measured: "ok", estimated: "info", assumed: "warn" } as const;
 
 function defaultDistribution(type: Distribution["type"], t: Tolerance): Distribution {
@@ -102,6 +103,42 @@ function GeometryField({ model, feature, tolerance, value, onChange }: { model: 
   </>);
 }
 
+// ---------------------------------------------------------------- drive parameters (Level C)
+
+/** What a target usually means: the drive takes the actual value, or its deviation is added. */
+const ADDED = ["tilt_x", "tilt_y", "offset_x", "offset_y", "offset_z", "zero_offset", "radial_play"];
+const spelled: Record<string, string> = { "N*m": "N·m", "N*m/rad": "N·m/rad", "N*m*s/rad": "N·m·s/rad", "N*s/m": "N·s/m", um: "µm", "um/m": "µm/m", "um/mm": "µm/mm", "-": "no unit" };
+
+function EffectsEditor({ model, tolerance, effects, onChange, onUnit }: { model: ModelDetail; tolerance: Tolerance; effects: Effect[];
+  onChange: (e: Effect[]) => void; onUnit: (unit: string) => void }) {
+  const joints = drivenJoints(model);
+  if (joints.length === 0) return null;
+  const set = (i: number, p: Partial<Effect>) => onChange(effects.map((e, j) => (j === i ? { ...e, ...p } : e)));
+  return (
+    <div className="col" style={{ gap: 8 }}>
+      {effects.map((e, i) => {
+        const targets = effectTargets(joints.find((j) => j.name === e.joint)?.slides ?? false);
+        const target = targets.find((t) => t.key === e.target);
+        const what = target?.label.split(/[,(]/)[0].trim().toLowerCase() ?? e.target;
+        const fits = !target || target.units.includes(tolerance.unit.trim());
+        return (
+          <div key={i} className="form effect">
+            <Field label="Acts on"><select value={e.target} onChange={(x) => { const t = x.target.value; set(i, { target: t, mode: ADDED.includes(t) ? "add" : "set" }); }}>
+              {targets.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}</select></Field>
+            <Field label="Of joint"><select value={e.joint} onChange={(x) => set(i, { joint: x.target.value })}>{joints.map((j) => <option key={j.name}>{j.name}</option>)}</select></Field>
+            <Field label="How"><select value={e.mode} onChange={(x) => set(i, { mode: x.target.value as Effect["mode"] })}>
+              <option value="set">takes the actual value</option><option value="add">adds the deviation from nominal</option><option value="scale">scales by 1 + deviation</option></select></Field>
+            <Field label="Factor" hint="1 = as it is"><div className="row" style={{ gap: 6 }}><Num ariaLabel="Factor" value={e.gain} onChange={(v) => set(i, { gain: v })} />
+              <button className="btn ghost small" aria-label={`Remove the effect on ${what}`} onClick={() => onChange(effects.filter((_, j) => j !== i))}><Trash2 /></button></div></Field>
+            <p className="small muted wide">{e.mode === "set" ? `In every simulated assembly the ${what} of ${e.joint} is this tolerance's actual value${["lead_error", "periodic_error"].includes(e.target) ? "" : ", in place of the one in the drive"}.`
+              : e.mode === "add" ? `The deviation from nominal is added to the ${what} of ${e.joint}.` : `The ${what} of ${e.joint} is multiplied by 1 + the deviation from nominal.`}</p>
+            {!fits && target && <div className="wide"><Alert kind="warn">The {what} of {e.joint} is given in {target.units.map((u) => spelled[u] ?? u).join(", ")}, this tolerance in {tolerance.unit || "nothing"}.{" "}
+              <button className="btn small" onClick={() => onUnit(target.units[0])}>Use {spelled[target.units[0]] ?? target.units[0]}</button></Alert></div>}
+          </div>); })}
+      <div><button className="btn small" onClick={() => onChange([...effects, { tolerance: tolerance.id, joint: joints[0].name, target: "backlash", mode: "set", gain: 1 }])}><Plus />{effects.length ? "Another effect" : "Act on a drive parameter"}</button></div>
+    </div>);
+}
+
 /** Mating features whose diameters are both toleranced but not yet compared by a fit. */
 function missingFits(m: ModelDetail, tolerances: Tolerance[]) {
   const sized = new Map(tolerances.filter((t) => t.characteristic === "diameter" && t.feature).map((t) => [t.feature as string, t.id]));
@@ -123,11 +160,13 @@ export function TolerancesScreen() {
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [geo, setGeo] = useState<GeometryParameter | "">("");
+  const [acts, setActs] = useState<Effect[]>([]);
   useEffect(() => {
     if (isNew) return;
     const t = list.data?.tolerances.find((x) => x.id === selected);
     setDraft(t ? structuredClone(t) : null);
     setGeo(model.data?.spec.geometry_effects.find((e) => e.tolerance === selected)?.parameter ?? "");
+    setActs(structuredClone(model.data?.spec.effects.filter((e) => e.tolerance === selected) ?? []));
   }, [selected, list.data, model.data, isNew]);
   const markers = useMemo<Marker[]>(() => {
     const f = model.data?.spec.features.find((x) => x.id === draft?.feature);
@@ -146,7 +185,11 @@ export function TolerancesScreen() {
       const wanted = onSolid(model.data, feature) && draft.characteristic !== "diameter" && geo && feature
         ? [{ tolerance: draft.id, feature: feature.id, parameter: geo }] : [];
       const after = [...before.filter((e) => e.tolerance !== draft.id), ...wanted];
-      if (JSON.stringify(after) !== JSON.stringify(before)) await api.configureMechanics({ model_id: modelId, geometry_effects: after });
+      const effects = model.data?.spec.effects ?? [];
+      const acting = [...effects.filter((e) => e.tolerance !== draft.id), ...acts.map((e) => ({ ...e, tolerance: draft.id }))];
+      const changed = { ...(JSON.stringify(after) !== JSON.stringify(before) ? { geometry_effects: after } : {}),
+        ...(JSON.stringify(acts) !== JSON.stringify(effects.filter((e) => e.tolerance === draft.id)) ? { effects: acting } : {}) };
+      if (Object.keys(changed).length) await api.configureMechanics({ model_id: modelId, ...changed });
       notify("ok", `Tolerance ${draft.id} saved. Existing experiments keep their own snapshot.`);
       setIsNew(false); setSelected(draft.id); list.reload(); model.reload();
     } catch (e) { notify("error", (e as Error).message); } finally { setBusy(false); }
@@ -158,7 +201,7 @@ export function TolerancesScreen() {
   };
   const create = () => {
     const comp = model.data?.components[0]?.id ?? "";
-    setIsNew(true); setSelected(null); setGeo("");
+    setIsNew(true); setSelected(null); setGeo(""); setActs([]);
     // a blank entry: every value must be supplied by the engineer, nothing is pre-filled as if specified
     setDraft({ id: "", component: comp, feature: null, parameter: "", characteristic: "diameter", category: "dimensional", nominal: NaN, upper: NaN, lower: NaN,
       unit: "mm", datum: null, zone_group: null, distribution: { type: "uniform", low: NaN, high: NaN }, correlation_group: null, source: "", confidence: "estimated",
@@ -255,6 +298,8 @@ export function TolerancesScreen() {
                       <Field label="Zone group"><input className="input" value={draft.zone_group ?? ""} onChange={(e) => patch({ zone_group: e.target.value || null })} /></Field>
                     </div>
                     {Number.isFinite(draft.nominal) && <p className="small muted">Limits: {fmt(draft.nominal + draft.lower, 7)} … {fmt(draft.nominal + draft.upper, 7)} {draft.unit}</p>}
+                    {model.data && Object.keys(model.data.spec.drives).length > 0 && <><h3>Effect on the drive train</h3>
+                      <EffectsEditor model={model.data} tolerance={draft} effects={acts} onChange={setActs} onUnit={(unit) => patch({ unit })} /></>}
                     <h3>Distribution</h3>
                     <div className="form">
                       <Field label="Type" wide><select value={draft.distribution.type} onChange={(e) => patch({ distribution: defaultDistribution(e.target.value as Distribution["type"], draft) })}>
@@ -328,6 +373,7 @@ export function VirtualAssemblyScreen() {
   const hasGaps = !!set.data?.variants[0]?.running_gaps?.length;
   const gapOf = (v: Variant) => Math.min(...(v.running_gaps ?? []).map((g) => g.gap_mm));
   const isStep = model.data?.format === "step";
+  const slides = drivenJoints(model.data)[0]?.slides;
   const tiltOf = (v: Variant) => Math.max(0, ...Object.values(v.axes ?? {}).map((a) => a.tilt));
   // the variant furthest from the design, by what this model is about
   const [badness, worstTitle] = hasGaps ? [(v: Variant) => -gapOf(v), "Smallest gap in this set"]
@@ -354,12 +400,12 @@ export function VirtualAssemblyScreen() {
           {request === 0 ? <Empty title="No variants generated">Choose a sampling method and generate virtual manufactured assemblies from the tolerance distributions.</Empty> : (
             <Load state={set} label="Generating variants">{(d) => (
               <table className="grid"><thead><tr><th>Variant</th>{hasAxes ? <><th className="num" title="Tilt of the joint axis from the real position of its seats">Axis tilt mrad</th>{hasGaps && <th className="num" title="Smallest radial gap of a journal over a full turn; negative: it binds">Gap µm</th>}</>
-                : <><th className="num">Backlash mrad</th><th className="num">Play µm</th></>}<th>Status</th></tr></thead><tbody>
+                : <><th className="num">Backlash {unitsOf(!!slides).small[1]}</th><th className="num">Play µm</th></>}<th>Status</th></tr></thead><tbody>
                 {d.variants.map((v) => { const j = joint(v); return (
                   <tr key={v.id} className={`click ${picked?.id === v.id ? "selected" : ""}`} onClick={() => setPicked(v)}>
                     <td>{v.id}{worst?.id === v.id && <> <Badge kind="info" title={worstTitle}>worst</Badge></>}</td>
                     {hasAxes ? <><td className="num">{fmt(tiltOf(v) * 1e3)}</td>{hasGaps && <td className={`num ${gapOf(v) < 0 ? "neg" : ""}`}>{signed(gapOf(v) * 1e3, 3)}</td>}</>
-                      : <><td className="num">{j ? fmt(j.backlash * 1e3) : "–"}</td><td className="num">{j ? fmt(j.radial_play * 1e6) : "–"}</td></>}
+                      : <><td className="num">{j ? fmt(j.backlash * unitsOf(!!j.slides).small[0]) : "–"}</td><td className="num">{j ? fmt(j.radial_play * 1e6) : "–"}</td></>}
                     <td>{v.violations.length > 0 ? <Badge kind="bad">{v.violations[0].category.replace(/_/g, " ")}</Badge> : v.out_of_spec.length > 0 ? <Badge kind="warn">out of spec</Badge> : <Badge kind="ok">assembles</Badge>}</td></tr>); })}
               </tbody></table>)}</Load>)}
         </Panel>

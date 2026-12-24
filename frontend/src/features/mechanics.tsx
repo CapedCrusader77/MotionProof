@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, Play, Save } from "lucide-react";
+import { Download, Play, Save, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { useModel } from "../hooks/useModel";
 import { useAsync } from "../hooks/useAsync";
+import { useTask } from "../hooks/useTask";
+import { driveSlides, effectTargets, jointOf, outputRatio, shown, unitsOf } from "../lib/joints";
 import { useApp } from "../stores/app";
-import type { Drive, SimResult, Task } from "../lib/types";
+import type { Drive, ModelDetail, SimResult } from "../lib/types";
 import type { Controller } from "../lib/types";
-import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Stat, cap, fmt, metricFmt, metricLabel, pct } from "../components/ui";
+import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Stat, Tabs, cap, fmt, metricFmt, metricLabel, pct } from "../components/ui";
 import { Lines, traceRows } from "../components/charts";
-import { TaskEditor, defaultTask } from "../components/TaskEditor";
+import { TaskEditor } from "../components/TaskEditor";
 import { MechanismBuilder, MechanismSummary, NoDynamics } from "./mechanism";
 
 const FIDELITY: Record<string, string> = {
@@ -33,8 +35,16 @@ export function BodeCharts({ r, prev }: { r: SimResult; prev?: SimResult | null 
 }
 
 export function TraceCharts({ r, prev }: { r: SimResult; prev?: SimResult | null }) {
+  const names = Object.keys(r.joints ?? {});
+  const [chosen, setChosen] = useState<string | null>(null);
   if (!r.trace.t || r.trace.t.length === 0) return <Empty title="No trace recorded" />;
+  const joint = chosen && names.includes(chosen) ? chosen : r.focus ?? names[0] ?? "";
+  const u = unitsOf(r.joints?.[joint] === "prismatic");
+  const [pos, posUnit] = u.position, [small, smallUnit] = u.small;
   const DEG = 180 / Math.PI;
+  // with several driven joints every one has its own columns ("q_out@elbow")
+  const col = (key: string) => (names.length > 1 && r.trace[`${key}@${joint}`] ? `${key}@${joint}` : key);
+  const load = r.trace[col("load_angle")];
   // overlay the previous run when it sampled the same time grid (same task)
   const same = !!prev?.valid && prev.trace.t?.length === r.trace.t.length && prev.trace.t[prev.trace.t.length - 1] === r.trace.t[r.trace.t.length - 1];
   const withPrev = (rows: Record<string, number>[], key: string, mult: number) =>
@@ -42,20 +52,22 @@ export function TraceCharts({ r, prev }: { r: SimResult; prev?: SimResult | null
   const prevLine = (key: string) => (same ? [{ key: `${key}_prev`, name: "previous run", dashed: true, color: "var(--data-2)" }] : []);
   return (<>
     {r.trace.frf_frequency && r.trace.frf_frequency.length > 1 && <BodeCharts r={r} prev={prev} />}
+    {names.length > 1 && <div className="row center wrap" style={{ marginBottom: 8, gap: 6 }}><span className="small muted">Joint shown</span>
+      <Tabs tabs={names.map((n) => [n, n])} value={joint} onChange={setChosen} /></div>}
     <div className="grid2">
-      <div><div className="chart-title">Joint angle (deg)</div>
-        <Lines data={withPrev(traceRows(r.trace, { q_cmd: DEG, q_motor: DEG, q_out: DEG }), "q_out", DEG)} x="t" xLabel="time s"
-          series={[{ key: "q_cmd", name: "command", dashed: true, color: "var(--faint)" }, { key: "q_motor", name: "motor (÷ ratio)" }, { key: "q_out", name: "output", color: "var(--bad)" }, ...prevLine("q_out")]} /></div>
-      <div><div className="chart-title">Output tracking error (mrad)</div>
-        <Lines data={withPrev(traceRows(r.trace, { tracking_error: 1e3 }), "tracking_error", 1e3)} x="t" xLabel="time s" series={[{ key: "tracking_error", name: "command − output" }, ...prevLine("tracking_error")]} /></div>
+      <div><div className="chart-title">{posUnit === "°" ? "Joint angle (deg)" : "Joint position (mm)"}</div>
+        <Lines data={withPrev(traceRows(r.trace, { [col("q_cmd")]: pos, [col("q_motor")]: pos, [col("q_out")]: pos }), col("q_out"), pos)} x="t" xLabel="time s"
+          series={[{ key: col("q_cmd"), name: "command", dashed: true, color: "var(--faint)" }, { key: col("q_motor"), name: posUnit === "°" ? "motor (÷ ratio)" : "motor (× travel per turn)" }, { key: col("q_out"), name: "output", color: "var(--bad)" }, ...prevLine(col("q_out"))]} /></div>
+      <div><div className="chart-title">Output tracking error ({smallUnit})</div>
+        <Lines data={withPrev(traceRows(r.trace, { [col("tracking_error")]: small }), col("tracking_error"), small)} x="t" xLabel="time s" series={[{ key: col("tracking_error"), name: "command − output" }, ...prevLine(col("tracking_error"))]} /></div>
       <div><div className="chart-title">Motor torque vs. available (N·m at the shaft)</div>
-        <Lines data={traceRows(r.trace, { tau_motor: 1, tau_available: 1 })} x="t" xLabel="time s"
-          series={[{ key: "tau_motor", name: "demand" }, { key: "tau_available", name: "available", dashed: true, color: "var(--bad)" }]} /></div>
+        <Lines data={traceRows(r.trace, { [col("tau_motor")]: 1, [col("tau_available")]: 1 })} x="t" xLabel="time s"
+          series={[{ key: col("tau_motor"), name: "demand" }, { key: col("tau_available"), name: "available", dashed: true, color: "var(--bad)" }]} /></div>
       <div><div className="chart-title">End-effector position error (mm)</div>
         <Lines data={traceRows(r.trace, { ee_error: 1e3 })} x="t" xLabel="time s" series={[{ key: "ee_error", name: "|actual − nominal|" }]} /></div>
-      {r.trace.load_angle && r.trace.load_angle.length > 0 && (
+      {load && load.length > 0 && (
         <div><div className="chart-title">Stepper load angle (electrical deg; ±90° is pull-out)</div>
-          <Lines data={traceRows(r.trace, { load_angle: DEG })} x="t" xLabel="time s" series={[{ key: "load_angle", name: "field − rotor" }]} /></div>)}
+          <Lines data={traceRows(r.trace, { [col("load_angle")]: DEG })} x="t" xLabel="time s" series={[{ key: col("load_angle"), name: "field − rotor" }]} /></div>)}
     </div></>
   );
 }
@@ -76,7 +88,7 @@ function downloadTrace(r: SimResult, name: string) {
 export function describeDrive(d: Drive): string {
   const c = d.controller;
   const parts = [c.kind === "stepper" ? "stepper" : c.feedback === "output" ? "servo, output encoder" : "servo, motor encoder",
-    `${fmt(d.gearbox.ratio)}:1`, d.static_friction != null && d.static_friction > d.friction ? "breakaway friction" : null,
+    d.gearbox.travel_per_rev ? `${fmt(d.gearbox.travel_per_rev * 1e3)} mm/turn` : `${fmt(d.gearbox.ratio)}:1`, d.static_friction != null && d.static_friction > d.friction ? "breakaway friction" : null,
     d.limits ? "end stops" : null];
   return parts.filter(Boolean).join(", ");
 }
@@ -95,17 +107,20 @@ export function DriveChain({ drive }: { drive: Drive }) {
   const stepper = c.kind === "stepper";
   const out = c.feedback === "output" && !stepper;
   const fs = drive.static_friction ?? drive.friction;
+  const u = unitsOf(driveSlides(drive));
+  const travel = drive.gearbox.travel_per_rev;
   const blocks: { title: string; lines: string[]; tone?: string }[] = [
     { title: stepper ? "Stepper (open loop)" : out ? "Servo, dual loop" : "Servo, motor encoder",
-      lines: stepper ? [`pull-out ${fmt(drive.motor.peak_torque * drive.gearbox.ratio)} N·m at output`,
+      lines: stepper ? [`pull-out ${fmt(drive.motor.peak_torque * outputRatio(drive))} ${u.load} at output`,
           `${c.pole_pairs ?? 50} pole pairs${c.microsteps ? `, ${c.microsteps} microsteps` : ""}`]
-        : [`bandwidth ${fmt(c.bandwidth)} rad/s`, c.encoder_counts ? `${c.encoder_counts} counts/rev` : "ideal sensor"], tone: stepper ? "warn" : "info" },
+        : [`bandwidth ${fmt(c.bandwidth)} rad/s`, c.encoder_counts ? `${c.encoder_counts} counts/${out && travel ? "m" : "rev"}` : "ideal sensor"], tone: stepper ? "warn" : "info" },
     { title: "Motor", lines: [`peak ${fmt(drive.motor.peak_torque)} N·m`, `rotor ${fmt(drive.motor.rotor_inertia)} kg·m²`,
       ...(drive.motor.torque_constant && drive.motor.winding_resistance ? [`kt ${fmt(drive.motor.torque_constant)} N·m/A, R ${fmt(drive.motor.winding_resistance)} Ω${drive.motor.supply_voltage ? `, ${fmt(drive.motor.supply_voltage)} V` : ""}`] : [])] },
-    { title: `Gearbox ${fmt(drive.gearbox.ratio)}:1`, lines: [`η ${fmt(drive.gearbox.efficiency)}`, `k ${fmt(drive.gearbox.stiffness)} N·m/rad`, `+${fmt(drive.gearbox.backlash * 1e3)} mrad backlash`] },
-    { title: "Output", lines: [fs > drive.friction ? `friction ${fmt(drive.friction)} → breakaway ${fmt(fs)} N·m` : `friction ${fmt(drive.friction)} N·m`,
-      ...(drive.bearing_friction_arm ? [`+ bearing ${fmt(drive.bearing_friction_arm * 1e3)} mm × radial load`] : []),
-      drive.limits ? `stops ${fmt((drive.limits[0] * 180) / Math.PI)}° … ${fmt((drive.limits[1] * 180) / Math.PI)}°` : "no end stops"], tone: out ? "ok" : undefined },
+    { title: travel ? `Screw or belt, ${fmt(travel * 1e3)} mm per turn` : `Gearbox ${fmt(drive.gearbox.ratio)}:1`, lines: [...(travel && drive.gearbox.ratio !== 1 ? [`behind a ${fmt(drive.gearbox.ratio)}:1 gearbox`] : []),
+      `η ${fmt(drive.gearbox.efficiency)}`, travel ? `k ${fmt(drive.gearbox.stiffness * 1e-6)} N/µm` : `k ${fmt(drive.gearbox.stiffness)} N·m/rad`, `+${fmt(drive.gearbox.backlash * u.small[0])} ${u.small[1]} backlash`] },
+    { title: travel ? "Carriage" : "Output", lines: [fs > drive.friction ? `friction ${fmt(drive.friction)} → breakaway ${fmt(fs)} ${u.load}` : `friction ${fmt(drive.friction)} ${u.load}`,
+      ...(drive.bearing_friction_arm ? [travel ? `+ guide ${fmt(drive.bearing_friction_arm)} × load across it` : `+ bearing ${fmt(drive.bearing_friction_arm * 1e3)} mm × radial load`] : []),
+      drive.limits ? `stops ${fmt(drive.limits[0] * u.position[0])}${u.position[1]} … ${fmt(drive.limits[1] * u.position[0])}${u.position[1]}` : "no end stops"], tone: out ? "ok" : undefined },
   ];
   return (
     <div className="chain" role="figure" aria-label="Drive-train chain">
@@ -119,12 +134,51 @@ export function DriveChain({ drive }: { drive: Drive }) {
   );
 }
 
+/** Every joint of the model: driven, held in place, or free; and the point whose error is reported. */
+function JointsPanel({ md, active, onPick, onAdd, onChange }: { md: ModelDetail; active: string | null; onPick: (j: string) => void; onAdd: (j: string) => void;
+  onChange: (body: Record<string, unknown>, done: string) => Promise<void> }) {
+  const { drives, held_joints: held, end_effector: ee } = md.spec;
+  const [tip, setTip] = useState(ee ?? null);
+  useEffect(() => { setTip(ee ?? null); }, [md.fingerprint]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bodies = [...new Set(md.components.map((c) => c.body))].filter((b) => b !== "world");
+  const used = (j: string) => [...md.spec.effects, ...md.spec.gear_stages, ...md.spec.radial_supports].some((e) => e.joint === j);
+  const without = (o: Record<string, unknown>, j: string) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== j));
+  const moved = JSON.stringify(tip) !== JSON.stringify(ee ?? null);
+  return (
+    <Panel title="Joints and the reported point" flush>
+      <div className="table-wrap"><table className="grid"><thead><tr><th>Joint</th><th>Motion</th><th>Travel</th><th>State</th><th /></tr></thead><tbody>
+        {md.joints.map((j) => { const q = jointOf(md, j); const [k, u] = unitsOf(q.slides).position; return (
+          <tr key={j} className={j === active ? "selected" : ""}><td>{j}</td><td className="muted">{q.slides ? "slides" : "turns"}</td>
+            <td className="mono">{q.range ? `${fmt(q.range[0] * k)} … ${fmt(q.range[1] * k)} ${u}` : "–"}</td>
+            <td>{j in drives ? <Badge kind="ok">driven</Badge> : j in held ? <span className="row center" style={{ gap: 6 }}><Badge kind="info">held at</Badge>
+              <span style={{ width: 90 }}><input className="input num" type="number" step="any" key={held[j]} aria-label={`${j} held at`} defaultValue={shown(held[j], k)}
+                onBlur={(e) => { const v = Number(e.target.value) / k; if (e.target.value !== "" && Math.abs(v - held[j]) > 1e-12) void onChange({ held_joints: { ...held, [j]: v } }, `${j} is held at ${e.target.value}${u === "°" ? "" : " "}${u}`); }} /></span>{u}</span>
+              : <Badge kind="warn" title="Nothing drives or holds this joint: it swings or slides freely in every simulation">free</Badge>}</td>
+            <td><div className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
+              {j in drives ? <>
+                {j !== active && <button className="btn small" onClick={() => onPick(j)}>Show drive</button>}
+                <button className="btn ghost small" disabled={used(j)} title={used(j) ? "Tolerances or gear stages act on this drive" : undefined} aria-label={`Remove the drive of ${j}`} onClick={() => void onChange({ drives: without(drives, j) }, `Drive of ${j} removed`)}><Trash2 /></button></>
+                : <><button className="btn small" onClick={() => onAdd(j)}>Add drive to {j}</button>
+                  {j in held ? <button className="btn ghost small" onClick={() => void onChange({ held_joints: without(held, j) }, `${j} is free`)}>Release {j}</button>
+                    : <button className="btn ghost small" onClick={() => void onChange({ held_joints: { ...held, [j]: Math.min(Math.max(0, q.range?.[0] ?? 0), q.range?.[1] ?? 0) } }, `${j} is held in place`)}>Hold {j}</button>}</>}
+            </div></td></tr>); })}
+      </tbody></table></div>
+      {bodies.length > 0 && <div className="row center wrap" style={{ gap: 10, padding: "10px 12px" }}>
+        <Field label="Position errors are reported for a point on"><select value={tip?.body ?? ""} onChange={(e) => setTip({ body: e.target.value, offset: tip?.offset ?? [0, 0, 0] })}>
+          {!tip && <option value="">not chosen</option>}{bodies.map((b) => <option key={b} value={b}>{md.components.find((c) => c.body === b && c.name !== c.id && c.name === b)?.name ?? b}</option>)}</select></Field>
+        {tip && ["X", "Y", "Z"].map((a, i) => <Field key={a} label={`${a} (mm)`}><div style={{ width: 96 }}><Num ariaLabel={`Reported point ${a}`} value={shown(tip.offset[i], 1e3)} onChange={(v) => setTip({ ...tip, offset: tip.offset.map((o, n) => (n === i ? v / 1e3 : o)) })} /></div></Field>)}
+        <button className="btn small" style={{ alignSelf: "flex-end" }} disabled={!moved || !tip || !tip.offset.every(Number.isFinite)} onClick={() => tip && void onChange({ end_effector: tip }, "Reported point saved")}>Set point</button>
+        <span className="small muted">{md.spec.mechanism ? "Assembly coordinates." : `In the frame of ${tip?.body ?? "that body"}.`} Every position error refers to this point.</span>
+      </div>}
+    </Panel>);
+}
+
 export function MechanicsScreen() {
   const { modelId, go, notify } = useApp();
   const model = useModel();
   const [joint, setJoint] = useState<string | null>(null);
   const [drive, setDrive] = useState<Drive | null>(null);
-  const [task, setTask] = useState<Task | null>(null);
+  const { joints, task, setTask } = useTask(model.data);
   const [result, setResult] = useState<SimResult | null>(null);
   // readiness of the saved drives: settings the simulation ignores or clamps are named there
   const readiness = useAsync(modelId ? () => api.validateModel(modelId) : null, [modelId, model.data?.fingerprint]);
@@ -141,7 +195,6 @@ export function MechanicsScreen() {
     if (spec && active && spec.drives[active]) setDrive(structuredClone(spec.drives[active]));
     else setDrive(null);
   }, [spec, active]);
-  useEffect(() => { if (driven.length && !task) setTask(defaultTask("reversal", driven[0])); }, [driven, task]);
   if (!modelId) return <NeedSelection what="model" action={<button className="btn primary" onClick={() => go("projects")}>Open projects</button>} />;
 
   const save = async () => {
@@ -154,16 +207,26 @@ export function MechanicsScreen() {
   const addDrive = async (j: string) => {
     if (!spec) return;
     // a new drive starts with clearly labelled placeholder values that the engineer must replace
+    const slides = jointOf(model.data, j).slides;
     const d: Drive = {
-      motor: { model: null, continuous_torque: 1, peak_torque: 1, max_speed: 100, torque_speed: [], rotor_inertia: 1e-5, friction_torque: 0, source: "placeholder - replace with datasheet values", confidence: "assumed" },
-      gearbox: { ratio: 1, efficiency: 1, backlash: 0, stiffness: 1000, damping_ratio: 0.1, source: "placeholder - replace with gearbox data", confidence: "assumed" },
+      motor: { model: null, continuous_torque: 1, peak_torque: 1, max_speed: slides ? 300 : 100, torque_speed: [], rotor_inertia: 1e-5, friction_torque: 0, source: "placeholder - replace with datasheet values", confidence: "assumed" },
+      gearbox: slides
+        ? { ratio: 1, travel_per_rev: 0.005, efficiency: 0.9, backlash: 0, stiffness: 2e7, damping_ratio: 0.1, source: "placeholder - replace with screw or belt data", confidence: "assumed" }
+        : { ratio: 1, efficiency: 1, backlash: 0, stiffness: 1000, damping_ratio: 0.1, source: "placeholder - replace with gearbox data", confidence: "assumed" },
       controller: { bandwidth: 40 }, friction: 0, damping: 0 };
     const body: Record<string, unknown> = { model_id: modelId, drives: { ...spec.drives, [j]: d } };
+    if (j in spec.held_joints) body.held_joints = Object.fromEntries(Object.entries(spec.held_joints).filter(([k]) => k !== j));
     if (!spec.end_effector) {
-      const b = model.data?.components.find((c) => c.body !== "world")?.body ?? model.data?.components[0]?.body;
+      // the end of the chain, not its first link, whose error would hide everything after it
+      const moving = (model.data?.components ?? []).filter((c) => c.body !== "world");
+      const b = moving[moving.length - 1]?.body;
       if (b) body.end_effector = { body: b, offset: [0, 0, 0] };
     }
     try { await api.configureMechanics({ model_id: modelId, ...body } as { model_id: string }); notify("info", `Drive added to ${j} with placeholder values marked as assumed`); setJoint(j); model.reload(); }
+    catch (e) { notify("error", (e as Error).message); }
+  };
+  const change = async (body: Record<string, unknown>, done: string) => {
+    try { await api.configureMechanics({ model_id: modelId, ...body }); notify("ok", done); setResult(null); model.reload(); readiness.reload(); }
     catch (e) { notify("error", (e as Error).message); }
   };
   const run = async () => {
@@ -183,12 +246,13 @@ export function MechanicsScreen() {
   const prev = previous && task && previous.type === task.type ? previous : null;
   const dirty = !!(drive && spec && active && spec.drives[active] && JSON.stringify(drive) !== JSON.stringify(spec.drives[active]));
   const c = (p: Partial<Controller>) => drive && setDrive({ ...drive, controller: { ...drive.controller, ...p } });
-  const DEG = 180 / Math.PI;
+  const slides = driveSlides(drive);
+  const u = unitsOf(slides);
+  const [pos, posUnit] = u.position;
 
   return (
     <div className="page">
       <Load state={model}>{(md) => {
-        const undriven = md.joints.filter((j) => !driven.includes(j) && !(j in md.spec.held_joints));
         const stages = md.spec.gear_stages.filter((s) => s.joint === active).sort((a, b) => a.order - b.order);
         return (<>
           <div className="page-head"><h1>Mechanical model</h1><span className="sub">{md.name}</span><Badge kind="info">{md.spec.fidelity.replace(/_/g, " ")}</Badge><span className="spacer" />
@@ -198,9 +262,11 @@ export function MechanicsScreen() {
           <Alert kind="info">{FIDELITY[md.spec.fidelity] ?? md.spec.fidelity}</Alert>
           {rebuilding ? <MechanismBuilder key={md.fingerprint} model={md} onBuilt={() => { setRebuilding(false); setResult(null); model.reload(); }} onCancel={() => setRebuilding(false)} />
             : <MechanismSummary model={md} onEdit={() => setRebuilding(true)} />}
+          {md.has_dynamics && <JointsPanel md={md} active={active} onPick={setJoint} onAdd={(j) => void addDrive(j)} onChange={change} />}
+          {(readiness.data?.checks ?? []).filter((k) => k.area === "dynamics" && ["warning", "error"].includes(k.status) && md.has_dynamics && drive).map((k) => (
+            <Alert key={k.message} kind={k.status === "error" ? "bad" : "warn"}>{cap(k.message) as string}.</Alert>))}
           {!md.has_dynamics ? <NoDynamics key={md.id} model={md} onBuilt={model.reload} />
-            : !drive ? <Panel title="No drive configured"><Empty title="No driven joint" action={<div className="row">{undriven.map((j) => <button key={j} className="btn" onClick={() => addDrive(j)}>Add drive to {j}</button>)}</div>}>
-              Add a motor and gearbox to a joint. New drives start with placeholder values marked as assumed.</Empty></Panel> : (
+            : !drive ? <Panel><Empty title="No driven joint">Add a drive to a joint above. New drives start with placeholder values marked as assumed.</Empty></Panel> : (
               <div className="grid3">
                 <Panel title={`Motor — ${active}`} foot={<>Source: {drive.motor.source} <Badge kind={drive.motor.confidence === "assumed" ? "warn" : "ok"}>{drive.motor.confidence}</Badge></>}>
                   <div className="form">
@@ -230,16 +296,20 @@ export function MechanicsScreen() {
                     <Field label="Source" wide><input className="input" value={drive.motor.source} onChange={(e) => m({ source: e.target.value })} /></Field>
                   </div>
                 </Panel>
-                <Panel title="Gearbox" foot={<>Source: {drive.gearbox.source} <Badge kind={drive.gearbox.confidence === "assumed" ? "warn" : "ok"}>{drive.gearbox.confidence}</Badge></>}>
+                <Panel title={slides ? "Screw or belt" : "Gearbox"} foot={<>Source: {drive.gearbox.source} <Badge kind={drive.gearbox.confidence === "assumed" ? "warn" : "ok"}>{drive.gearbox.confidence}</Badge></>}>
                   <div className="form">
-                    <Field label="Ratio"><Num value={drive.gearbox.ratio} min={1e-6} onChange={(v) => g({ ratio: v })} /></Field>
+                    {slides && <Field label="Travel per turn (mm)" hint="The lead of a screw; for a belt, its pitch times the pulley's teeth"><Num value={shown(drive.gearbox.travel_per_rev ?? NaN, 1e3)} min={1e-3} onChange={(v) => g({ travel_per_rev: v / 1e3 })} /></Field>}
+                    <Field label="Ratio" hint={slides ? "Motor turns per turn of the screw or pulley; 1 = direct" : undefined}><Num value={drive.gearbox.ratio} min={1e-6} onChange={(v) => g({ ratio: v })} /></Field>
                     <Field label="Efficiency (0–1)"><Num value={drive.gearbox.efficiency} min={0.01} max={1} onChange={(v) => g({ efficiency: v })} /></Field>
+                    {slides ? <>
+                      <Field label="Backlash (µm)" hint="Axial play of the nut, or lost motion of the belt"><Num value={shown(drive.gearbox.backlash, 1e6)} min={0} onChange={(v) => g({ backlash: v / 1e6 })} /></Field>
+                      <Field label="Axial stiffness (N/µm)" hint="Screw, nut and support bearings in series"><Num value={shown(drive.gearbox.stiffness, 1e-6)} min={1e-9} onChange={(v) => g({ stiffness: v * 1e6 })} /></Field></> : <>
                     <Field label="Additional backlash (rad)" hint="Added to the backlash derived from the gear stages"><Num value={drive.gearbox.backlash} min={0} onChange={(v) => g({ backlash: v })} /></Field>
-                    <Field label="Torsional stiffness (N·m/rad)"><Num value={drive.gearbox.stiffness} min={1e-6} onChange={(v) => g({ stiffness: v })} /></Field>
+                    <Field label="Torsional stiffness (N·m/rad)"><Num value={drive.gearbox.stiffness} min={1e-6} onChange={(v) => g({ stiffness: v })} /></Field></>}
                     <Field label="Damping ratio"><Num value={drive.gearbox.damping_ratio} min={0} onChange={(v) => g({ damping_ratio: v })} /></Field>
                     <Field label="Data confidence"><select value={drive.gearbox.confidence} onChange={(e) => g({ confidence: e.target.value })}>{["specified", "measured", "estimated", "assumed"].map((c) => <option key={c}>{c}</option>)}</select></Field>
-                    <Field label="Output Coulomb friction (N·m)"><Num value={drive.friction} min={0} onChange={(v) => setDrive({ ...drive, friction: v })} /></Field>
-                    <Field label="Output viscous damping (N·m·s/rad)"><Num value={drive.damping} min={0} onChange={(v) => setDrive({ ...drive, damping: v })} /></Field>
+                    <Field label={slides ? "Guide friction (N)" : "Output Coulomb friction (N·m)"}><Num value={drive.friction} min={0} onChange={(v) => setDrive({ ...drive, friction: v })} /></Field>
+                    <Field label={`${slides ? "Guide" : "Output"} viscous damping (${u.damping})`}><Num value={drive.damping} min={0} onChange={(v) => setDrive({ ...drive, damping: v })} /></Field>
                     <Field label="Source" wide><input className="input" value={drive.gearbox.source} onChange={(e) => g({ source: e.target.value })} /></Field>
                   </div>
                 </Panel>
@@ -252,13 +322,13 @@ export function MechanicsScreen() {
                     </tbody></table>)}
                   <div className="tree-group">What the tolerances act on</div>
                   <table className="grid"><tbody>
-                    {md.spec.effects.filter((e) => e.joint === active).map((e, i) => <tr key={i}><td>{e.tolerance}</td><td className="muted">→ {e.target.replace(/_/g, " ")}</td><td>{e.mode}</td></tr>)}
+                    {md.spec.effects.filter((e) => e.joint === active).map((e, i) => <tr key={i}><td>{e.tolerance}</td><td className="muted">→ {(effectTargets(slides).find((t) => t.key === e.target)?.label ?? e.target.replace(/_/g, " ")).toLowerCase()}</td><td>{e.mode}</td></tr>)}
                     {md.spec.joint_axes.filter((a) => a.joint === active).map((a) => <tr key={a.joint}><td>{[...a.seats, ...a.journals].join(", ")}</td><td className="muted">→ joint axis</td><td>real features</td></tr>)}
                     {md.spec.radial_supports.filter((r) => r.joint === active).map((r, i) => <tr key={`r${i}`}><td>bearing fits and clearance</td><td className="muted">→ radial play, tilt</td><td>span {fmt(r.bearing_span * 1000)} mm</td></tr>)}
                   </tbody></table>
                   <div className="tree-group">Held joints (ideal servo)</div>
                   {Object.keys(md.spec.held_joints).length === 0 ? <div className="list-item dim"><span className="name">none</span></div>
-                    : Object.entries(md.spec.held_joints).map(([j, v]) => <div key={j} className="list-item"><span className="name">{j}</span><span className="mono">{fmt((v * 180) / Math.PI)}°</span></div>)}
+                    : Object.entries(md.spec.held_joints).map(([j, v]) => <div key={j} className="list-item"><span className="name">{j}</span><span className="mono">{fmt(v * unitsOf(jointOf(md, j).slides).position[0])}{jointOf(md, j).slides ? " " : ""}{unitsOf(jointOf(md, j).slides).position[1]}</span></div>)}
                   <div className="tree-group">Assumptions</div>
                   <ul className="small muted" style={{ margin: "0 0 8px", paddingLeft: 26 }}>{md.spec.assumptions.map((a, i) => <li key={i}>{a}</li>)}</ul>
                 </Panel>
@@ -273,9 +343,9 @@ export function MechanicsScreen() {
                 {(drive.controller.kind ?? "servo") === "servo" ? (<>
                   <Field label="Position sensor" hint="On the output, the loop closes around backlash">
                     <select value={drive.controller.feedback ?? "motor"} onChange={(e) => c({ feedback: e.target.value as Controller["feedback"] })}>
-                      <option value="motor">Motor encoder</option><option value="output">Motor + output encoder (dual loop)</option></select></Field>
+                      <option value="motor">Motor encoder</option><option value="output">{slides ? "Motor encoder + linear scale (dual loop)" : "Motor + output encoder (dual loop)"}</option></select></Field>
                   <Field label="Loop bandwidth (rad/s)"><Num value={drive.controller.bandwidth} min={1e-3} onChange={(v) => c({ bandwidth: v })} /></Field>
-                  <Field label="Encoder counts per revolution" hint="Of the sensed shaft. Empty = ideal sensor">
+                  <Field label={slides && drive.controller.feedback === "output" ? "Linear scale counts per metre" : "Encoder counts per revolution"} hint={slides && drive.controller.feedback === "output" ? "1 000 000 = a 1 µm scale. Empty = ideal" : "Of the sensed shaft. Empty = ideal sensor"}>
                     <input className="input num" type="number" min={1} step={1} value={drive.controller.encoder_counts ?? ""}
                       onChange={(e) => c({ encoder_counts: e.target.value ? Math.max(1, Math.round(Number(e.target.value))) : null })} /></Field>
                   {drive.controller.feedback === "output" && (
@@ -289,21 +359,23 @@ export function MechanicsScreen() {
                     <input className="input num" type="number" min={1} step={1} value={drive.controller.microsteps ?? ""}
                       onChange={(e) => c({ microsteps: e.target.value ? Math.max(1, Math.round(Number(e.target.value))) : null })} /></Field>
                   <Field label="Detent torque (N·m)" hint="Cogging at the motor shaft; pulls microsteps towards full steps"><Num value={drive.controller.detent_torque ?? 0} min={0} onChange={(v) => c({ detent_torque: v })} /></Field>
-                  <Field label="Pull-out torque at the output" hint="Peak motor torque × ratio, at standstill"><input className="input num" readOnly value={`${fmt(drive.motor.peak_torque * drive.gearbox.ratio)} N·m`} /></Field>
+                  <Field label={slides ? "Pull-out force" : "Pull-out torque at the output"} hint={slides ? "Peak motor torque × 2π / travel per turn, at standstill" : "Peak motor torque × ratio, at standstill"}><input className="input num" readOnly value={`${fmt(drive.motor.peak_torque * outputRatio(drive))} ${u.load}`} /></Field>
                 </>)}
-                <Field label="Breakaway friction (N·m)" hint="Empty = same as Coulomb friction (no Stribeck effect)">
+                <Field label={`Breakaway friction (${u.load})`} hint="Empty = same as Coulomb friction (no Stribeck effect)">
                   <input className="input num" type="number" min={0} step="any" value={drive.static_friction ?? ""}
                     onChange={(e) => setDrive({ ...drive, static_friction: e.target.value === "" ? null : Math.max(0, Number(e.target.value)) })} /></Field>
-                <Field label="Bearing friction arm (mm)" hint="Friction coefficient × bore radius: friction grows with the joint's radial load">
-                  <Num value={(drive.bearing_friction_arm ?? 0) * 1e3} min={0} onChange={(v) => setDrive({ ...drive, bearing_friction_arm: v / 1e3 })} /></Field>
-                <Field label="Stribeck velocity (rad/s)"><Num value={drive.stribeck_velocity ?? 0.01} min={1e-6} onChange={(v) => setDrive({ ...drive, stribeck_velocity: v })} /></Field>
-                <Field label="End stops" hint="Mechanical limits of the output, degrees">
+                {slides ? <Field label="Guide friction coefficient" hint="Friction that grows with the load across the guide: about 0.003 for ball rails, 0.05 to 0.15 for plain bushings">
+                  <Num value={drive.bearing_friction_arm ?? 0} min={0} onChange={(v) => setDrive({ ...drive, bearing_friction_arm: v })} /></Field>
+                : <Field label="Bearing friction arm (mm)" hint="Friction coefficient × bore radius: friction grows with the joint's radial load">
+                  <Num value={(drive.bearing_friction_arm ?? 0) * 1e3} min={0} onChange={(v) => setDrive({ ...drive, bearing_friction_arm: v / 1e3 })} /></Field>}
+                <Field label={`Stribeck velocity (${u.siSpeed})`}><Num value={drive.stribeck_velocity ?? 0.01} min={1e-6} onChange={(v) => setDrive({ ...drive, stribeck_velocity: v })} /></Field>
+                <Field label="End stops" hint={`Mechanical limits of the ${slides ? "carriage, mm" : "output, degrees"}`}>
                   <div className="row" style={{ gap: 6 }}>
                     <input type="checkbox" aria-label="End stops enabled" checked={!!drive.limits}
-                      onChange={(e) => setDrive({ ...drive, limits: e.target.checked ? [-Math.PI / 2, Math.PI / 2] : null })} />
+                      onChange={(e) => setDrive({ ...drive, limits: e.target.checked ? (jointOf(md, active ?? "").range ?? (slides ? [0, 0.2] : [-Math.PI / 2, Math.PI / 2])) : null })} />
                     {drive.limits && <>
-                      <Num ariaLabel="Lower stop (deg)" value={drive.limits[0] * DEG} onChange={(v) => setDrive({ ...drive, limits: [v / DEG, drive.limits![1]] })} />
-                      <Num ariaLabel="Upper stop (deg)" value={drive.limits[1] * DEG} onChange={(v) => setDrive({ ...drive, limits: [drive.limits![0], v / DEG] })} /></>}
+                      <Num ariaLabel={`Lower stop (${posUnit === "°" ? "deg" : posUnit})`} value={shown(drive.limits[0], pos)} onChange={(v) => setDrive({ ...drive, limits: [v / pos, drive.limits![1]] })} />
+                      <Num ariaLabel={`Upper stop (${posUnit === "°" ? "deg" : posUnit})`} value={shown(drive.limits[1], pos)} onChange={(v) => setDrive({ ...drive, limits: [drive.limits![0], v / pos] })} /></>}
                   </div></Field>
               </div>
               {drive.limits && drive.limits[0] >= drive.limits[1] && <Alert kind="bad">The lower end stop must be below the upper one.</Alert>}
@@ -316,13 +388,13 @@ export function MechanicsScreen() {
               {dirty && <span className="small muted">Runs your unsaved edits (nothing is saved)</span>}
               <button className="btn primary small" disabled={running} onClick={run}><Play />{running ? "Simulating…" : "Run task"}</button></>}>
               <div className="task-run">
-                <div className="task-run-editor"><TaskEditor task={task} joints={driven} onChange={setTask} /></div>
+                <div className="task-run-editor"><TaskEditor task={task} joints={joints} onChange={setTask} /></div>
                 <div className="task-run-result">
                   {!result ? <Empty title="Not simulated yet">Run the task to see joint motion, torque demand and positioning error of the nominal design.</Empty>
                     : !result.valid ? <Alert kind="bad">The simulation is invalid: {result.message}</Alert> : (<>
                       {result.message && <Alert kind="info">{cap(result.message) as string}.</Alert>}
                       <div className="grid4" style={{ marginBottom: 8 }}>
-                        {["backlash", "ee_error_max", "lost_motion", "frf_bandwidth", "frf_peak_frequency", "frf_gain_peak", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits", "current_peak", "copper_loss_mean", "winding_temperature_rise", "bearing_radial_load_max"].filter((k) => k in result.metrics).map((k) => (
+                        {["backlash", "travel_backlash", "ee_error_max", "lost_motion", "travel_lost_motion", "frf_bandwidth", "frf_peak_frequency", "frf_gain_peak", "torque_utilisation_peak", "steps_lost", "stepper_load_angle_peak", "end_stop_hits", "current_peak", "copper_loss_mean", "winding_temperature_rise", "bearing_radial_load_max"].filter((k) => k in result.metrics).map((k) => (
                           <Stat key={k} label={metricLabel(k)} value={metricFmt(k, result.metrics[k])}
                             sub={prev && k in prev.result.metrics ? `previous ${metricFmt(k, prev.result.metrics[k])}` : undefined} />))}
                       </div>
@@ -330,6 +402,10 @@ export function MechanicsScreen() {
                         <Alert kind="warn">At the lowest frequency the output moves only {pct(result.trace.frf_gain[0])} of the command: the amplitude is probably inside the backlash dead band (no load holds a flank in contact). Increase the amplitude, or test at a pose where gravity preloads the gearbox.</Alert>)}
                       {task.type === "frequency_response" && (result.metrics.frf_distortion_max ?? 0) > 0.1 && (result.trace.frf_gain?.[0] ?? 1) >= 0.5 && (
                         <Alert kind="warn">The output is not a clean sine (distortion up to {pct(result.metrics.frf_distortion_max, 0)} of the response): backlash, friction or saturation make it nonlinear, so gain and phase describe only the fundamental at this amplitude.</Alert>)}
+                      {task.type !== "frequency_response" && (result.metrics.saturated_fraction ?? 0) > 0.002 && (
+                        <Alert kind="warn">{(result.metrics.motor_speed_ratio_peak ?? 0) >= 0.995
+                          ? `The motor ran at its top speed and could not follow the command during ${metricFmt("saturated_fraction", result.metrics.saturated_fraction)} of the run. Allow more time, or use a faster motor or a ${slides ? "longer travel per turn" : "lower ratio"}.`
+                          : `The motor was at its torque limit during ${metricFmt("saturated_fraction", result.metrics.saturated_fraction)} of the run.`}</Alert>)}
                       {task.type === "frequency_response" && (result.metrics.saturated_fraction ?? 0) > 0 && (
                         <Alert kind="warn">The motor reached its torque limit during {metricFmt("saturated_fraction", result.metrics.saturated_fraction)} of the run, so the response is not linear at this amplitude. Reduce the amplitude or the highest frequency.</Alert>)}
                       {runLabel && <p className="small muted" style={{ margin: "0 0 8px" }}>

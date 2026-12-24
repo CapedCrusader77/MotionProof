@@ -4,9 +4,10 @@ import { api } from "../lib/api";
 import { useAsync } from "../hooks/useAsync";
 import { useExperiment, useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
-import type { Constraint, Distribution, ExperimentConfig, Progress, Task } from "../lib/types";
-import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Stat, fmt, metricLabel, metricUnit, pct } from "../components/ui";
-import { TASK_LABEL, TASK_METRICS, TaskEditor, defaultTask } from "../components/TaskEditor";
+import type { Constraint, Distribution, ExperimentConfig, Progress } from "../lib/types";
+import { Alert, Badge, Empty, Field, Load, MetricNum, NeedSelection, Num, Panel, Stat, fmt, metricLabel, metricUnit, pct } from "../components/ui";
+import { TASK_LABEL, TaskEditor, taskMetrics } from "../components/TaskEditor";
+import { useTask } from "../hooks/useTask";
 import { statusBadge } from "./projects";
 
 const STEPS = ["Model", "Manufacturing", "Operating", "Sampling", "Task", "Constraints", "Review", "Launch"];
@@ -26,7 +27,7 @@ export function BuilderScreen() {
   const tols = useAsync(modelId ? () => api.tolerances(modelId) : null, [modelId]);
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
-  const [task, setTask] = useState<Task | null>(null);
+  const { joints, task, setTask } = useTask(model.data);
   const [method, setMethod] = useState("monte_carlo");
   const [samples, setSamples] = useState(200);
   const [seed, setSeed] = useState(42);
@@ -41,7 +42,6 @@ export function BuilderScreen() {
   const [probe, setProbe] = useState<{ metrics: Record<string, number>; seconds: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const driven = Object.keys(model.data?.spec.drives ?? {});
-  useEffect(() => { if (driven.length && !task) setTask(defaultTask("reversal", driven[0])); }, [driven, task]);
   // one nominal run supplies the available metrics, their nominal values and a time estimate
   useEffect(() => {
     if (!modelId || !task) return;
@@ -89,12 +89,10 @@ export function BuilderScreen() {
     } catch (e) { notify("error", (e as Error).message); } finally { setBusy(false); }
   };
   const addConstraint = (metric: string) => {
-    const [k] = metricUnit(metric);
     const base = probe?.metrics[metric] ?? 0;
     const lower = metric.startsWith("min_");
     // the limit starts at the nominal result so the engineer consciously sets the requirement
     setConstraints([...constraints, { name: metric, metric, op: lower ? ">=" : "<=", limit: Number((base).toPrecision(4)) }]);
-    void k;
   };
 
   return (
@@ -142,19 +140,19 @@ export function BuilderScreen() {
               <Field label="Random seed"><Num value={seed} step={1} onChange={setSeed} /></Field>
               {["latin_hypercube", "sobol"].includes(method) && <Field label="Randomised replicates" hint="≥ 2 gives a confidence interval"><Num value={replicates} min={1} max={64} step={1} onChange={setReplicates} /></Field>}
             </div><Alert kind="info">{SAMPLING[method]}</Alert></div>}
-            {step === 4 && task && <div className="col"><TaskEditor task={task} joints={driven} onChange={(t) => { setTask(t); setConstraints([]); }} />
+            {step === 4 && task && <div className="col"><TaskEditor task={task} joints={joints} onChange={(t) => { setTask(t); setConstraints([]); }} />
               <p className="small muted">Changing the task clears the constraints, because the available metrics differ per task.</p></div>}
             {step === 5 && <div className="col">
               <div className="row center wrap"><span className="muted">Add a constraint on:</span>
-                {(task ? [...TASK_METRICS[task.type], "steps_lost", "end_stop_hits", "winding_temperature_rise"] : []).filter((k) => metrics.includes(k)).map((k) => <button key={k} className="btn small" onClick={() => addConstraint(k)}><Plus />{metricLabel(k)}</button>)}
+                {(task ? [...taskMetrics(task, joints), "steps_lost", "end_stop_hits", "winding_temperature_rise"] : []).filter((k) => metrics.includes(k)).map((k) => <button key={k} className="btn small" onClick={() => addConstraint(k)}><Plus />{metricLabel(k)}</button>)}
                 <select style={{ width: 210 }} value="" onChange={(e) => { if (e.target.value) addConstraint(e.target.value); }} aria-label="Other metric">
                   <option value="">Other metric…</option>{metrics.map((k) => <option key={k} value={k}>{metricLabel(k)}</option>)}</select></div>
               {constraints.length === 0 ? <Empty title="No constraints">A constraint turns a measured quantity into a pass/fail requirement. Each new limit starts at the nominal result; set it to your actual requirement.</Empty> : (
-                <table className="grid"><thead><tr><th>Name</th><th>Metric</th><th /><th className="num">Limit (SI)</th><th className="num">Displayed as</th><th className="num">Nominal result</th><th /></tr></thead><tbody>
+                <table className="grid"><thead><tr><th>Name</th><th>Metric</th><th /><th className="num">Limit</th><th>Unit</th><th className="num">Nominal result</th><th /></tr></thead><tbody>
                   {constraints.map((c, i) => { const [k, u] = metricUnit(c.metric); const upd = (p: Partial<Constraint>) => setConstraints(constraints.map((x, j) => (j === i ? { ...x, ...p } : x)));
                     return (<tr key={i}><td><input className="input" value={c.name} onChange={(e) => upd({ name: e.target.value })} aria-label="Constraint name" /></td><td>{metricLabel(c.metric)}</td>
                       <td><select value={c.op} onChange={(e) => upd({ op: e.target.value as Constraint["op"] })} aria-label="Operator" style={{ width: 60 }}><option>{"<="}</option><option>{">="}</option></select></td>
-                      <td style={{ width: 130 }}><Num value={c.limit} onChange={(v) => upd({ limit: v })} ariaLabel="Limit" /></td><td className="num">{fmt(c.limit * k)} {u}</td>
+                      <td style={{ width: 130 }}><MetricNum metric={c.metric} value={c.limit} onChange={(v) => upd({ limit: v })} ariaLabel="Limit" /></td><td className="muted">{u}</td>
                       <td className="num">{fmt((probe?.metrics[c.metric] ?? NaN) * k)} {u}</td>
                       <td><button className="btn ghost small" onClick={() => setConstraints(constraints.filter((_, j) => j !== i))} aria-label="Remove constraint"><Trash2 /></button></td></tr>); })}
                 </tbody></table>)}</div>}

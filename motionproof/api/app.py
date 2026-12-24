@@ -433,9 +433,9 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             raw["tolerances"] = [t for t in raw.get("tolerances", []) if t["id"] != tolerance_id]
             if len(raw["tolerances"]) == before:
                 raise NotFound(f"tolerance {tolerance_id!r} not found")
-            # what the tolerance does to a solid belongs to it and goes with it
-            raw["geometry_effects"] = [e for e in raw.get("geometry_effects", [])
-                                       if e["tolerance"] != tolerance_id]
+            # what the tolerance does to a solid or a drive belongs to it and goes with it
+            for key in ("geometry_effects", "effects"):
+                raw[key] = [e for e in raw.get(key, []) if e["tolerance"] != tolerance_id]
         services.edit_spec(store, model_id, mutate)
         return tolerance_list(model_id)
 

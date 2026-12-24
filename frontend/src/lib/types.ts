@@ -58,7 +58,7 @@ export interface Motor {
   source: string; confidence: string;
 }
 export interface Gearbox {
-  ratio: number; efficiency: number; backlash: number; stiffness: number;
+  ratio: number; travel_per_rev?: number | null; efficiency: number; backlash: number; stiffness: number;
   damping_ratio: number; source: string; confidence: string;
 }
 export interface Controller {
@@ -71,6 +71,8 @@ export interface Drive {
   friction: number; damping: number;
   static_friction?: number | null; stribeck_velocity?: number; limits?: [number, number] | null; bearing_friction_arm?: number;
 }
+/** Carries a tolerance into a parameter of a joint's drive (reduced order). */
+export interface Effect { tolerance: string; joint: string; target: string; mode: "add" | "set" | "scale"; gain: number }
 export interface GearStage {
   id: string; joint: string; order: number; sun_teeth: number; planet_teeth: number;
   ring_teeth: number; planets: number; module: number; pressure_angle: number;
@@ -82,7 +84,7 @@ export interface Spec {
   tolerances: Tolerance[]; correlations: Correlation[];
   fits: { id: string; shaft: string; bore: string; role: string; joint?: string | null }[];
   gear_stages: GearStage[]; drives: Dict<Drive>; held_joints: Dict;
-  effects: { tolerance: string; joint: string; target: string; mode: string; gain: number }[];
+  effects: Effect[];
   end_effector?: { body: string; offset: number[] } | null;
   simulation: { timestep: number; gravity: number[] }; assumptions: string[];
   radial_supports: { joint: string; bearing_span: number }[];
@@ -95,7 +97,7 @@ export type GeometryParameter = "diameter" | "offset_x" | "offset_y" | "tilt_x" 
 export interface GeometryEffect { tolerance: string; feature: string; parameter: GeometryParameter }
 export interface PartMaterial { density: number; fill?: number; source: string; confidence: string }
 export interface MovingBody {
-  id: string; parent?: string | null; components: string[]; joint: string;
+  id: string; parent?: string | null; components: string[]; joint: string; motion?: "revolute" | "prismatic";
   seats: string[]; journals: string[]; range?: [number, number] | null; reverse?: boolean;
 }
 export interface Mechanism { bodies: MovingBody[]; materials: Dict<PartMaterial> }
@@ -103,7 +105,7 @@ export interface MechanismRequest {
   bodies: (MovingBody & { pairs: string[] })[]; materials: Dict<PartMaterial>;
   tip: { body: string; point_mm: number[] } | null;
 }
-/** A shaft that sits in a bore of another part: a candidate revolute joint. */
+/** A shaft that sits in a bore of another part: a candidate joint. */
 export interface ShaftBorePair {
   id: string; clearance_mm: number; engaged_mm: number; centre: number[]; direction: number[];
   shaft: PairSide; bore: PairSide;
@@ -114,7 +116,7 @@ export interface ModelDetail extends ModelRow {
   fingerprint: string; geometry_fingerprint: string; spec: Spec; components: Component[];
   units: Dict<string>; import_warnings: string[]; joints: string[]; has_dynamics: boolean;
   source_file?: string | null;
-  dynamics?: { joints: { name: string; type: string; range: number[] }[] } | null;
+  dynamics?: { joints: { name: string; type: string; limited?: boolean; range: number[] }[] } | null;
 }
 export interface Check { area: string; status: "ok" | "warning" | "error" | "info"; message: string }
 export interface Finding { tolerance: string | null; severity: string; message: string }
@@ -137,7 +139,7 @@ export interface ToleranceList {
 export interface JointVariant {
   joint: string; ratio: number; backlash: number; efficiency: number; stiffness: number;
   friction: number; damping: number; torque_scale: number; radial_play: number;
-  tilt_x: number; tilt_y: number; offset: number[]; zero_offset: number;
+  tilt_x: number; tilt_y: number; offset: number[]; zero_offset: number; slides?: boolean; lead_error?: number;
 }
 export interface FitResult {
   fit: string; shaft: number; bore: number; clearance: number; unit: string; state: string;
@@ -177,7 +179,7 @@ export interface VariantDetail {
 }
 export interface Pose {
   bodies: Dict<{ pos: number[]; quat: number[] }>;
-  joints?: { name: string; anchor: number[]; axis: number[]; range: number[] | null; driven: boolean }[];
+  joints?: { name: string; anchor: number[]; axis: number[]; range: number[] | null; driven: boolean; type?: string }[];
 }
 export type Task =
   | { type: "point_to_point"; start: Dict; target: Dict; duration: number; settle?: number; payload_mass?: number }
@@ -189,6 +191,8 @@ export type Task =
 export type Trace = Dict<number[]>;
 export interface SimResult {
   valid: boolean; metrics: Dict; message: string; trace: Trace; fidelity?: string;
+  /** driven joints (revolute | prismatic) and the one the trace shows first */
+  joints?: Dict<string>; focus?: string;
   measurements: { label: string; time: number; ee_error: number; angle_error: Dict }[];
   variant?: Variant;
 }
@@ -232,7 +236,7 @@ export interface Scenario {
   id: string; index: number; replicate: number; valid: boolean; passed: boolean; message: string;
   values: Dict; operating: Dict; metrics: Dict; failures: Failure[]; out_of_spec: string[];
   constraints: Dict<{ value: number; passed: boolean; margin: number }>;
-  trace?: Trace; variant?: Variant;
+  trace?: Trace; trace_joints?: Dict<string>; trace_focus?: string; variant?: Variant;
 }
 export interface Hist { x: number[]; count: number[]; width?: number }
 export interface RankRow { parameter: string; rho: number; interval: [number, number]; p_value: number; direction: string; note?: string }

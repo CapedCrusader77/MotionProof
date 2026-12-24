@@ -327,6 +327,8 @@ def readiness(model: MechanicalModel) -> dict[str, Any]:
             add("dynamics", "ok", f"drives on {sorted(spec.drives)}; model compiles")
         except Exception as exc:
             add("dynamics", "error", str(exc))
+        for status_, message in _chain_findings(model):
+            add("dynamics", status_, message)
         for name, d in spec.drives.items():
             for part, conf in (("motor", d.motor.confidence), ("gearbox", d.gearbox.confidence)):
                 if conf == Confidence.ASSUMED:
@@ -338,6 +340,36 @@ def readiness(model: MechanicalModel) -> dict[str, Any]:
               else "ready")
     return {"status": status, "checks": checks, "tolerance_findings": findings,
             "fidelity": spec.fidelity.value}
+
+
+def _chain_findings(model: MechanicalModel) -> list[tuple[str, str]]:
+    """Joints nobody holds, and a reported point that no drive can move."""
+    m, spec = model.mj_model, model.spec
+    assert m is not None
+    out: list[tuple[str, str]] = []
+    names = model.joint_names()
+    free = [str(j) for j in names if j not in spec.drives and j not in spec.held_joints]
+    if free:
+        verbs = ("has", "is") if len(free) == 1 else ("have", "are")
+        out.append(("warning", f"{', '.join(free)} {verbs[0]} no drive and {verbs[1]} not held: "
+                               "free to swing or slide in every simulation"))
+    ee = spec.end_effector
+    body = -1 if ee is None else mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, ee.body)
+    if ee is not None and body >= 0:
+        chain = set()
+        while body > 0:
+            first = int(m.body_jntadr[body])
+            chain |= {names[j] for j in range(first, first + int(m.body_jntnum[body]))}
+            body = int(m.body_parentid[body])
+        idle = sorted(set(spec.drives) - chain)
+        if len(idle) == len(spec.drives):
+            out.append(("error", f"the reported point is on {ee.body!r}, which no driven joint "
+                                 "moves: its error would always be zero"))
+        elif idle:
+            out.append(("warning", f"the reported point is on {ee.body!r}; errors of "
+                                   f"{', '.join(idle)}, further along the chain, do not show "
+                                   "in it"))
+    return out
 
 
 def _off_the_joint(model: MechanicalModel, ja: JointAxis) -> list[str]:
