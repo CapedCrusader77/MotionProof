@@ -515,6 +515,15 @@ class Engine:
         apply_payload(model, self.ee_body, payload_mass, self.ee_offset)
         return model
 
+    def _swinging(self, model: mujoco.MjModel) -> list[str]:
+        """Joints that nothing moves or holds: whatever they do is part of the result."""
+        loose = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j) or f"joint {j}"
+                 for j in range(model.njnt) if model.jnt_type[j] != mujoco.mjtJoint.mjJNT_FREE]
+        loose = [j for j in loose if j not in self.driven and j not in self.spec.held_joints]
+        what = "is neither driven nor held and moves" if len(loose) == 1 else \
+            "are neither driven nor held and move"
+        return [f"{', '.join(loose)} {what} freely"] if loose else []
+
     def _beyond_travel(self, model: mujoco.MjModel, plan: Plan) -> list[str]:
         """Joints that the task sends past the end of their travel."""
         out = []
@@ -646,7 +655,7 @@ class Engine:
     def _run(self, variant: Variant, plan: Plan, payload: float, keep_trace: bool,
              trace_points: int = MAX_TRACE) -> SimResult:
         model, data, drives = self._start(variant, plan, payload, 1)
-        notes = self._beyond_travel(model, plan)
+        notes = self._swinging(model) + self._beyond_travel(model, plan)
         fastest = max(drives, key=lambda d: d.refinement())
         refine = fastest.refinement()
         if refine > 1:

@@ -40,6 +40,7 @@ class Assembled:
     text: str | None  # None: the file stands alone and is used as it is
     files: list[Path] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    limits: dict[str, dict[str, float]] = field(default_factory=dict)  # effort, velocity per joint
     name: str | None = None  # what the file calls the machine, when its own name says nothing
     collision: bool = True  # draw collision shapes also where a body has shapes made for looking
 
@@ -412,6 +413,7 @@ def assemble(main: Path, root: Path | None = None) -> Assembled:
         _includes(files, tree, includes)
     spec, dynamics, left_out, named = _compile(files, ET.tostring(tree, encoding="unicode"),
                                                includes, renamed)
+    limits = _stated_limits(tree) if urdf else _actuator_limits(dynamics)
     warnings = []
     if left_out:
         warnings.append(f"{_count(left_out)} not found or in a format that cannot be read: "
@@ -432,7 +434,7 @@ def assemble(main: Path, root: Path | None = None) -> Assembled:
     alone = not (named or includes or left_out or len(spec.meshes)
                  or any(e.get("file") for e in tree.iter()))
     if alone:
-        return Assembled(drawing, dynamics, None, files.used, warnings, name, urdf)
+        return Assembled(drawing, dynamics, None, files.used, warnings, limits, name, urdf)
     out = _self_contained(spec, dynamics)
     try:
         written = mujoco.MjModel.from_xml_string(out)
@@ -443,7 +445,45 @@ def assemble(main: Path, root: Path | None = None) -> Assembled:
     if wrong:
         raise ImportFailure(f"{main.name}: the copy without meshes differs from the original in "
                             f"{', '.join(wrong)}")
-    return Assembled(drawing, dynamics, out, files.used, warnings, name, urdf)
+    return Assembled(drawing, dynamics, out, files.used, warnings, limits, name, urdf)
+
+
+def _stated_limits(urdf: ET.Element) -> dict[str, dict[str, float]]:
+    """Largest torque (or force) and speed of every joint, as a URDF states them."""
+    out: dict[str, dict[str, float]] = {}
+    for joint in urdf.findall("joint"):
+        limit = joint.find("limit")
+        for key in ("effort", "velocity"):
+            try:
+                value = float(limit.get(key, "0")) if limit is not None else 0.0
+            except ValueError:
+                continue
+            if 0.0 < value < 1e6:
+                out.setdefault(joint.get("name", ""), {})[key] = value
+    return out
+
+
+def _actuator_limits(model: mujoco.MjModel) -> dict[str, dict[str, float]]:
+    """Largest torque (or force) the actuators of an MJCF file can put on every joint."""
+    out: dict[str, dict[str, float]] = {}
+    for j in range(model.njnt):
+        effort = 0.0
+        for a in np.flatnonzero((model.actuator_trntype == mujoco.mjtTrn.mjTRN_JOINT)
+                                & (model.actuator_trnid[:, 0] == j)):
+            gear = abs(float(model.actuator_gear[a, 0]))
+            if model.actuator_forcelimited[a]:
+                effort += gear * float(np.abs(model.actuator_forcerange[a]).max())
+            elif model.actuator_ctrllimited[a] and \
+                    model.actuator_gaintype[a] == mujoco.mjtGain.mjGAIN_FIXED and \
+                    model.actuator_biastype[a] == mujoco.mjtBias.mjBIAS_NONE:
+                effort += gear * abs(float(model.actuator_gainprm[a, 0])) * float(
+                    np.abs(model.actuator_ctrlrange[a]).max())
+        if model.jnt_actfrclimited[j]:
+            allowed = float(np.abs(model.jnt_actfrcrange[j]).max())
+            effort = min(effort, allowed) if effort else allowed
+        if 0.0 < effort < 1e6:
+            out[str(mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j))] = {"effort": effort}
+    return out
 
 
 def _count(names: list[str]) -> str:

@@ -285,6 +285,13 @@ test("a robot is imported from the folder it was published in", async ({ page },
   await page.getByRole("button", { name: "Open in workbench" }).click();
   await page.getByText("link", { exact: true }).first().click();
   await expect(page.getByText("640 g")).toBeVisible(); // 0.4 x 0.04 x 0.04 m at 1000 kg/m3
+  // a first drive is sized for the joint: the loads are shown at once, and the first run holds
+  await page.goto("/#/mechanics");
+  await page.getByRole("button", { name: "Add drive to shoulder" }).click();
+  const loads = page.locator("tr", { has: page.getByText("any", { exact: true }).or(page.getByText(/…/)) }).filter({ hasText: "N·m" }).filter({ hasText: "shoulder" });
+  await expect(loads.getByText(/^\d+%$/)).toHaveCount(3);
+  await page.getByRole("button", { name: "Run task" }).click();
+  await expect(page.getByText("Torque utilisation peak")).toBeVisible();
   expect(errors).toEqual([]);
 });
 

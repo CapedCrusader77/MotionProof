@@ -11,6 +11,8 @@ Updated 2026-11-15. Version 0.3.0 (advanced upgrade).
 | Several drives: metrics, traces, static loads, step size | Fixed | tests/physics/test_two_joints.py against statics by hand; all tests fail on the old code. 39 recorded single-drive runs bit-identical | |
 | Imported URDF and MJCF: contacts, actuators, gravity compensation, armature and solver switches of the file | Fixed | tests/integration/test_imported_machines.py against `m g L cos(q)` | |
 | Import of robots as they are published: folders, `package://`, includes, missing meshes | Done | tests/integration/test_robot_files.py; by hand, 16 files of robosuite and gymnasium-robotics (2 of 16 before), holding torques of 14 within 0.3 % of a separate calculation | `.dae` shapes are not drawn; those files are not part of the repository |
+| Loads of the joints and drive sizing | Done | tests/physics/test_sizing.py: textbook two-link arm, agreement with the simulation within 3 %, ratio limits confirmed by simulated saturation | rigid links; RMS torque instead of a thermal model |
+| Several joints: time step along the whole path, energy balance | Fixed | tests/physics/test_two_joints.py; agreement with a step ten times finer | the balance rejects a run, it does not repair it |
 | Workspace integrity: concurrent edits, crashes, restarts, deletion | Fixed | tests/integration/test_workspace_integrity.py | the lock is per server process |
 | Web app: joints table, effects of tolerances, units | Done | 18 E2E tests; all 30 screens opened with three kinds of model at 1440 and 390 px without errors or overflow | |
 

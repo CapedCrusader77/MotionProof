@@ -241,8 +241,9 @@ def _import_mujoco(src: Path, original: Path, geo: Path, fmt: str, root: Path | 
     joints = []
     kinds = {0: "free", 1: "ball", 2: "prismatic", 3: "revolute"}
     for j in range(model.njnt):
-        joints.append({
-            "name": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j) or f"joint_{j}",
+        label = str(mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j))
+        joints.append(robot.limits.get(label, {}) | {
+            "name": label,
             "type": kinds[int(model.jnt_type[j])],
             "body": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY,
                                       int(model.jnt_bodyid[j])),

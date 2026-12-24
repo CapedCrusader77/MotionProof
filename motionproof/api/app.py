@@ -118,6 +118,11 @@ class TaskRun(_Body):
     drives: dict[str, Any] | None = None
 
 
+class DrivesIn(_Body):
+    model_id: str
+    joints: list[str] = Field(min_length=1)
+
+
 class ExperimentIn(_Body):
     model_id: str
     config: ExperimentConfig
@@ -484,6 +489,24 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         res = model.engine.run(variant, body.task, keep_trace=True)
         return res.to_dict() | {"variant": variant.to_dict(),
                                 "fidelity": model.spec.fidelity.value}
+
+    @app.post(f"{API}/tasks/loads")
+    def task_loads(body: TaskRun) -> dict[str, Any]:
+        """What the task asks of every driven joint, and how well its drive covers that."""
+        from motionproof.transmissions.sizing import requirements
+
+        model = services.load_model(store, body.model_id)
+        if body.drives is not None:
+            model = model.with_drives(body.drives)
+        return requirements(model, body.task)
+
+    @app.post(f"{API}/mechanics/suggest")
+    def mechanics_suggest(body: DrivesIn) -> dict[str, Any]:
+        """Invented drives, sized for the joints, to start with. Nothing is saved."""
+        from motionproof.transmissions.sizing import suggest_drive
+
+        model = services.load_model(store, body.model_id)
+        return {joint: suggest_drive(model, joint) for joint in body.joints}
 
     # ------------------------------------------------------------------ experiments
 

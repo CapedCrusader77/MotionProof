@@ -61,7 +61,7 @@ export function TaskEditor({ task, joints, onChange }: { task: Task; joints: Joi
   };
   /** One field per joint; with a single joint the label names the pose only when it has to. */
   const pose = (label: string, value: Dict, set: (v: Dict) => void, only?: (j: Joint) => boolean) =>
-    joints.filter((j) => !only || only(j)).map((j) => position(`${j.name} ${label}`, j.name, value[j.name] ?? 0, (v) => set({ ...value, [j.name]: v })));
+    joints.filter((j) => !only || only(j)).map((j) => position(`${label} · ${j.name}`, j.name, value[j.name] ?? 0, (v) => set({ ...value, [j.name]: v })));
   const time = (label: string, value: number | undefined, key: string) => (
     <Field label={`${label} (s)`} key={key}><Num value={value ?? NaN} min={0.05} onChange={(v) => onChange({ ...task, [key]: v } as Task)} /></Field>);
   const pick = (value: string) => (
@@ -69,7 +69,7 @@ export function TaskEditor({ task, joints, onChange }: { task: Task; joints: Joi
     <Field label="Joint"><select value={value} onChange={(e) => onChange({ ...defaultTask(task.type, joints, e.target.value), payload_mass: task.payload_mass })}>{joints.map((j) => <option key={j.name}>{j.name}</option>)}</select></Field>);
   const others = (j: Joint) => j.name !== about;
   const sweep = (j: Joint) => { const [k, u] = unitsOf(j.slides).position; return (
-    <Field key={j.name} label={`${j.name} poses (${u === "°" ? "deg" : u}, comma-separated)`} wide>
+    <Field key={j.name} label={`Poses · ${j.name} (${u === "°" ? "deg" : u}, comma-separated)`} wide>
       <input className="input mono" defaultValue={task.type === "workspace_sweep" ? task.poses.map((p) => shown(p[j.name] ?? 0, k)).map((v) => Number(v.toFixed(4))).join(", ") : ""}
         onBlur={(e) => { if (task.type !== "workspace_sweep") return;
           const vals = e.target.value.split(/[,\s]+/).filter(Boolean).map(Number).filter(Number.isFinite);
@@ -90,7 +90,7 @@ export function TaskEditor({ task, joints, onChange }: { task: Task; joints: Joi
         {pick(task.joint)}
         {position("Target", task.joint, task.target[task.joint] ?? 0, (v) => onChange({ ...task, target: { ...task.target, [task.joint]: v } }))}
         {position("Excursion", task.joint, task.excursion ?? 0.2, (v) => onChange({ ...task, excursion: v }))}
-        {pose("held at", task.target, (v) => onChange({ ...task, target: v }), others)}
+        {pose("Held", task.target, (v) => onChange({ ...task, target: v }), others)}
         {time("Move time", task.move_time, "move_time")}{time("Settle time", task.settle, "settle")}</>}
       {task.type === "static_hold" && <>
         {pose("pose", task.pose, (v) => onChange({ ...task, pose: v }))}
@@ -107,7 +107,7 @@ export function TaskEditor({ task, joints, onChange }: { task: Task; joints: Joi
         {pick(task.joint)}
         {position("Centre pose", task.joint, task.pose[task.joint] ?? 0, (v) => onChange({ ...task, pose: { ...task.pose, [task.joint]: v } }))}
         {position("Amplitude", task.joint, task.amplitude ?? 0.005, (v) => onChange({ ...task, amplitude: v }))}
-        {pose("held at", task.pose, (v) => onChange({ ...task, pose: v }), others)}
+        {pose("Held", task.pose, (v) => onChange({ ...task, pose: v }), others)}
         <Field label="Cycles per frequency" hint="The second half is fitted; more cycles for lightly damped resonances">
           <Num value={task.cycles ?? 12} min={4} max={60} step={1} onChange={(v) => onChange({ ...task, cycles: Math.round(v) })} /></Field>
         <Field label="Frequencies (Hz, increasing)" wide

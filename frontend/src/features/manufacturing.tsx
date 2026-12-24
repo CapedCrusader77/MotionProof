@@ -179,13 +179,14 @@ export function TolerancesScreen() {
     setBusy(true);
     try {
       if (isNew) await api.createTolerance(modelId, draft); else await api.updateTolerance(modelId, draft);
+      const now = (await api.model(modelId)).spec; // the screen may lag behind the last save
       const feature = model.data?.spec.features.find((f) => f.id === draft.feature);
-      const before: GeometryEffect[] = model.data?.spec.geometry_effects ?? [];
+      const before: GeometryEffect[] = now.geometry_effects;
       // a diameter needs no entry: its meaning is clear from the tolerance itself
       const wanted = onSolid(model.data, feature) && draft.characteristic !== "diameter" && geo && feature
         ? [{ tolerance: draft.id, feature: feature.id, parameter: geo }] : [];
       const after = [...before.filter((e) => e.tolerance !== draft.id), ...wanted];
-      const effects = model.data?.spec.effects ?? [];
+      const effects = now.effects;
       const acting = [...effects.filter((e) => e.tolerance !== draft.id), ...acts.map((e) => ({ ...e, tolerance: draft.id }))];
       const changed = { ...(JSON.stringify(after) !== JSON.stringify(before) ? { geometry_effects: after } : {}),
         ...(JSON.stringify(acts) !== JSON.stringify(effects.filter((e) => e.tolerance === draft.id)) ? { effects: acting } : {}) };

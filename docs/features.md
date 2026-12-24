@@ -5,6 +5,7 @@
 | **Import** | STEP, STL, OBJ, URDF, MJCF; cylinder detection on STEP solids; exact B-rep fit measurement |
 | **From STEP to motion** | state which parts of a STEP assembly move: shafts that sit in bores are found, and joint axes, masses and inertias come from the solids; tolerances then change the real parts, which move the joint; any virtual assembly exports as STEP ([details](step-to-motion.md)) |
 | **Tolerances** | six distributions, Gaussian-copula correlation, five sampling designs, Cp/Cpk, stack-ups |
+| **Drive sizing** | what a task asks of every joint by inverse dynamics, the share of the motor's torque and speed that takes, the gear ratios that would do, a drive to start with ([details](drive-sizing.md)) |
 | **Linear axes** | joints that slide on a screw, belt or rack, from STEP, URDF or MJCF: lead and periodic error, nut play, guide friction and play, linear scale, screw growth with temperature ([details](linear-axes.md)) |
 | **Dynamics** | MuJoCo multibody plus motor torque-speed limit, gearbox backlash, stiffness, efficiency and friction; optional breakaway (Stribeck) friction, open-loop stepper with step loss, output encoder (dual loop), encoder resolution, end stops, back-EMF limit with current, copper loss and winding temperature rise ([details](dynamic-simulation.md#optional-drive-physics)) |
 | **What-if** | edit a drive on the Mechanical model screen and run it without saving; the previous run stays on the charts for comparison; `MechanicalModel.with_drives` in Python |

@@ -21,6 +21,15 @@
   when every mesh lay right beside it. Now a whole folder can be dropped: subfolders, `package://`
   paths, includes, missing or unreadable meshes, floating bases. Of 16 published robot files 2 loaded
   before and 16 do now; their holding torques agree with a separate calculation.
+* **What a task asks of every joint** ([docs](docs/drive-sizing.md)): torque or force, speed and inertia
+  by inverse dynamics, the share of the motor's torque, continuous torque and speed that takes, and the
+  gear ratios with which the motor could do it. On the Mechanical model screen and as
+  `motionproof model loads`.
+* A new drive starts with values that can move its joint, taken from the limits in the robot file or from
+  the weight it carries, and marked as assumed. It used to be 1 N·m without a gearbox for every joint.
+  All free joints can be driven or held with one click; `motionproof model drives` does it on the
+  command line.
+* A run names the joints that are neither driven nor held.
 * A task that sends a joint past the end of its travel says so.
 * **Fixed: runs that fell apart half-way.** With two or more joints the time step was judged at the poses
   where a move stops. An arm that passes through its straight pose swings much faster there; such runs

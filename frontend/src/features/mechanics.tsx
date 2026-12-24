@@ -6,9 +6,9 @@ import { useAsync } from "../hooks/useAsync";
 import { useTask } from "../hooks/useTask";
 import { driveSlides, effectTargets, jointOf, outputRatio, shown, unitsOf } from "../lib/joints";
 import { useApp } from "../stores/app";
-import type { Drive, ModelDetail, SimResult } from "../lib/types";
+import type { Drive, ModelDetail, SimResult, Task } from "../lib/types";
 import type { Controller } from "../lib/types";
-import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Stat, Tabs, cap, fmt, metricFmt, metricLabel, pct } from "../components/ui";
+import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Spinner, Stat, Tabs, cap, fmt, metricFmt, metricLabel, pct } from "../components/ui";
 import { Lines, traceRows } from "../components/charts";
 import { TaskEditor } from "../components/TaskEditor";
 import { MechanismBuilder, MechanismSummary, NoDynamics } from "./mechanism";
@@ -134,40 +134,49 @@ export function DriveChain({ drive }: { drive: Drive }) {
   );
 }
 
+type Spec = ModelDetail["spec"];
+/** Saves a change worked out from the model as the server has it: the screen may lag behind. */
+type Change = (body: (now: Spec) => Record<string, unknown>, done: string) => Promise<void>;
+const without = (o: Record<string, unknown>, ...gone: string[]) => Object.fromEntries(Object.entries(o).filter(([k]) => !gone.includes(k)));
+
 /** Every joint of the model: driven, held in place, or free; and the point whose error is reported. */
-function JointsPanel({ md, active, onPick, onAdd, onChange }: { md: ModelDetail; active: string | null; onPick: (j: string) => void; onAdd: (j: string) => void;
-  onChange: (body: Record<string, unknown>, done: string) => Promise<void> }) {
+function JointsPanel({ md, active, onPick, onAdd, onChange, busy }: { md: ModelDetail; active: string | null; onPick: (j: string) => void; onAdd: (joints: string[]) => void;
+  onChange: Change; busy: boolean }) {
   const { drives, held_joints: held, end_effector: ee } = md.spec;
   const [tip, setTip] = useState(ee ?? null);
   useEffect(() => { setTip(ee ?? null); }, [md.fingerprint]); // eslint-disable-line react-hooks/exhaustive-deps
   const bodies = [...new Set(md.components.map((c) => c.body))].filter((b) => b !== "world");
   const used = (j: string) => [...md.spec.effects, ...md.spec.gear_stages, ...md.spec.radial_supports].some((e) => e.joint === j);
-  const without = (o: Record<string, unknown>, j: string) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== j));
   const moved = JSON.stringify(tip) !== JSON.stringify(ee ?? null);
+  const kind = (j: string) => md.dynamics?.joints.find((q) => q.name === j)?.type;
+  const free = md.joints.filter((j) => !(j in drives) && !(j in held) && kind(j) !== "free" && kind(j) !== "ball");
+  const rest = (j: string) => { const r = jointOf(md, j).range; return Math.min(Math.max(0, r?.[0] ?? 0), r?.[1] ?? 0); };
   return (
-    <Panel title="Joints and the reported point" flush>
+    <Panel title="Joints and the reported point" flush actions={free.length > 1 && <>
+      <button className="btn small" disabled={busy} onClick={() => onAdd(free)}>Drive all {free.length} free joints</button>
+      <button className="btn ghost small" disabled={busy} onClick={() => void onChange((now) => ({ held_joints: { ...now.held_joints, ...Object.fromEntries(free.map((j) => [j, rest(j)])) } }), `${free.length} joints are held in place`)}>Hold them</button></>}>
       <div className="table-wrap"><table className="grid"><thead><tr><th>Joint</th><th>Motion</th><th>Travel</th><th>State</th><th /></tr></thead><tbody>
         {md.joints.map((j) => { const q = jointOf(md, j); const [k, u] = unitsOf(q.slides).position; return (
           <tr key={j} className={j === active ? "selected" : ""}><td>{j}</td><td className="muted">{q.slides ? "slides" : "turns"}</td>
             <td className="mono">{q.range ? `${fmt(q.range[0] * k)} … ${fmt(q.range[1] * k)} ${u}` : "–"}</td>
             <td>{j in drives ? <Badge kind="ok">driven</Badge> : j in held ? <span className="row center" style={{ gap: 6 }}><Badge kind="info">held at</Badge>
               <span style={{ width: 90 }}><input className="input num" type="number" step="any" key={held[j]} aria-label={`${j} held at`} defaultValue={shown(held[j], k)}
-                onBlur={(e) => { const v = Number(e.target.value) / k; if (e.target.value !== "" && Math.abs(v - held[j]) > 1e-12) void onChange({ held_joints: { ...held, [j]: v } }, `${j} is held at ${e.target.value}${u === "°" ? "" : " "}${u}`); }} /></span>{u}</span>
+                onBlur={(e) => { const v = Number(e.target.value) / k; if (e.target.value !== "" && Math.abs(v - held[j]) > 1e-12) void onChange((now) => ({ held_joints: { ...now.held_joints, [j]: v } }), `${j} is held at ${e.target.value}${u === "°" ? "" : " "}${u}`); }} /></span>{u}</span>
               : <Badge kind="warn" title="Nothing drives or holds this joint: it swings or slides freely in every simulation">free</Badge>}</td>
             <td><div className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
               {j in drives ? <>
                 {j !== active && <button className="btn small" onClick={() => onPick(j)}>Show drive</button>}
-                <button className="btn ghost small" disabled={used(j)} title={used(j) ? "Tolerances or gear stages act on this drive" : undefined} aria-label={`Remove the drive of ${j}`} onClick={() => void onChange({ drives: without(drives, j) }, `Drive of ${j} removed`)}><Trash2 /></button></>
-                : <><button className="btn small" onClick={() => onAdd(j)}>Add drive to {j}</button>
-                  {j in held ? <button className="btn ghost small" onClick={() => void onChange({ held_joints: without(held, j) }, `${j} is free`)}>Release {j}</button>
-                    : <button className="btn ghost small" onClick={() => void onChange({ held_joints: { ...held, [j]: Math.min(Math.max(0, q.range?.[0] ?? 0), q.range?.[1] ?? 0) } }, `${j} is held in place`)}>Hold {j}</button>}</>}
+                <button className="btn ghost small" disabled={busy || used(j)} title={used(j) ? "Tolerances or gear stages act on this drive" : undefined} aria-label={`Remove the drive of ${j}`} onClick={() => void onChange((now) => ({ drives: without(now.drives, j) }), `Drive of ${j} removed`)}><Trash2 /></button></>
+                : <><button className="btn small" disabled={busy} onClick={() => onAdd([j])}>Add drive to {j}</button>
+                  {j in held ? <button className="btn ghost small" disabled={busy} onClick={() => void onChange((now) => ({ held_joints: without(now.held_joints, j) }), `${j} is free`)}>Release {j}</button>
+                    : <button className="btn ghost small" disabled={busy} onClick={() => void onChange((now) => ({ held_joints: { ...now.held_joints, [j]: rest(j) } }), `${j} is held in place`)}>Hold {j}</button>}</>}
             </div></td></tr>); })}
       </tbody></table></div>
       {bodies.length > 0 && <div className="row center wrap" style={{ gap: 10, padding: "10px 12px" }}>
         <Field label="Position errors are reported for a point on"><select value={tip?.body ?? ""} onChange={(e) => setTip({ body: e.target.value, offset: tip?.offset ?? [0, 0, 0] })}>
           {!tip && <option value="">not chosen</option>}{bodies.map((b) => <option key={b} value={b}>{md.components.find((c) => c.body === b && c.name !== c.id && c.name === b)?.name ?? b}</option>)}</select></Field>
         {tip && ["X", "Y", "Z"].map((a, i) => <Field key={a} label={`${a} (mm)`}><div style={{ width: 96 }}><Num ariaLabel={`Reported point ${a}`} value={shown(tip.offset[i], 1e3)} onChange={(v) => setTip({ ...tip, offset: tip.offset.map((o, n) => (n === i ? v / 1e3 : o)) })} /></div></Field>)}
-        <button className="btn small" style={{ alignSelf: "flex-end" }} disabled={!moved || !tip || !tip.offset.every(Number.isFinite)} onClick={() => tip && void onChange({ end_effector: tip }, "Reported point saved")}>Set point</button>
+        <button className="btn small" style={{ alignSelf: "flex-end" }} disabled={busy || !moved || !tip || !tip.offset.every(Number.isFinite)} onClick={() => tip && void onChange(() => ({ end_effector: tip }), "Reported point saved")}>Set point</button>
         <span className="small muted">{md.spec.mechanism ? "Assembly coordinates." : `In the frame of ${tip?.body ?? "that body"}.`} Every position error refers to this point.</span>
       </div>}
     </Panel>);
@@ -186,6 +195,8 @@ export function MechanicsScreen() {
   const lastType = useRef<string>("");
   const [previous, setPrevious] = useState<{ result: SimResult; label: string; type: string } | null>(null);
   const [running, setRunning] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
   const [rebuilding, setRebuilding] = useState(false);
   useEffect(() => { setRebuilding(false); }, [modelId]);
   const spec = model.data?.spec;
@@ -197,37 +208,29 @@ export function MechanicsScreen() {
   }, [spec, active]);
   if (!modelId) return <NeedSelection what="model" action={<button className="btn primary" onClick={() => go("projects")}>Open projects</button>} />;
 
-  const save = async () => {
-    if (!spec || !active || !drive) return;
+  const change = async (body: (now: Spec) => Record<string, unknown> | Promise<Record<string, unknown>>, done: string, { kind = "ok" as "ok" | "info", keep = false } = {}) => {
+    if (saving.current) return;
+    saving.current = true; setBusy(true);
     try {
-      await api.configureMechanics({ model_id: modelId, drives: { ...spec.drives, [active]: drive } });
-      notify("ok", "Drive-train parameters saved"); model.reload();
-    } catch (e) { notify("error", (e as Error).message); }
+      const now = await api.model(modelId);
+      await api.configureMechanics({ model_id: modelId, ...await body(now.spec) });
+      notify(kind, done); if (!keep) setResult(null); model.reload(); readiness.reload();
+    } catch (e) { notify("error", (e as Error).message); } finally { saving.current = false; setBusy(false); }
   };
-  const addDrive = async (j: string) => {
-    if (!spec) return;
-    // a new drive starts with clearly labelled placeholder values that the engineer must replace
-    const slides = jointOf(model.data, j).slides;
-    const d: Drive = {
-      motor: { model: null, continuous_torque: 1, peak_torque: 1, max_speed: slides ? 300 : 100, torque_speed: [], rotor_inertia: 1e-5, friction_torque: 0, source: "placeholder - replace with datasheet values", confidence: "assumed" },
-      gearbox: slides
-        ? { ratio: 1, travel_per_rev: 0.005, efficiency: 0.9, backlash: 0, stiffness: 2e7, damping_ratio: 0.1, source: "placeholder - replace with screw or belt data", confidence: "assumed" }
-        : { ratio: 1, efficiency: 1, backlash: 0, stiffness: 1000, damping_ratio: 0.1, source: "placeholder - replace with gearbox data", confidence: "assumed" },
-      controller: { bandwidth: 40 }, friction: 0, damping: 0 };
-    const body: Record<string, unknown> = { model_id: modelId, drives: { ...spec.drives, [j]: d } };
-    if (j in spec.held_joints) body.held_joints = Object.fromEntries(Object.entries(spec.held_joints).filter(([k]) => k !== j));
-    if (!spec.end_effector) {
+  const save = async () => {
+    if (active && drive) await change((now) => ({ drives: { ...now.drives, [active]: drive } }), "Drive-train parameters saved", { keep: true });
+  };
+  const addDrives = async (names: string[]) => {
+    // invented values, marked as assumed, sized for the joint so that a first run says something
+    await change(async (now) => {
+      const body: Record<string, unknown> = { drives: { ...now.drives, ...await api.suggestDrives(modelId, names) }, held_joints: without(now.held_joints, ...names) };
       // the end of the chain, not its first link, whose error would hide everything after it
       const moving = (model.data?.components ?? []).filter((c) => c.body !== "world");
-      const b = moving[moving.length - 1]?.body;
-      if (b) body.end_effector = { body: b, offset: [0, 0, 0] };
-    }
-    try { await api.configureMechanics({ model_id: modelId, ...body } as { model_id: string }); notify("info", `Drive added to ${j} with placeholder values marked as assumed`); setJoint(j); model.reload(); }
-    catch (e) { notify("error", (e as Error).message); }
-  };
-  const change = async (body: Record<string, unknown>, done: string) => {
-    try { await api.configureMechanics({ model_id: modelId, ...body }); notify("ok", done); setResult(null); model.reload(); readiness.reload(); }
-    catch (e) { notify("error", (e as Error).message); }
+      const last = moving[moving.length - 1]?.body;
+      if (!now.end_effector && last) body.end_effector = { body: last, offset: [0, 0, 0] };
+      return body;
+    }, `${names.length === 1 ? `Drive added to ${names[0]}` : `${names.length} drives added`}: placeholder values sized for the joint${names.length > 1 ? "s" : ""}, marked as assumed`, { kind: "info" });
+    setJoint(names[0]);
   };
   const run = async () => {
     if (!task) return;
@@ -258,11 +261,11 @@ export function MechanicsScreen() {
           <div className="page-head"><h1>Mechanical model</h1><span className="sub">{md.name}</span><Badge kind="info">{md.spec.fidelity.replace(/_/g, " ")}</Badge><span className="spacer" />
             {driven.length > 1 && <select style={{ width: 160 }} value={active ?? ""} onChange={(e) => setJoint(e.target.value)} aria-label="Driven joint">{driven.map((j) => <option key={j}>{j}</option>)}</select>}
             {dirty && <Badge kind="warn" title="Task runs try these edits without saving them; save to keep them and use them in experiments">unsaved changes</Badge>}
-            <button className="btn primary" disabled={!drive} onClick={save}><Save />Save parameters</button></div>
+            <button className="btn primary" disabled={!drive || busy} onClick={save}><Save />Save parameters</button></div>
           <Alert kind="info">{FIDELITY[md.spec.fidelity] ?? md.spec.fidelity}</Alert>
           {rebuilding ? <MechanismBuilder key={md.fingerprint} model={md} onBuilt={() => { setRebuilding(false); setResult(null); model.reload(); }} onCancel={() => setRebuilding(false)} />
             : <MechanismSummary model={md} onEdit={() => setRebuilding(true)} />}
-          {md.has_dynamics && <JointsPanel md={md} active={active} onPick={setJoint} onAdd={(j) => void addDrive(j)} onChange={change} />}
+          {md.has_dynamics && <JointsPanel md={md} active={active} onPick={setJoint} onAdd={(j) => void addDrives(j)} onChange={change} busy={busy} />}
           {(readiness.data?.checks ?? []).filter((k) => k.area === "dynamics" && k.status !== "ok" && md.has_dynamics && drive).map((k) => (
             <Alert key={k.message} kind={k.status === "error" ? "bad" : k.status === "warning" ? "warn" : "info"}>{cap(k.message) as string}.</Alert>))}
           {!md.has_dynamics ? <NoDynamics key={md.id} model={md} onBuilt={model.reload} />
@@ -416,8 +419,41 @@ export function MechanicsScreen() {
                 </div>
               </div>
             </Panel>)}
+          {drive && task && spec && active && <LoadsPanel key={md.id} modelId={modelId} task={task} drives={{ ...spec.drives, [active]: drive }} active={active} onPick={setJoint} onRatio={(v) => g({ ratio: v })} />}
         </>);
       }}</Load>
     </div>
   );
+}
+
+const Share = ({ v }: { v: number | null }) => v === null ? <Badge kind="bad" title="The motor has no torque left at the speed the task asks for">too fast</Badge>
+  : <Badge kind={v > 1 ? "bad" : v > 0.8 ? "warn" : "ok"}>{pct(v, 0)}</Badge>;
+
+/** What the task asks of every joint, worked out without a simulation, and how much of it the motors have. */
+function LoadsPanel({ modelId, task, drives, active, onPick, onRatio }: { modelId: string; task: Task; drives: Record<string, Drive>; active: string; onPick: (j: string) => void; onRatio: (v: number) => void }) {
+  const key = JSON.stringify([task, drives]);
+  const [asked, setAsked] = useState(key);
+  useEffect(() => { const t = window.setTimeout(() => setAsked(key), 400); return () => window.clearTimeout(t); }, [key]);
+  const state = useAsync(() => { const [t, d] = JSON.parse(asked) as [Task, Record<string, Drive>]; return api.taskLoads(modelId, t, d); }, [modelId, asked]);
+  const own = state.data?.joints.find((r) => r.joint === active);
+  const f3 = (v: number) => fmt(Math.abs(v) < 1e-9 ? 0 : v, 3); // rounding noise of a joint that carries nothing
+  const range = (r: [number | null, number | null] | null | undefined) => !r ? "none" : r[0] === null ? (r[1] === null ? "any" : `up to ${fmt(r[1], 3)}`) : r[1] === null ? `from ${fmt(r[0], 3)}` : `${fmt(r[0], 3)} … ${fmt(r[1], 3)}`;
+  return (
+    <Panel title="What this task asks of the drives" flush foot="Rigid links that follow the command exactly, by inverse dynamics; friction and losses as in the simulation. Shares are of what the motor has: its torque at that speed, its continuous torque, its top speed.">
+      {state.error ? <div style={{ padding: 12 }}><Alert kind="warn">The loads could not be worked out: {state.error}</Alert></div> : !state.data ? <div style={{ padding: 12 }}><Spinner label="Working out the loads" /></div> : <>
+        <div className="table-wrap"><table className="grid"><thead><tr><th>Joint</th><th className="num">Peak load</th><th className="num">RMS load</th><th className="num">Peak speed</th><th className="num">Inertia at the joint</th>
+          <th>Peak torque</th><th>Continuous</th><th>Speed</th><th className="num">Ratio</th><th>Ratios that do</th></tr></thead><tbody>
+          {state.data.joints.map((r) => { const u = unitsOf(r.slides); return (
+            <tr key={r.joint} className={r.joint === active ? "selected" : ""} onClick={() => onPick(r.joint)}><td>{r.joint}</td>
+              <td className="num">{f3(r.load_peak)} {u.load}</td><td className="num">{f3(r.load_rms)}</td><td className="num">{fmt(r.speed_peak * u.speed[0], 3)} {u.speed[1]}</td>
+              <td className="num">{fmt(r.inertia_max, 3)} {r.slides ? "kg" : "kg·m²"}</td>
+              {r.drive && <><td><Share v={r.drive.torque_share} /></td><td><Share v={r.drive.continuous_share} /></td><td><Share v={r.drive.speed_share} /></td>
+                <td className="num">{fmt(r.drive.ratio, 4)}</td><td className="mono">{range(r.drive.ratio_range)}</td></>}</tr>); })}
+        </tbody></table></div>
+        {own?.drive && Math.max(own.drive.torque_share ?? 9, own.drive.continuous_share, own.drive.speed_share) > 1 && <div style={{ padding: 12 }}>
+          <Alert kind="warn">{active}: this motor cannot do the task with a ratio of {fmt(own.drive.ratio)}. {own.drive.ratio_best !== null
+            ? <>With {fmt(own.drive.ratio_best, 3)} it can. <button className="btn small" onClick={() => onRatio(Number(own.drive!.ratio_best!.toPrecision(3)))}>Try {fmt(own.drive.ratio_best, 3)}</button></>
+            : "No gear ratio changes that: it takes a stronger motor or a slower move."}</Alert></div>}
+      </>}
+    </Panel>);
 }

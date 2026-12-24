@@ -196,6 +196,15 @@ export interface SimResult {
   measurements: { label: string; time: number; ee_error: number; angle_error: Dict }[];
   variant?: Variant;
 }
+/** What a task asks of one joint (SI), and the share of it that its motor has to give. */
+export interface JointLoad {
+  joint: string; slides: boolean; load_peak: number; load_rms: number; load_hold: number; speed_peak: number; acceleration_peak: number;
+  power_peak: number; inertia_min: number; inertia_max: number;
+  drive?: {
+    torque_peak: number; torque_rms: number; speed_peak: number; torque_share: number | null; continuous_share: number; speed_share: number;
+    inertia_ratio: number; ratio: number; ratio_range: [number | null, number | null] | null; ratio_best: number | null;
+  };
+}
 export interface Constraint { name: string; metric: string; op: "<=" | ">="; limit: number }
 export interface ExperimentConfig {
   name: string; task: Task;

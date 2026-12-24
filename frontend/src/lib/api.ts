@@ -131,6 +131,11 @@ export const api = {
   runTask: (modelId: string, task: T.Task, values: T.Dict = {}, drives?: Record<string, T.Drive>) =>
     request<T.SimResult>("/tasks", json("POST", { model_id: modelId, task, values, ...(drives ? { drives } : {}) })),
 
+  taskLoads: (modelId: string, task: T.Task, drives?: Record<string, T.Drive>) =>
+    request<{ joints: T.JointLoad[]; payload_mass: number; assumptions: string[] }>("/tasks/loads", json("POST", { model_id: modelId, task, ...(drives ? { drives } : {}) })),
+  suggestDrives: (modelId: string, joints: string[]) =>
+    request<Record<string, T.Drive>>("/mechanics/suggest", json("POST", { model_id: modelId, joints })),
+
   experiments: (projectId?: string) => request<T.ExperimentRow[]>(`/experiments${qs({ project_id: projectId })}`),
   experiment: (id: string) => request<T.ExperimentDetail>(`/experiments/${id}`),
   createExperiment: (modelId: string, config: T.ExperimentConfig) =>

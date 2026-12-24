@@ -47,7 +47,7 @@ overlap around the joints, would push the links apart. The readiness report name
 out. Fixed geometry, such as the base link of a URDF, is drawn as *fixed parts*.
 
 Under **Mechanical model**, every joint of the import can be given a drive, held at a position or
-left free, and the point whose position error is reported can be chosen (default: the origin of the
+left free (new drives get [values to start with](drive-sizing.md#a-drive-to-start-with)), and the point whose position error is reported can be chosen (default: the origin of the
 last link). A task that sends a joint past the end of its travel says so in the result.
 
 Fusion 360: export MJCF with an existing add-in (ACDC4Robot or Fusion2Mujoco) and import that

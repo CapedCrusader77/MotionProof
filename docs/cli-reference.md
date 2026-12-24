@@ -15,6 +15,8 @@ blocked); 2 usage or input error. `--home` selects the workspace.
 | `motionproof model mechanism MODEL MECHANISM.yaml` | Build the dynamics of a STEP import from its moving parts, joints and materials ([from STEP to motion](step-to-motion.md)) |
 | `motionproof model validate MODEL.yaml` | Readiness report |
 | `motionproof model simulate MODEL.yaml TASK.json [--json] [--drives PATCH.yaml]` | Run one task (any type, frequency response included) on the nominal design; metrics and, for a stepped sine, a Bode table. `--drives` merges a patch into the drives for this run only (a what-if) |
+| `motionproof model loads MODEL TASK [--joint J ...] [--json]` | What a task asks of every joint, and how much of it the drives can give ([drive sizing](drive-sizing.md)) |
+| `motionproof model drives MODEL [JOINT ...] [--save]` | Suggest a drive for joints that have none: invented values, marked as assumed |
 | `motionproof tolerance inspect MODEL.yaml` | Tolerances, fit classes, capability, findings |
 | `motionproof assembly generate-variants MODEL.yaml [--samples N --seed S -o FILE]` | Variants and derived quantities |
 | `motionproof assembly regenerate MODEL -o DIR [--set ID=VALUE ...] [--sample N --seed S] [--magnify K]` | Change the solids of a STEP import to one variant's dimensions, measure them, write STEP and STL |

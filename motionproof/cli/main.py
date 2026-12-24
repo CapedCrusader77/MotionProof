@@ -398,6 +398,82 @@ def model_simulate(
     raise typer.Exit(0 if res.valid else 1)
 
 
+@model_app.command("loads")
+@guard
+def model_loads(
+        model_file: Path,
+        task_file: Annotated[Path, typer.Argument(help="JSON or YAML file with one task")],
+        joint: Annotated[list[str] | None, typer.Option(
+            help="A joint the task moves; repeat for more (default: the driven joints).")] = None,
+        as_json: Annotated[bool, typer.Option("--json")] = False) -> None:
+    """What a task asks of every joint, and how well its drive covers that.
+
+    Torque (or force), speed and inertia by inverse dynamics, without a simulation. With a drive:
+    its share of the motor's torque, continuous torque and speed, and the gear ratios that would do.
+    """
+    from pydantic import TypeAdapter
+
+    from motionproof.simulation.tasks import Task
+    from motionproof.transmissions.sizing import requirements
+
+    raw = yaml.safe_load(task_file.read_text(encoding="utf-8"))
+    task = TypeAdapter(Task).validate_python(raw.get("task", raw))
+    found = requirements(_model(model_file), task, joint or None)
+    if as_json:
+        console.print_json(json.dumps(found))
+        return
+    table = Table("joint", "peak load", "RMS", "at rest", "peak speed", "inertia")
+    share = Table("joint", "peak torque", "continuous", "speed", "ratio", "ratios that do")
+    for r in found["joints"]:
+        load, speed, mass = ("N", "m/s", "kg") if r["slides"] else ("N*m", "rad/s", "kg*m2")
+        table.add_row(r["joint"], f"{r['load_peak']:.4g} {load}", f"{r['load_rms']:.4g}",
+                      f"{r['load_hold']:.4g}", f"{r['speed_peak']:.4g} {speed}",
+                      f"{r['inertia_max']:.3g} {mass}")
+        if d := r.get("drive"):
+            ends = ["any" if v is None else f"{v:.3g}" for v in d["ratio_range"] or ()]
+            fits = " to ".join(ends) or "none"
+            shares = [
+                "too fast" if v is None else f"[{'red' if v > 1 else 'green'}]{100 * v:.0f}%[/]"
+                for v in (d["torque_share"], d["continuous_share"], d["speed_share"])]
+            share.add_row(r["joint"], *shares, f"{d['ratio']:g}", fits)
+    console.print(table)
+    if share.row_count:
+        console.print("share of what the motor can do:")
+        console.print(share)
+
+
+@model_app.command("drives")
+@guard
+def model_drives(
+        model_file: Path,
+        joints: Annotated[list[str] | None, typer.Argument(
+            help="Joints to drive (default: all that are neither driven nor held).")] = None,
+        save: Annotated[bool, typer.Option(help="Add the drives to the model.")] = False) -> None:
+    """Suggest a drive for joints that have none: invented values, marked as assumed.
+
+    They are sized from the limits in the model file, or from the weight and inertia the joint
+    carries, and serve for a first run until data sheets are at hand.
+    """
+    from motionproof.transmissions.sizing import driveable, suggest_drive
+
+    model = _model(model_file)
+    names = joints or [j for j in driveable(model)
+                       if j not in model.spec.drives and j not in model.spec.held_joints]
+    if not names:
+        fail("every joint is driven or held")
+    found = {j: suggest_drive(model, j) for j in names}
+    console.print(yaml.safe_dump({"drives": found}, sort_keys=False), markup=False)
+    if save:
+        raw = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+        raw["drives"] = {**raw.get("drives", {}), **found}
+        raw["held_joints"] = {k: v for k, v in raw.get("held_joints", {}).items() if k not in found}
+        if not raw.get("end_effector"):
+            last = [c for c in model.inventory.get("components", []) if c["body"] != "world"][-1]
+            raw["end_effector"] = {"body": last["body"], "offset": [0.0, 0.0, 0.0]}
+        saved = type(model).from_dict(raw, model.directory).save()
+        console.print(f"{len(found)} drives added to {saved}")
+
+
 @model_app.command("import")
 @guard
 def model_import(file: Path, directory: Path,
@@ -411,6 +487,9 @@ def model_import(file: Path, directory: Path,
     console.print(f"{len(inv['components'])} components imported to {directory / 'model.yaml'}")
     for w in inv["warnings"]:
         console.print(f"[yellow]warning:[/yellow] {w}", markup=True)
+    if model.mj_model is not None and not model.spec.drives:
+        console.print(f"next: motionproof model drives {directory} --save gives every joint a "
+                      "drive to start with; motionproof model loads tells what a task asks of it")
     if inv["format"] == "step" and model.mj_model is None:
         console.print(f"next: motionproof model pairs {directory} lists the shafts that sit in "
                       "bores; motionproof model mechanism builds the moving model")

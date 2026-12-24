@@ -260,3 +260,69 @@ def test_a_task_past_the_end_of_the_travel_says_so(tmp_path: Path) -> None:
     r = MechanicalModel.from_dict(raw, model.directory).simulate(far)
     assert "past the end of its travel at 1.55 rad" in r.message
     assert r.metrics["angle_error_final"] == pytest.approx(0.05, rel=0.05)
+
+
+def test_from_a_folder_to_a_moving_robot(tmp_path: Path, client: TestClient) -> None:
+    """Import, suggested drive, loads and a run over the API. The URDF allows 10 N*m and 1 rad/s;
+    the arm of 1 kg and 0.4 m needs m g L / 2 = 1.96 N*m to be held straight out."""
+    folder = package(tmp_path, urdf()).parent.parent
+    mid = send(client, folder, main="arm_description/urdf/arm.urdf").json()["id"]
+    task = {"type": "point_to_point", "start": {"shoulder": 0.0}, "target": {"shoulder": 0.8},
+            "duration": 1.6}
+    assert client.post(f"{A}/tasks/loads", json={"model_id": mid, "task": task}).status_code == 422
+    drives = client.post(f"{A}/mechanics/suggest", json={
+        "model_id": mid, "joints": ["shoulder"]}).json()
+    d = drives["shoulder"]
+    out = d["motor"]["peak_torque"] * d["gearbox"]["ratio"] * d["gearbox"]["efficiency"]
+    assert 10.0 <= out < 11.5 and "10 N*m the model file allows" in d["motor"]["source"]
+    assert d["motor"]["max_speed"] >= d["gearbox"]["ratio"] * 1.0
+    r = client.post(f"{A}/mechanics/configure", json={
+        "model_id": mid, "drives": drives, "end_effector": {"body": "arm", "offset": [0.4, 0, 0]}})
+    assert r.status_code == 200, r.text
+    row = client.post(f"{A}/tasks/loads", json={"model_id": mid, "task": task}).json()["joints"][0]
+    assert row["load_hold"] == pytest.approx(G * 0.2, rel=1e-6)
+    run = client.post(f"{A}/tasks", json={"model_id": mid, "task": task}).json()
+    assert run["valid"] and run["metrics"]["angle_error_final"] < 2e-3
+    assert run["metrics"]["torque_utilisation_peak"] == pytest.approx(
+        row["drive"]["torque_share"], rel=0.05)
+    r = client.post(f"{A}/mechanics/suggest", json={"model_id": mid, "joints": ["elbow"]})
+    assert r.status_code == 422 and "does not exist" in r.text
+
+
+def test_the_command_line_does_the_same(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from motionproof.cli.main import app
+
+    run = CliRunner().invoke
+    source, folder = package(tmp_path, urdf()), tmp_path / "m"
+    r = run(app, ["model", "import", str(source), str(folder)])
+    assert r.exit_code == 0 and "model drives" in r.output
+    task = tmp_path / "task.yaml"
+    task.write_text("{type: static_hold, pose: {shoulder: 0.0}, duration: 0.3}", encoding="utf-8")
+    r = run(app, ["model", "loads", str(folder), str(task), "--joint", "shoulder"])
+    assert r.exit_code == 0 and "1.962 N*m" in r.output
+    r = run(app, ["model", "drives", str(folder), "--save"])
+    assert r.exit_code == 0 and "1 drives added" in " ".join(r.output.split())
+    r = run(app, ["model", "loads", str(folder), str(task), "--json"])
+    assert '"torque_share"' in r.output
+    r = run(app, ["model", "simulate", str(folder), str(task)])
+    assert r.exit_code == 0 and "torque_utilisation_peak" in r.output
+    r = run(app, ["model", "drives", str(folder)])
+    assert r.exit_code == 2 and "every joint is driven or held" in r.output
+
+
+def test_limits_of_the_actuators_in_a_file_size_the_drive(tmp_path: Path) -> None:
+    """An MJCF motor of 2 N*m with a gear of 4, limited to 6 N*m at the joint."""
+    (tmp_path / "a.xml").write_text(
+        '<mujoco><compiler angle="radian"/><worldbody><body name="arm"><joint name="j" axis="0 -1 0" '
+        'actuatorfrcrange="-6 6" actuatorfrclimited="true"/><inertial pos="0.2 0 0" mass="1" '
+        'diaginertia="0.01 0.01 0.01"/><body name="hand" pos="0.4 0 0"><joint name="k" axis="0 -1 0"/>'
+        '<inertial pos="0.05 0 0" mass="0.1" diaginertia="1e-4 1e-4 1e-4"/></body></body></worldbody>'
+        '<actuator><motor joint="j" gear="4" ctrlrange="-2 2" ctrllimited="true"/>'
+        '<position joint="k" kp="100" forcerange="-3 3" forcelimited="true"/></actuator></mujoco>',
+        encoding="utf-8")
+    model, inv = services.import_to_directory(tmp_path / "a.xml", tmp_path / "m")
+    assert {j["name"]: j.get("effort") for j in inv["dynamics"]["joints"]} == {"j": 6.0, "k": 3.0}
+    alone = turning(model, "j", "hand", 0.1).simulate(StaticHold(pose={"j": 0.0}, duration=0.3))
+    assert "k is neither driven nor held and moves freely" in alone.message
