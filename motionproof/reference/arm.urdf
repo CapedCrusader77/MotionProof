@@ -1,0 +1,64 @@
+<?xml version="1.0"?>
+<!-- A six-axis arm of 0.85 m reach, invented for the example. At zero it points straight ahead (x). -->
+<robot name="example_arm">
+  <link name="base">
+    <inertial><origin xyz="0 0 0.07"/><mass value="4"/>
+      <inertia ixx="0.015067" iyy="0.015067" izz="0.017067" ixy="0" ixz="0" iyz="0"/></inertial>
+    <visual><origin xyz="0 0 0.07" rpy="0 0 0"/><geometry><cylinder radius="0.08" length="0.14"/></geometry></visual>
+    <collision><origin xyz="0 0 0.07" rpy="0 0 0"/><geometry><cylinder radius="0.08" length="0.14"/></geometry></collision>
+  </link>
+  <link name="shoulder">
+    <inertial><origin xyz="0 0 0.05"/><mass value="3"/>
+      <inertia ixx="0.00845" iyy="0.00845" izz="0.00845" ixy="0" ixz="0" iyz="0"/></inertial>
+    <visual><origin xyz="0 0 0.04" rpy="0 0 0"/><geometry><cylinder radius="0.065" length="0.12"/></geometry></visual>
+    <visual><origin xyz="0 0 0.06" rpy="1.5708 0 0"/><geometry><cylinder radius="0.06" length="0.15"/></geometry></visual>
+    <collision><origin xyz="0 0 0.04" rpy="0 0 0"/><geometry><cylinder radius="0.065" length="0.12"/></geometry></collision>
+    <collision><origin xyz="0 0 0.06" rpy="1.5708 0 0"/><geometry><cylinder radius="0.06" length="0.15"/></geometry></collision>
+  </link>
+  <link name="upper_arm">
+    <inertial><origin xyz="0.18 0 0"/><mass value="4"/>
+      <inertia ixx="0.0066667" iyy="0.062133" izz="0.062133" ixy="0" ixz="0" iyz="0"/></inertial>
+    <visual><origin xyz="0.2 0 0" rpy="0 1.5708 0"/><geometry><cylinder radius="0.05" length="0.4"/></geometry></visual>
+    <visual><origin xyz="0.4 0 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.05" length="0.12"/></geometry></visual>
+    <collision><origin xyz="0.2 0 0" rpy="0 1.5708 0"/><geometry><cylinder radius="0.05" length="0.4"/></geometry></collision>
+    <collision><origin xyz="0.4 0 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.05" length="0.12"/></geometry></collision>
+  </link>
+  <link name="forearm">
+    <inertial><origin xyz="0.14 0 0"/><mass value="2.2"/>
+      <inertia ixx="0.0023467" iyy="0.024933" izz="0.024933" ixy="0" ixz="0" iyz="0"/></inertial>
+    <visual><origin xyz="0.16 0 0" rpy="0 1.5708 0"/><geometry><cylinder radius="0.04" length="0.32"/></geometry></visual>
+    <visual><origin xyz="0.32 0 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.038" length="0.1"/></geometry></visual>
+    <collision><origin xyz="0.16 0 0" rpy="0 1.5708 0"/><geometry><cylinder radius="0.04" length="0.32"/></geometry></collision>
+    <collision><origin xyz="0.32 0 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.038" length="0.1"/></geometry></collision>
+  </link>
+  <link name="wrist_1">
+    <inertial><origin xyz="0.03 0 0"/><mass value="0.8"/>
+      <inertia ixx="0.00065333" iyy="0.00086667" izz="0.00086667" ixy="0" ixz="0" iyz="0"/></inertial>
+    <visual><origin xyz="0.03 0 0" rpy="0 0 0"/><geometry><cylinder radius="0.035" length="0.09"/></geometry></visual>
+    <collision><origin xyz="0.03 0 0" rpy="0 0 0"/><geometry><cylinder radius="0.035" length="0.09"/></geometry></collision>
+  </link>
+  <link name="wrist_2">
+    <inertial><origin xyz="0.03 0 0"/><mass value="0.6"/>
+      <inertia ixx="0.00036" iyy="0.0005" izz="0.0005" ixy="0" ixz="0" iyz="0"/></inertial>
+    <visual><origin xyz="0.03 0 0" rpy="0 1.5708 0"/><geometry><cylinder radius="0.032" length="0.07"/></geometry></visual>
+    <collision><origin xyz="0.03 0 0" rpy="0 1.5708 0"/><geometry><cylinder radius="0.032" length="0.07"/></geometry></collision>
+  </link>
+  <link name="flange">
+    <inertial><origin xyz="0.01 0 0"/><mass value="0.2"/>
+      <inertia ixx="0.00012" iyy="6.6667e-05" izz="6.6667e-05" ixy="0" ixz="0" iyz="0"/></inertial>
+    <visual><origin xyz="0.01 0 0" rpy="0 1.5708 0"/><geometry><cylinder radius="0.03" length="0.02"/></geometry></visual>
+    <collision><origin xyz="0.01 0 0" rpy="0 1.5708 0"/><geometry><cylinder radius="0.03" length="0.02"/></geometry></collision>
+  </link>
+  <joint name="base_yaw" type="revolute"><parent link="base"/><child link="shoulder"/>
+    <origin xyz="0 0 0.14"/><axis xyz="0 0 1"/><limit lower="-3.1" upper="3.1" effort="90" velocity="2"/></joint>
+  <joint name="shoulder_pitch" type="revolute"><parent link="shoulder"/><child link="upper_arm"/>
+    <origin xyz="0 0 0.06"/><axis xyz="0 -1 0"/><limit lower="-1.6" upper="3.1" effort="120" velocity="2"/></joint>
+  <joint name="elbow_pitch" type="revolute"><parent link="upper_arm"/><child link="forearm"/>
+    <origin xyz="0.4 0 0"/><axis xyz="0 -1 0"/><limit lower="-2.6" upper="2.6" effort="60" velocity="2.5"/></joint>
+  <joint name="wrist_pitch" type="revolute"><parent link="forearm"/><child link="wrist_1"/>
+    <origin xyz="0.32 0 0"/><axis xyz="0 -1 0"/><limit lower="-2" upper="2" effort="20" velocity="3"/></joint>
+  <joint name="wrist_yaw" type="revolute"><parent link="wrist_1"/><child link="wrist_2"/>
+    <origin xyz="0.065 0 0"/><axis xyz="0 0 1"/><limit lower="-2" upper="2" effort="12" velocity="3"/></joint>
+  <joint name="wrist_roll" type="revolute"><parent link="wrist_2"/><child link="flange"/>
+    <origin xyz="0.065 0 0"/><axis xyz="1 0 0"/><limit lower="-3.1" upper="3.1" effort="12" velocity="3"/></joint>
+</robot>

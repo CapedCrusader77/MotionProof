@@ -324,6 +324,14 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         return Response(data, media_type="application/step", headers={
             "Content-Disposition": f'attachment; filename="{name}.step"'})
 
+    @app.get(f"{API}/reference/arm.urdf")
+    def reference_arm() -> Response:
+        """A synthetic six-axis arm to try the import of robots with."""
+        from motionproof.reference import EXAMPLE_ARM
+
+        return Response(EXAMPLE_ARM.read_bytes(), media_type="application/xml", headers={
+            "Content-Disposition": 'attachment; filename="arm.urdf"'})
+
     @app.post(f"{API}/models/reference", status_code=201)
     def model_reference(body: ModelRef) -> dict[str, Any]:
         return services.create_reference_model(store, body.project_id)

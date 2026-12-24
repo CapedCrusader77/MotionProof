@@ -13,7 +13,7 @@ account works in its own workspace and sees only its own jobs.
 | Administration (first account) | `GET /admin/users`, `POST /admin/users/{id}/password` (`{new}`), `DELETE /admin/users/{id}` |
 | System | `GET /health` (public, status only), `GET /system` (versions, workspace, jobs, AI), `GET /jobs/{id}`, `POST /jobs/{id}/cancel` |
 | Projects | `POST /projects`, `GET /projects`, `GET /projects/{id}`, `DELETE /projects/{id}?confirm={id}` |
-| Models | `POST /models/import` (multipart), `POST /models/reference`, `GET /models`, `GET /models/{id}`, `PUT /models/{id}/spec`, `POST /models/{id}/validate`, `GET /models/{id}/components`, `GET /models/{id}/meshes/{component}`, `POST /models/{id}/pose`, `GET /models/{id}/shaft-bore-pairs`, `POST /models/{id}/mechanism`, `GET /models/{id}/as-made/{key}/{file}`, `GET /reference/hinge.step` |
+| Models | `POST /models/import` (multipart), `POST /models/reference`, `GET /models`, `GET /models/{id}`, `PUT /models/{id}/spec`, `POST /models/{id}/validate`, `GET /models/{id}/components`, `GET /models/{id}/meshes/{component}`, `POST /models/{id}/pose`, `GET /models/{id}/shaft-bore-pairs`, `POST /models/{id}/mechanism`, `GET /models/{id}/as-made/{key}/{file}`, `GET /reference/hinge.step`, `GET /reference/arm.urdf` |
 | Features | `GET`/`POST /models/{id}/features`, `DELETE /models/{id}/features/{feature}`, `GET /models/{id}/feature-suggestions` |
 | Tolerances | `GET`/`POST /tolerances?model_id=`, `PUT`/`DELETE /tolerances/{id}?model_id=` |
 | Assemblies | `POST /assemblies/generate-variants`, `POST /assemblies/validate`, `POST /assemblies/as-made` (the changed solids of one variant of a STEP import: `values`, `magnify`, `step`) |

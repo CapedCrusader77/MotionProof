@@ -320,6 +320,16 @@ def reference_slide(output: Path) -> None:
     console.print(f"synthetic STEP assembly written to {write_slide_step(output)}")
 
 
+@reference_app.command("arm")
+@guard
+def reference_arm(output: Path) -> None:
+    """Write the URDF file of a synthetic six-axis arm to try the import of robots with."""
+    from motionproof.reference import EXAMPLE_ARM
+
+    output.write_bytes(EXAMPLE_ARM.read_bytes())
+    console.print(f"synthetic robot arm written to {output}")
+
+
 @model_app.command("validate")
 @guard
 def model_validate(model_file: Path,

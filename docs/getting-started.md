@@ -11,7 +11,8 @@
    For a STEP file, *Build the moving model* asks what moves and builds the rest from the solids;
    *Use the example hinge* tries it without a file ([from STEP to motion](step-to-motion.md)).
    For a robot, drop the whole folder of its URDF or MJCF file ([import](cad-import.md)); *Drive all
-   free joints* on the Mechanical model screen gives it drives to start with.
+   free joints* on the Mechanical model screen gives it drives to start with. *Use the example robot
+   arm* loads one.
 4. Assembly workbench: inspect components, move joints, read the readiness report.
 5. Features and datums, then Tolerances: register what your drawings specify.
 6. Virtual assemblies: generate variants and see fits, backlash and deviations per variant.

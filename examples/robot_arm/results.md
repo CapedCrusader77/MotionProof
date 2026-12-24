@@ -8,33 +8,33 @@ What the move asks of every joint (inverse dynamics):
 
 | Joint | Peak load | At rest | Peak speed | Share of the motor's torque |
 |---|---:|---:|---:|---:|
-| base_yaw | 9.4 N m | 0.0 N m | 2.25 rad/s | 10 % |
+| base_yaw | 9.4 N m | 0.0 N m | 2.25 rad/s | 9 % |
 | shoulder_pitch | 32.8 N m | 29.7 N m | 1.03 rad/s | 22 % |
-| elbow_pitch | 11.7 N m | 11.6 N m | 0.75 rad/s | 22 % |
-| wrist_pitch | 2.8 N m | 2.5 N m | 0.84 rad/s | 16 % |
-| wrist_yaw | 0.5 N m | 0.1 N m | 0.75 rad/s | 6 % |
-| wrist_roll | 0.0 N m | 0.0 N m | 1.87 rad/s | 3 % |
+| elbow_pitch | 11.7 N m | 11.6 N m | 0.75 rad/s | 21 % |
+| wrist_pitch | 2.8 N m | 2.5 N m | 0.84 rad/s | 14 % |
+| wrist_yaw | 0.5 N m | 0.1 N m | 0.75 rad/s | 4 % |
+| wrist_roll | 0.0 N m | 0.0 N m | 1.87 rad/s | 1 % |
 
-Without any backlash the tool ends 0.77 mm off, because the gearboxes wind up under the weight. Backlash may add 0.3 mm. Each shopping list: 400 virtual arms (Monte Carlo, seed 11), every backlash uniform between zero and 1 mrad in a standard gearbox, 0.3 mrad in a precise one.
+Without any backlash the tool ends 0.77 mm off and points 1.6 mrad down, because the gearboxes wind up under the weight. Backlash may add 0.3 mm. Each shopping list: 400 virtual arms (Monte Carlo, seed 11), every backlash uniform between zero and 1 mrad in a standard gearbox, 0.3 mrad in a precise one.
 
-| Shopping list | Precise gearboxes | Passes | 95 % interval | Tool error, median | 95th percentile |
-|---|---:|---:|---:|---:|---:|
-| six standard gearboxes | 0 | 45.8 % | 40.9 to 50.6 % | 1.08 mm | 1.27 mm |
-| precise wrist | 3 | 52.8 % | 47.9 to 57.6 % | 1.06 mm | 1.24 mm |
-| precise base | 1 | 50.2 % | 45.4 to 55.1 % | 1.06 mm | 1.25 mm |
-| precise shoulder and elbow | 2 | 100.0 % | 99.0 to 100.0 % | 0.91 mm | 0.99 mm |
-| precise base, shoulder and elbow | 3 | 100.0 % | 99.0 to 100.0 % | 0.88 mm | 0.95 mm |
-| six precise gearboxes | 6 | 100.0 % | 99.0 to 100.0 % | 0.86 mm | 0.91 mm |
+| Shopping list | Precise gearboxes | Passes | 95 % interval | Tool position, median | 95th percentile | Tool direction, 95th percentile |
+|---|---:|---:|---:|---:|---:|---:|
+| six standard gearboxes | 0 | 48.0 % | 43.1 to 52.9 % | 1.08 mm | 1.26 mm | 2.79 mrad |
+| precise wrist | 3 | 54.8 % | 49.9 to 59.6 % | 1.06 mm | 1.24 mm | 2.52 mrad |
+| precise base | 1 | 50.7 % | 45.9 to 55.6 % | 1.06 mm | 1.25 mm | 2.78 mrad |
+| precise shoulder and elbow | 2 | 100.0 % | 99.0 to 100.0 % | 0.90 mm | 0.98 mm | 2.28 mrad |
+| precise base, shoulder and elbow | 3 | 100.0 % | 99.0 to 100.0 % | 0.89 mm | 0.95 mm | 2.27 mrad |
+| six precise gearboxes | 6 | 100.0 % | 99.0 to 100.0 % | 0.86 mm | 0.91 mm | 1.97 mrad |
 
 What drives the tool error with six standard gearboxes (Spearman rank correlation):
 
 | Backlash of | rho |
 |---|---:|
-| shoulder_pitch | +0.84 |
+| shoulder_pitch | +0.85 |
 | elbow_pitch | +0.49 |
 | wrist_pitch | +0.23 |
-| base_yaw | +0.11 |
-| wrist_roll | +0.07 |
+| base_yaw | +0.07 |
+| wrist_roll | +0.06 |
 | wrist_yaw | -0.01 |
 
-Shoulder and elbow carry the weight. Their teeth always rest on the same side of the gap, so half of their backlash adds straight to the sag. The base turns about a vertical axis: its backlash moves the tool sideways, at a right angle to the sag, and counts for little. The three wrist gearboxes sit close to the tool and matter little for its position; they would matter for its direction.
+Shoulder and elbow carry the weight. Their teeth always rest on the same side of the gap, so half of their backlash adds straight to the sag. The base turns about a vertical axis: its backlash moves the tool sideways, at a right angle to the sag, and counts for little. The three wrist gearboxes sit close to the tool and matter little for its position. For its direction every joint that carries weight counts the same, wherever it sits: there the pitch of the wrist would be the next to replace.

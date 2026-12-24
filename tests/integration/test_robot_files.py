@@ -19,8 +19,9 @@ from motionproof.api.app import create_app
 from motionproof.cad.importers import ImportFailure
 from motionproof.cad.robots import differences
 from motionproof.model import MechanicalModel
+from motionproof.reference import EXAMPLE_ARM
 from motionproof.simulation.tasks import PointToPoint, StaticHold
-from motionproof.transmissions.sizing import requirements
+from motionproof.transmissions.sizing import requirements, undriven
 from tests.conftest import signed_in
 from tests.physics.test_linear_axis import drive as slide_drive
 
@@ -315,6 +316,8 @@ def test_the_command_line_does_the_same(tmp_path: Path) -> None:
     from motionproof.cli.main import app
 
     run = CliRunner().invoke
+    assert run(app, ["reference", "arm", str(tmp_path / "arm.urdf")]).exit_code == 0
+    assert (tmp_path / "arm.urdf").read_bytes() == EXAMPLE_ARM.read_bytes()
     source, folder = package(tmp_path, urdf()), tmp_path / "m"
     r = run(app, ["model", "import", str(source), str(folder)])
     assert r.exit_code == 0 and "model drives" in r.output
@@ -474,6 +477,7 @@ def test_an_impossible_inertia_in_mjcf(tmp_path: Path) -> None:
 def test_the_example_arm(tmp_path: Path) -> None:
     """examples/robot_arm/arm.urdf, stretched out: the shoulder holds every part at its distance."""
     source = Path(__file__).parents[2] / "examples" / "robot_arm" / "arm.urdf"
+    assert source.read_text(encoding="utf-8") == EXAMPLE_ARM.read_text(encoding="utf-8")
     model, inv = services.import_to_directory(source, tmp_path / "m")
     assert inv["warnings"] == [] and len(inv["dynamics"]["joints"]) == 6
     straight = StaticHold(pose={"shoulder_pitch": 0.0}, duration=0.2)
@@ -543,3 +547,26 @@ def test_text_where_a_number_belongs(tmp_path: Path) -> None:
     text = urdf('<inertial><mass value="1 kg"/></inertial>')
     with pytest.raises(ImportFailure, match="mass of link 'arm' has value='1 kg'"):
         services.import_to_directory(package(tmp_path, text), tmp_path / "m")
+
+
+def test_a_mimic_joint_of_a_urdf_follows(tmp_path: Path) -> None:
+    """A gripper finger that mirrors the other one, as ROS writes it."""
+    finger = ('<inertial><origin xyz="0 0 0.05"/><mass value="0.1"/><inertia ixx="1e-4" iyy="1e-4" '
+              'izz="1e-4" ixy="0" ixz="0" iyz="0"/></inertial>')
+    joint = ('<joint name="{0}" type="revolute"><parent link="palm"/><child link="{0}"/>'
+             '<axis xyz="0 -1 0"/><limit lower="-1" upper="1" effort="5" velocity="2"/>{1}</joint>')
+    (tmp_path / "g.urdf").write_text(
+        f'<robot name="g"><link name="palm"/><link name="left">{finger}</link>'
+        f'<link name="right">{finger}</link>{joint.format("left", "")}'
+        f'{joint.format("right", "<mimic joint=\'left\' multiplier=\'-1\' offset=\'0\'/>")}</robot>',
+        encoding="utf-8")
+    model, _ = services.import_to_directory(tmp_path / "g.urdf", tmp_path / "m")
+    assert undriven(model) == ["left"]
+    ready = turning(model, "left", "right", 0.0)
+    r = ready.simulate(StaticHold(pose={"left": 0.5}, duration=0.2), keep_trace=True)
+    assert r.valid and r.message == ""
+    # both fingers lean outwards by the same angle: twice the load of one
+    assert r.trace is not None
+    assert abs(r.trace["tau_out"][-1]) == pytest.approx(2 * 0.1 * G * 0.05 * math.sin(0.5), rel=0.01)
+    poses = ready.body_poses({"left": 0.5, "right": 0.0})["bodies"]
+    assert poses["right"]["quat"][2] == pytest.approx(-poses["left"]["quat"][2], abs=1e-9)

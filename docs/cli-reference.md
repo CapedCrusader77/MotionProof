@@ -10,6 +10,7 @@ blocked); 2 usage or input error. `--home` selects the workspace.
 | `motionproof reference create DIR` | Write the synthetic reference model |
 | `motionproof reference hinge FILE.step` | Write a small synthetic STEP assembly to try the import with |
 | `motionproof reference slide FILE.step` | The same for a linear axis: a ram in two bushings |
+| `motionproof reference arm FILE.urdf` | Write the URDF file of a synthetic six-axis arm |
 | `motionproof model import FILE DIR [--name --mesh-units]` | Import a CAD or model file into a new model directory |
 | `motionproof model pairs MODEL [--json]` | Shafts that sit in bores of other parts of a STEP import: candidate joints |
 | `motionproof model mechanism MODEL MECHANISM.yaml` | Build the dynamics of a STEP import from its moving parts, joints and materials ([from STEP to motion](step-to-motion.md)) |

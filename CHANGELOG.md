@@ -23,7 +23,7 @@
   published with robosuite and gymnasium-robotics 2 loaded before and 16 do now, and 108 of 121 of
   PyBullet; the holding torques of 52 machines agree with a separate calculation within 0.5 %.
 * [Worked example](examples/robot_arm/results.md): a six-axis arm from a URDF file. Of its six gearboxes
-  only two have to be precise.
+  only two have to be precise. *Use the example robot arm* and `motionproof reference arm` give the file.
 * **Mimic joints and closed linkages** of a model file (its equality constraints) take part: the joints
   that nothing drives are placed where the linkage wants them, the drives carry their share of the load,
   and the coupling is as rigid as the links. A linkage keeps to its side when it could fit together in two

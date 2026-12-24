@@ -99,10 +99,10 @@ export const api = {
     axis_start: number[]; axis_direction: number[]; suggested_type: string; faces: number[];
     segments?: { axis_start: number[]; length: number; faces: number[] }[] }[]>>(`/models/${id}/feature-suggestions`),
   /** The synthetic example assembly, as a file ready to import. */
-  exampleStep: async (name: "hinge" | "slide") => {
-    const res = await fetch(`${BASE}/reference/${name}.step`);
+  exampleFile: async (name: "hinge.step" | "slide.step" | "arm.urdf") => {
+    const res = await fetch(`${BASE}/reference/${name}`);
     if (!res.ok) throw new ApiError(res.status, `The example file is not available (${res.status}).`);
-    return new File([await res.blob()], `${name}.step`);
+    return new File([await res.blob()], name);
   },
   pairs: (id: string) => request<T.ShaftBorePair[]>(`/models/${id}/shaft-bore-pairs`),
   buildMechanism: (id: string, body: T.MechanismRequest) => request<T.ModelDetail>(`/models/${id}/mechanism`, json("POST", body)),

@@ -48,12 +48,10 @@ DESIGNS: dict[str, tuple[str, ...]] = {
 
 def arm(folder: Path, precise: tuple[str, ...]) -> MechanicalModel:
     model, _ = services.import_to_directory(HERE / "arm.urdf", folder, "Example arm")
-    drives = {}
-    for joint in JOINTS:
-        drives[joint] = suggest_drive(model, joint)
-        # friction holds a joint on the flank it was pushed to last
-        drives[joint]["friction"] = 0.02 * drives[joint]["motor"]["peak_torque"] * \
-            drives[joint]["gearbox"]["ratio"]
+    drives = {joint: suggest_drive(model, joint) for joint in JOINTS}
+    # friction of 5 % of the peak load holds a joint on the flank it was pushed to last
+    for load in requirements(model, TypeAdapter(Task).validate_python(TASK), JOINTS)["joints"]:
+        drives[load["joint"]]["friction"] = 0.05 * load["load_peak"]
     raw = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
     assumed = {"source": "invented for the example", "confidence": "assumed"}
     raw |= {
@@ -77,7 +75,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         nominal = arm(Path(tmp) / "nominal", ())
         loads = requirements(nominal, task)["joints"]
-        sag = nominal.simulate(task).metrics["ee_error_final"]
+        plain = nominal.simulate(task).metrics
+        sag, lean = plain["ee_error_final"], plain["ee_rotation_error_final"]
         limit = sag + EXTRA
         found: dict[str, Any] = {}
         for i, (name, precise) in enumerate(DESIGNS.items()):
@@ -105,11 +104,12 @@ def main() -> None:
     out += [f"| {r['joint']} | {r['load_peak']:.1f} N m | {r['load_hold']:.1f} N m | "
             f"{r['speed_peak']:.2f} rad/s | {100 * r['drive']['torque_share']:.0f} % |"
             for r in loads]
-    out += ["", f"Without any backlash the tool ends {1e3 * sag:.2f} mm off, because the gearboxes "
-            f"wind up under the weight. Backlash may add {1e3 * EXTRA:.1f} mm. Each shopping list: "
-            f"{SAMPLES} virtual arms (Monte Carlo, seed 11), every backlash uniform between zero "
-            f"and {1e3 * STANDARD:g} mrad in a standard gearbox, {1e3 * PRECISE:g} mrad in a "
-            "precise one.", "",
+    out += ["", (
+        f"Without any backlash the tool ends {1e3 * sag:.2f} mm off and points {1e3 * lean:.1f} "
+        "mrad down, because the gearboxes wind up under the weight. Backlash may add "
+        f"{1e3 * EXTRA:.1f} mm. Each shopping list: {SAMPLES} virtual arms (Monte Carlo, seed 11), "
+        f"every backlash uniform between zero and {1e3 * STANDARD:g} mrad in a standard gearbox, "
+        f"{1e3 * PRECISE:g} mrad in a precise one."), "",
             "| Shopping list | Precise gearboxes | Passes | 95 % interval | Tool position, median "
             "| 95th percentile | Tool direction, 95th percentile |",
             "|---|---:|---:|---:|---:|---:|---:|"]
@@ -130,8 +130,8 @@ def main() -> None:
         "so half of their backlash adds straight to the sag. The base turns about a vertical axis: "
         "its backlash moves the tool sideways, at a right angle to the sag, and counts for little. "
         "The three wrist gearboxes sit close to the tool and matter little for its position. For "
-        "its direction they count as much as the others: where that matters, they are the next to "
-        "replace.")]
+        "its direction every joint that carries weight counts the same, wherever it sits: there "
+        "the pitch of the wrist would be the next to replace.")]
     (HERE / "results.md").write_text("\n".join([*out, ""]), encoding="utf-8")
     print("\n".join(out))
 

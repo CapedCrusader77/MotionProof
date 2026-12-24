@@ -50,8 +50,8 @@ export function ImportScreen() {
     const found = await modelFiles(list, FORMATS);
     setFiles(list); setModels(found); setMain(found[0] ?? ""); setError(null); setResult(null); setStage("idle");
   };
-  const example = async (name: "hinge" | "slide") => {
-    try { const file = await api.exampleStep(name); await pick([{ path: file.name, file }]); }
+  const example = async (name: Parameters<typeof api.exampleFile>[0]) => {
+    try { const file = await api.exampleFile(name); await pick([{ path: file.name, file }]); }
     catch (e) { setError((e as Error).message); }
   };
   const upload = async () => {
@@ -79,7 +79,7 @@ export function ImportScreen() {
               <input ref={input} type="file" multiple hidden accept={FORMATS.join(",")} onChange={(e) => { if (e.target.files) void pick(fromInput(e.target.files)); e.target.value = ""; }} />
               <input ref={(el) => { folder.current = el; el?.setAttribute("webkitdirectory", ""); }} type="file" multiple hidden aria-label="Folder" onChange={(e) => { if (e.target.files) void pick(fromInput(e.target.files)); e.target.value = ""; }} />
             </div>
-            {!main && <p className="small muted">No file at hand? <button className="btn ghost small" onClick={() => void example("hinge")}>Use the example hinge</button><button className="btn ghost small" onClick={() => void example("slide")}>Use the example linear axis</button> Synthetic STEP assemblies of three parts each, to try the whole path from CAD to motion.</p>}
+            {!main && <p className="small muted">No file at hand? <button className="btn ghost small" onClick={() => void example("hinge.step")}>Use the example hinge</button><button className="btn ghost small" onClick={() => void example("slide.step")}>Use the example linear axis</button><button className="btn ghost small" onClick={() => void example("arm.urdf")}>Use the example robot arm</button> Synthetic files: two STEP assemblies of three parts each, and a six-axis arm (URDF).</p>}
             {main && (
               <div className="col" style={{ marginTop: 10 }}>
                 {models.length > 1 && <Field label="Model file" hint={`${models.length} files in this selection can be imported`}>

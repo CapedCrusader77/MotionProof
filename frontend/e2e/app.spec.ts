@@ -317,6 +317,8 @@ test("a robot is imported from the folder it was published in", async ({ page },
     <joint name="shoulder" type="revolute"><parent link="base"/><child link="link"/><axis xyz="0 1 0"/><limit lower="-1" upper="1" effort="1" velocity="1"/></joint></robot>`);
   await selectReferenceModel(page);
   await page.goto("/#/import");
+  await page.getByRole("button", { name: "Use the example robot arm" }).click();
+  await expect(page.getByText("arm.urdf", { exact: true })).toBeVisible();
   await page.getByLabel("Folder").setInputFiles(folder);
   const choice = page.locator("label.field", { hasText: "Model file" }).locator("select");
   await expect(choice).toHaveValue("arm_description/urdf/arm.urdf");
