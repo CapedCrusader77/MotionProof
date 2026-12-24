@@ -297,9 +297,13 @@ def readiness(model: MechanicalModel) -> dict[str, Any]:
     if spec.synthetic:
         add("provenance", "info", "synthetic reference design, not measured hardware")
     confirmed = [f for f in spec.features if f.status == "confirmed"]
-    add("features", "ok" if confirmed else "error",
-        f"{len(confirmed)} confirmed features, "
-        f"{len(spec.features) - len(confirmed)} unconfirmed suggestions")
+    open_ = len(spec.features) - len(confirmed)
+    if spec.features:
+        add("features", "ok" if confirmed else "warning",
+            f"{len(confirmed)} confirmed features, {open_} unconfirmed suggestions")
+    else:  # a robot file has none, and needs none
+        add("features", "info", "no features: tolerances can act on the joints and drives, but not "
+                                "on the shape of a part")
     comp_ids = {c["id"] for c in comps}
     orphan = sorted({f.component for f in spec.features if comp_ids
                      and f.component not in comp_ids})
@@ -330,11 +334,13 @@ def readiness(model: MechanicalModel) -> dict[str, Any]:
         for status_, message in _chain_findings(model):
             add("dynamics", status_, message)
         for name, d in spec.drives.items():
-            for part, conf in (("motor", d.motor.confidence), ("gearbox", d.gearbox.confidence)):
-                if conf == Confidence.ASSUMED:
-                    add("mechanics", "warning", f"{name} {part} data are assumed values")
             for status_, message in drive_findings(name, d):
                 add("mechanics", status_, message)
+        for part in ("motor", "gearbox"):
+            names = [n for n, d in spec.drives.items()
+                     if getattr(d, part).confidence == Confidence.ASSUMED]
+            if names:
+                add("mechanics", "warning", f"{part} data of {', '.join(names)} are assumed values")
     status = ("blocked" if any(c["status"] == "error" for c in checks)
               else "ready_with_warnings" if any(c["status"] == "warning" for c in checks)
               else "ready")
@@ -348,12 +354,10 @@ def _chain_findings(model: MechanicalModel) -> list[tuple[str, str]]:
     assert m is not None
     out: list[tuple[str, str]] = []
     names = model.joint_names()
-    floats = {names[j] for j in np.flatnonzero(m.jnt_type == mujoco.mjtJoint.mjJNT_FREE)}
-    free = [str(j) for j in names if j not in spec.drives and j not in spec.held_joints
-            and j not in floats]
-    if floats:
-        out.append(("info", "the base of the machine floats in the file: it is held in place, "
-                            "because contacts with the ground are not simulated"))
+    free = [str(j) for j in names if j not in spec.drives and j not in spec.held_joints]
+    if model.floating:
+        out.append(("info", f"{', '.join(model.floating)} can float in the file: held in place "
+                            "here, because contacts with the ground are not simulated"))
     if free:
         verbs = ("has", "is") if len(free) == 1 else ("have", "are")
         out.append(("warning", f"{', '.join(free)} {verbs[0]} no drive and {verbs[1]} not held: "

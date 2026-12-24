@@ -32,9 +32,9 @@ What you get:
 An upload can only refer to its own files, never to files of the server.
 
 Checked on 15 arms and robots published with robosuite 1.5 and on the Fetch robot of
-gymnasium-robotics 1.4: all load. The holding torques of the first seven joints of 14 of them agree
-with a separate calculation from masses and centres of mass within 0.3 % of the largest load. The
-15th, a Jaco without its gripper, ends in a placeholder link of 0.001 g that a drive cannot turn.
+gymnasium-robotics 1.4: all load. With [suggested drives](drive-sizing.md#a-drive-to-start-with), the
+holding torques of the first seven joints of the 15 agree with a separate calculation from masses and
+centres of mass within 0.2 % of the largest load.
 
 The original file is copied to `original/` and never changed. Mass is undefined for STEP and
 mesh imports until a density is stated, because they carry no reliable one. Import failures say what is wrong and what

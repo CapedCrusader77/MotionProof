@@ -131,13 +131,13 @@ def scene(root: Path) -> Path:
 
 def test_a_model_of_several_files_becomes_one_with_the_same_numbers(tmp_path: Path) -> None:
     """Includes, a mesh folder, a missing texture, a body turned by an angle with 17 digits, a joint
-    without a name, a base that floats."""
+    without a name, a base that floats and is held in place."""
     model, inv = services.import_to_directory(scene(tmp_path / "in"), tmp_path / "m")
     m = model.mj_model
     assert m is not None
-    assert [(j["name"], j["type"]) for j in inv["dynamics"]["joints"]] == [
-        ("joint_0", "free"), ("joint_1", "revolute")]
-    assert m.jnt_range[1].tolist() == [-1.2, 1.3333333333333333]
+    assert [(j["name"], j["type"]) for j in inv["dynamics"]["joints"]] == [("joint_1", "revolute")]
+    assert any("base floats in the file and is held in place" in w for w in inv["warnings"])
+    assert m.jnt_range[0].tolist() == [-1.2, 1.3333333333333333]
     assert m.body("arm").quat[3] == pytest.approx(math.sin(0.12345678901234567 / 2), abs=1e-15)
     mass, load = 0.8 + 0.25, 0.8 * G * 0.2 + 0.25 * G * 0.4
     assert m.body("arm").mass[0] == pytest.approx(mass, rel=1e-6)
@@ -152,8 +152,26 @@ def test_a_model_of_several_files_becomes_one_with_the_same_numbers(tmp_path: Pa
     r = ready.simulate(StaticHold(pose={"joint_1": 0.0}, duration=0.4)).metrics
     assert r["angle_error_final"] == pytest.approx(load / 2000, rel=0.01)
     said = [c["message"] for c in services.readiness(ready)["checks"] if c["area"] == "dynamics"]
-    assert any("floats in the file: it is held in place" in s for s in said)
     assert not any("free to swing" in s for s in said)
+
+
+def test_a_floating_base_of_an_older_import_is_held_in_place(tmp_path: Path) -> None:
+    """The file in the model directory still has the free joint, a key frame for it and a sensor."""
+    (tmp_path / "m.xml").write_text(
+        '<mujoco><compiler angle="radian"/><worldbody><body name="base" pos="0 0 1"><freejoint '
+        'name="root"/><inertial pos="0 0 0" mass="3" diaginertia="0.1 0.1 0.1"/><body name="arm">'
+        '<joint name="j" axis="0 -1 0"/><inertial pos="0.3 0 0" mass="1" diaginertia="1e-4 1e-4 1e-4"/>'
+        '</body></body></worldbody><keyframe><key qpos="0 0 1 1 0 0 0 0.5"/></keyframe></mujoco>',
+        encoding="utf-8")
+    model = turning(MechanicalModel.from_dict({
+        "schema": "motionproof.model/1", "name": "m", "synthetic": True,
+        "source": {"kind": "mjcf", "file": "m.xml"}}, tmp_path), "j", "arm", 0.3)
+    assert model.joint_names() == ["j"] and model.floating == ["base"]
+    r = model.simulate(StaticHold(pose={"j": 0.0}, duration=0.4))
+    assert r.valid and r.message == ""
+    assert r.metrics["angle_error_final"] == pytest.approx(G * 0.3 / 2000, rel=0.01)
+    assert any("base can float in the file" in c["message"]
+               for c in services.readiness(model)["checks"])
 
 
 def test_the_comparison_of_two_models_sees_what_matters() -> None:

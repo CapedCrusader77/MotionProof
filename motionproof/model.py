@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import mujoco
+import numpy as np
 import yaml
 from pydantic import ValidationError
 
@@ -42,6 +43,7 @@ class MechanicalModel:
         src = spec.source
         self.xml_path: Path | None = None
         self.mj_model: mujoco.MjModel | None = None
+        self.floating: list[str] = []  # bodies with a free joint in the file, which are held here
         self.geometry_dir = directory / "geometry"
         if src.kind == "reference_design":
             from motionproof.reference import nema17_arm
@@ -63,6 +65,12 @@ class MechanicalModel:
                 raise ModelError(f"dynamics model file not found: {self.xml_path}")
             try:
                 self.mj_model = mujoco.MjModel.from_xml_path(str(self.xml_path))
+                if np.any(self.mj_model.jnt_type == mujoco.mjtJoint.mjJNT_FREE):
+                    from motionproof.cad.robots import fix_floating
+
+                    parsed = mujoco.MjSpec.from_file(str(self.xml_path))
+                    self.floating = fix_floating(parsed)
+                    self.mj_model = parsed.compile()
             except ValueError as exc:
                 raise ModelError(
                     f"MuJoCo could not compile {self.xml_path.name}: {exc}") from exc

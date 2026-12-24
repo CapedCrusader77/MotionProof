@@ -222,9 +222,9 @@ def _unique_meshes(urdf: ET.Element) -> dict[str, str]:
 
 
 def _compile(files: _Files, text: str, includes: dict[str, bytes], renamed: dict[str, str],
-             ) -> tuple[Any, mujoco.MjModel, list[str], bool]:
-    """Compile ``text`` with the meshes that can be found and read; the names of the others are
-    returned. The last item tells whether bodies or joints without a name got one."""
+             ) -> tuple[Any, mujoco.MjModel, list[str], list[str], bool]:
+    """Compile ``text`` with the meshes that can be found and read. Also returns the names of the
+    other meshes and of the bodies that floated, and whether anything without a name got one."""
     left_out: list[str] = []
     try:
         spec = mujoco.MjSpec.from_string(text, include=includes)
@@ -252,11 +252,30 @@ def _compile(files: _Files, text: str, includes: dict[str, bytes], renamed: dict
             spec.delete(mesh)
         _drop_pictures(spec)
         named = _name_all(spec)
+        floating = fix_floating(spec)
         spec.meshdir, spec.strippath, spec.assets = "", False, assets
         spec.compiler.saveinertial = True
-        return spec, spec.compile(), left_out, named
+        return spec, spec.compile(), left_out, floating, named
     except (ValueError, mujoco.FatalError) as exc:
         raise ImportFailure(f"MuJoCo could not compile {files.main.name}: {exc}") from exc
+
+
+def fix_floating(spec: Any) -> list[str]:
+    """Nail down bodies that float: contacts are not simulated, so they would fall for ever.
+    Returns their names."""
+    loose = [j for j in spec.joints if j.type == mujoco.mjtJoint.mjJNT_FREE]
+    bodies = [str(j.parent.name) for j in loose]
+    for joint in loose:
+        for group in (spec.actuators, spec.sensors, spec.equalities):
+            for item in [i for i in group if joint.name and joint.name in (
+                    getattr(i, "target", None), getattr(i, "objname", None),
+                    getattr(i, "name1", None), getattr(i, "name2", None))]:
+                spec.delete(item)
+        spec.delete(joint)
+    if loose:
+        for key in list(spec.keys):  # their positions no longer fit
+            spec.delete(key)
+    return bodies
 
 
 def _name_all(spec: Any) -> bool:
@@ -411,10 +430,14 @@ def assemble(main: Path, root: Path | None = None) -> Assembled:
         renamed = _unique_meshes(tree)
     else:
         _includes(files, tree, includes)
-    spec, dynamics, left_out, named = _compile(files, ET.tostring(tree, encoding="unicode"),
-                                               includes, renamed)
+    spec, dynamics, left_out, floating, named = _compile(
+        files, ET.tostring(tree, encoding="unicode"), includes, renamed)
     limits = _stated_limits(tree) if urdf else _actuator_limits(dynamics)
     warnings = []
+    if floating:
+        warnings.append(f"{', '.join(floating)} {'floats' if len(floating) == 1 else 'float'} in "
+                        "the file and is held in place here, because contacts with the ground are "
+                        "not simulated")
     if left_out:
         warnings.append(f"{_count(left_out)} not found or in a format that cannot be read: "
                         f"{_listed(left_out)}. Those shapes are not drawn; masses and inertias "
@@ -426,12 +449,12 @@ def assemble(main: Path, root: Path | None = None) -> Assembled:
             warnings.append(f"{_count(hidden)} not found or in a format that cannot be read: "
                             f"{_listed(hidden)}. Collision shapes are drawn instead.")
         try:
-            _, model, _, _ = _compile(files, ET.tostring(shown, encoding="unicode"), {}, renamed)
+            _, model, _, _, _ = _compile(files, ET.tostring(shown, encoding="unicode"), {}, renamed)
             drawing = model if model.nbody == dynamics.nbody else dynamics
         except ImportFailure as exc:
             warnings.append(f"the visual shapes could not be read ({exc}): collision shapes are "
                             "drawn")
-    alone = not (named or includes or left_out or len(spec.meshes)
+    alone = not (named or floating or includes or left_out or len(spec.meshes)
                  or any(e.get("file") for e in tree.iter()))
     if alone:
         return Assembled(drawing, dynamics, None, files.used, warnings, limits, name, urdf)

@@ -20,7 +20,7 @@
 * **Robots import as they are published** ([docs](docs/cad-import.md)). A URDF or MJCF file only worked
   when every mesh lay right beside it. Now a whole folder can be dropped: subfolders, `package://`
   paths, includes, missing or unreadable meshes, floating bases. Of 16 published robot files 2 loaded
-  before and 16 do now; their holding torques agree with a separate calculation.
+  before and 16 do now; the holding torques of 15 agree with a separate calculation within 0.2 %.
 * **What a task asks of every joint** ([docs](docs/drive-sizing.md)): torque or force, speed and inertia
   by inverse dynamics, the share of the motor's torque, continuous torque and speed that takes, and the
   gear ratios with which the motor could do it. On the Mechanical model screen and as

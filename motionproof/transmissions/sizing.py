@@ -243,6 +243,7 @@ RATIOS = (1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 80, 100, 120, 160)
 LEADS = (0.002, 0.005, 0.01, 0.02, 0.04, 0.1)
 SHAFT_SPEED = 300.0  # rad/s, about 2900 rpm
 POSES = 200
+PAYLOAD = 0.2  # kg at the reported point, as in the tasks the web app starts with
 DAMPING = 0.1
 
 
@@ -262,7 +263,7 @@ def _worst(model: MechanicalModel, joint: str) -> tuple[float, float, float]:
     moving = {name: jid for jid, name in enumerate(model.joint_names())
               if int(m0.jnt_type[jid]) in ONE_AXIS
               and (name == joint or name not in model.spec.held_joints)}
-    m = _machine(model, moving, 0.0)
+    m = _machine(model, moving, PAYLOAD)
     data = mujoco.MjData(m)
     _held(model, data, m)
     rng = np.random.default_rng(0)
@@ -314,11 +315,12 @@ def suggest_drive(model: MechanicalModel, joint: str) -> dict[str, Any]:
     gravity, light, inertia = _worst(model, joint)
     need = gravity + inertia * acceleration
     effort = float(stated.get("effort") or 0.0)
-    from_file = gravity < effort < 1000 * need
+    from_file = gravity < effort < (1e5 if slides else 5e3)
     peak = effort if from_file else max(1.5 * need, 1e-3)
     unit = "N" if slides else "N*m"
     why = (f"the {effort:.3g} {unit} the model file allows" if from_file else
-           f"1.5 times the {need:.3g} {unit} that its weight and a brisk move need")
+           f"1.5 times the {need:.3g} {unit} that its weight, {PAYLOAD:g} kg at the tool and a "
+           "brisk move need")
     efficiency = 0.9
     if slides:
         lead = next((p for p in LEADS if speed / p * 2 * math.pi <= SHAFT_SPEED), LEADS[-1])

@@ -34,7 +34,7 @@ that can move it, so that the first run says something. **The values are invente
 *assumed*. Replace them with data sheet values before you draw conclusions.
 
 * Peak load: the limit the URDF or MJCF file states for that joint. Without one, 1.5 times what the
-  joint needs at its worst of 200 poses plus a brisk move.
+  joint needs at its worst of 200 poses, with 0.2 kg at the tool, plus a brisk move.
 * Ratio: a motor speed of 300 rad/s at the fastest move. For a sliding joint, the lead of a screw.
 * Rotor inertia, stiffness, continuous torque: common proportions of servo drives.
 

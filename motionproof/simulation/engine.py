@@ -77,7 +77,6 @@ MAX_REFINEMENT = 100
 # more than 0.001; a solution that came loose gains many times what it had.
 ENERGY_GAIN = 0.05
 PATH_POSES = 17  # poses per move at which the modes of several joints in series are worked out
-FIXED_BASE = 1e12  # kg and kg m2 added to a floating base: 1 kN moves it by 1e-9 m in a second
 JOINT_TRACE = ("q_cmd", "q_motor", "q_out", "w_out", "acc_out", "tau_motor", "tau_out",
                "tau_available", "tracking_error")
 
@@ -230,10 +229,6 @@ def machine(nominal: mujoco.MjModel, spec: MechanicalModelSpec) -> mujoco.MjMode
     if model.opt.integrator == mujoco.mjtIntegrator.mjINT_RK4:  # evaluates a step four times,
         model.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST  # the drive only once
     model.body_gravcomp[:] = 0.0
-    # A base that floats in the file would fall for ever without contacts: it stays in place.
-    for jid in np.flatnonzero(model.jnt_type == mujoco.mjtJoint.mjJNT_FREE):
-        dof = int(model.jnt_dofadr[jid])
-        model.dof_armature[dof:dof + 6] = FIXED_BASE
     return model
 
 
@@ -518,7 +513,7 @@ class Engine:
     def _swinging(self, model: mujoco.MjModel) -> list[str]:
         """Joints that nothing moves or holds: whatever they do is part of the result."""
         loose = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j) or f"joint {j}"
-                 for j in range(model.njnt) if model.jnt_type[j] != mujoco.mjtJoint.mjJNT_FREE]
+                 for j in range(model.njnt)]
         loose = [j for j in loose if j not in self.driven and j not in self.spec.held_joints]
         what = "is neither driven nor held and moves" if len(loose) == 1 else \
             "are neither driven nor held and move"
