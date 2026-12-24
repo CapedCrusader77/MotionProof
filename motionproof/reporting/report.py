@@ -9,8 +9,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
 from motionproof.core.display import metric_text, metric_unit
 from motionproof.experiments.runner import Experiment
 from motionproof.sensitivity.analysis import analyse
@@ -51,7 +49,8 @@ def build(experiment: Experiment, sensitivity_metric: str | None = None) -> dict
                              "operating": r["operating"], "seed": m["config"]["sampling"]["seed"],
                              "replicate": r["replicate"]})
     extras = {}
-    for name in ("worst_case", "allocation", "calibration", "comparison", "sobol"):
+    for name in ("worst_case", "allocation", "calibration", "comparison", "sobol", "budget",
+                 "gates", "procurement"):
         p = experiment.directory / f"{name}.json"
         if p.is_file():
             extras[name] = json.loads(p.read_text(encoding="utf-8"))
@@ -235,6 +234,26 @@ def to_markdown(rep: dict[str, Any]) -> str:
                   "Confirmed by a fresh simulation: "
                   f"{'yes' if wc['confirmation_matches'] else 'NO'}; violates a constraint: "
                   f"{'yes' if wc['is_failure'] else 'no'}. {wc['note']}."]
+    budget = rep["analyses"].get("budget")
+    if budget and budget.get("mechanisms"):
+        lines += ["", "## Error budget by mechanism", "",
+                  f"{budget['scenarios']} assemblies, {_pct(budget['pass_fraction'])} pass. "
+                  "Each is compared with itself, with one mechanism at a time taken out.", "",
+                  "| Taken out | Would pass | Interval | Now pass | Now fail | What helps |",
+                  "|---|---|---|---|---|---|"]
+        lines += [f"| {r['title']} | {_pct(r['pass_fraction'])} | {_pct(r['interval'][0])} to "
+                  f"{_pct(r['interval'][1])} | {r['fixed']} | {r['broken']} | {r['cure']} |"
+                  for r in budget["mechanisms"]]
+    gates = rep["analyses"].get("gates")
+    if gates and gates.get("gates"):
+        lines += ["", "## Inspection gates", "",
+                  f"{gates['passed']} of {gates['scenarios']} fresh assemblies made of accepted "
+                  f"parts pass: {_pct(gates['pass_fraction'])} (interval "
+                  f"{_pct(gates['interval'][0])} to {_pct(gates['interval'][1])}).", "",
+                  "| Dimension | Accept from | to |", "|---|---|---|"]
+        lines += [f"| {g['tolerance']} | " + " | ".join(
+            "no limit" if g[k] is None else f"{g[k]:g}" for k in ("low", "high")) + " |"
+            for g in gates["gates"]]
     lines += ["", "## Manufacturing inputs", "",
               "| Tolerance | Nominal | Limits | Unit | Distribution | Confidence |",
               "|---|---|---|---|---|---|"]
@@ -259,69 +278,10 @@ def to_markdown(rep: dict[str, Any]) -> str:
 
 
 def to_pdf(rep: dict[str, Any], experiment: Experiment, path: str | Path) -> Path:
-    import matplotlib
+    """The report as A4 sheets, laid out in ``motionproof.reporting.pdf``."""
+    from motionproof.reporting import pdf
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib.backends.backend_pdf import PdfPages
-
-    out = Path(path)
-    results = [r for r in experiment.results() if r["valid"]]
-    md = to_markdown(rep).splitlines()
-    with PdfPages(out) as pdf:
-        # text pages
-        per_page = 58
-        for start in range(0, len(md), per_page):
-            fig = plt.figure(figsize=(8.27, 11.69))
-            fig.text(0.06, 0.965, "MotionProof engineering report", fontsize=9, color="#555")
-            y = 0.94
-            for line in md[start:start + per_page]:
-                size, weight = 7.5, "normal"
-                if line.startswith("# "):
-                    line, size, weight = line[2:], 14, "bold"
-                elif line.startswith("## "):
-                    line, size, weight = line[3:], 11, "bold"
-                elif line.startswith("### "):
-                    line, size, weight = line[4:], 9, "bold"
-                fig.text(0.06, y, line[:150].replace("`", "").replace("**", ""), fontsize=size,
-                         fontweight=weight, family="DejaVu Sans Mono" if "|" in line
-                         else "DejaVu Sans", va="top")
-                y -= 0.0155
-            pdf.savefig(fig)
-            plt.close(fig)
-        # distributions of constrained metrics
-        cons = rep["constraints"]
-        if results and cons:
-            fig, axes = plt.subplots(min(len(cons), 4), 1, figsize=(8.27, 11.69), squeeze=False)
-            for ax, c in zip(axes[:, 0], cons[:4], strict=False):
-                factor, unit = metric_unit(c["metric"])
-                vals = np.array([r["metrics"][c["metric"]] for r in results]) * factor
-                ax.hist(vals, bins=30, color="#3d6a9e")
-                ax.axvline(c["limit"] * factor, color="#b3402a", linestyle="--",
-                           label=f"limit {c['op']} {metric_text(c['metric'], c['limit'])}")
-                ax.set_title(f"{c['name']}: {c['metric']} (n = {len(vals)})", fontsize=10)
-                ax.set_xlabel(unit)
-                ax.set_ylabel("scenarios")
-                ax.legend(fontsize=8)
-            fig.tight_layout()
-            pdf.savefig(fig)
-            plt.close(fig)
-        if rep["sensitivity"]:
-            rows = rep["sensitivity"]["rank_correlation"]["rows"][:12][::-1]
-            fig, ax = plt.subplots(figsize=(8.27, 6))
-            rho = [r["rho"] for r in rows]
-            err = [[r["rho"] - r["interval"][0] for r in rows],
-                   [r["interval"][1] - r["rho"] for r in rows]]
-            ax.barh([r["parameter"] for r in rows], rho, xerr=err, color="#3d6a9e",
-                    ecolor="#333", capsize=2)
-            ax.axvline(0, color="#333", linewidth=0.8)
-            ax.set_xlabel("Spearman rank correlation (95% interval)")
-            ax.set_title(f"Sensitivity of {rep['sensitivity']['metric']} - association, "
-                         "not causation", fontsize=10)
-            fig.tight_layout()
-            pdf.savefig(fig)
-            plt.close(fig)
-    return out
+    return pdf.write(rep, experiment.manifest, experiment.results(), path)
 
 
 def write_all(experiment: Experiment, directory: str | Path | None = None) -> dict[str, str]:

@@ -235,7 +235,7 @@ export function metricFmt(key: string, v: number | null | undefined): string {
   // below a tenth of a nanometre or a nanoradian there is only rounding, not a result
   const noise = ["mm", "µm", "mrad"].includes(u) && v !== 0 && Math.abs(v) < 1e-10;
   // a tiny length or angle reads better in the next smaller unit than with a power of ten
-  const small = !noise && v !== 0 && Math.abs(v * k) < 1e-3 ? { mm: "µm", mrad: "µrad" }[u] : undefined;
+  const small = !noise && v !== 0 && Math.abs(v * k) < 1e-2 ? { mm: "µm", mrad: "µrad" }[u] : undefined;
   return small ? `${fmt(v * k * 1e3, 3)} ${small}` : `${noise ? "0" : fmt(v * k)}${u ? " " + u : ""}`;
 }
 /** A limit on a metric, entered in the unit the metric is shown in; the value passed around stays SI. */

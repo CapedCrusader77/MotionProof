@@ -52,6 +52,21 @@ def test_the_population_comes_as_columns(run) -> None:  # type: ignore[no-untype
     assert set(more["metrics"]) == {"lost_motion"} and "values" not in more
 
 
+def test_the_report_carries_the_budget_and_the_gates(run) -> None:  # type: ignore[no-untyped-def]
+    client, _, eid = run
+    gate = {"tolerance": "output_friction", "low": None, "high": 0.06}
+    wait(client, client.post(f"{API}/experiments/{eid}/optimise", json={
+        "kind": "gates", "gates": [gate], "samples": 12}).json())
+    wait(client, client.post(f"{API}/experiments/{eid}/optimise", json={
+        "kind": "budget", "samples": 10}).json())
+    rep = client.get(f"{API}/reports/{eid}").json()["analyses"]
+    assert rep["gates"]["gates"] == [gate] and rep["budget"]["mechanisms"]
+    md = client.get(f"{API}/reports/{eid}?format=markdown").text
+    assert "## Inspection gates" in md and "| output_friction | no limit | 0.06 |" in md
+    assert "## Error budget by mechanism" in md and "| Backlash |" in md
+    assert client.get(f"{API}/reports/{eid}?format=pdf").content[:4] == b"%PDF"
+
+
 def test_gates_are_judged_suggested_and_checked(run) -> None:  # type: ignore[no-untyped-def]
     client, _, eid = run
     gate = {"tolerance": "output_friction", "low": None, "high": 0.06}
