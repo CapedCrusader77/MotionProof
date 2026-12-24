@@ -41,11 +41,26 @@ Results. On the command line, with a task file as for `model simulate`:
 motionproof model budget model.yaml task.yaml --metric direction_error_ee
 ```
 
-The reference joint in a reversal with 0.2 kg: the direction error is 2.04 mm. Without backlash
-0.03 mm are left, without friction 0.60 mm, with a gearbox ten times as stiff 1.95 mm, and with a
-perfect joint axis 2.04 mm. A stiffer gearbox would be wasted money here. Backlash alone gives only
-0.05 mm: without friction, gravity always returns the arm to the same flank. With several driven
-joints there is a second list: the result with one joint ideal, for each joint.
+With several driven joints there is a second list: the result with one joint ideal, for each joint.
+
+**One run may say little.** The reference joint reverses at 90 degrees, where its arm stands upright and
+gravity has no lever. Nothing holds the gears on one side there; the arm stops somewhere in the dead
+band, and small things decide where. Moves that hardly differ gave direction errors between 0.2 and
+2.4 mm; at 75 degrees, where the weight rests on one flank, all of them stayed below 0.05 mm. Every
+case is therefore run at five paces, the move up to a tenth slower and faster. The budget gives the
+middle result and the range:
+
+| Reversal of 10 degrees at 90 degrees, 0.2 kg | Direction error | Range over the paces |
+|---|---|---|
+| As it is | 1.93 mm | 0.18 to 2.42 mm |
+| Without backlash | 0.029 mm | the same at every pace |
+| Without friction | 1.53 mm | 0.19 to 2.43 mm |
+| With a gearbox ten times as stiff | 1.81 mm | 0.13 to 2.36 mm |
+| With a perfect joint axis | 1.93 mm | 0.18 to 2.42 mm |
+
+Only curing the backlash gives a sure result. A single run had put the machine without friction at
+0.60 mm, which looked like a cure and was chance. The screen warns when the range is wide, and
+points to the budget over an experiment.
 
 ## Over an experiment
 

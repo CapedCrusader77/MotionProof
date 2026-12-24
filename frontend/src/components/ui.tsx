@@ -144,7 +144,7 @@ export function Stat(props: { label: string; value: ReactNode; sub?: ReactNode; 
   );
 }
 
-export function Modal(props: { title: string; onClose: () => void; children: ReactNode; foot?: ReactNode }) {
+export function Modal(props: { title: string; onClose: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const close = useRef(props.onClose);
   close.current = props.onClose;
@@ -166,7 +166,7 @@ export function Modal(props: { title: string; onClose: () => void; children: Rea
   }, []);
   return (
     <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) props.onClose(); }}>
-      <div ref={box} className="panel modal" role="dialog" aria-modal="true" aria-label={props.title} tabIndex={-1}>
+      <div ref={box} className={`panel modal ${props.wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-label={props.title} tabIndex={-1}>
         <header className="panel-head"><h2>{props.title}</h2><span className="spacer" />
           <button className="btn ghost small" onClick={props.onClose} aria-label="Close"><X /></button></header>
         <div className="panel-body">{props.children}</div>

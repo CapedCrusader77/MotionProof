@@ -8,10 +8,11 @@ import logging
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Path as PathParam
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
@@ -856,6 +857,23 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         pdf = reporting.to_pdf(rep, exp, out / "report.pdf")
         return FileResponse(pdf, media_type="application/pdf",
                             filename=f"{experiment_id}_report.pdf")
+
+    @app.get(f"{API}/reports/{{experiment_id}}/sheets")
+    def report_sheets(experiment_id: str) -> dict[str, Any]:
+        exp = experiment(experiment_id)
+        if not exp.results():
+            raise HTTPException(409, "the experiment has no results to report")
+        key, count = reporting.sheets(reporting.build(exp), exp)
+        return {"key": key, "sheets": count}
+
+    @app.get(f"{API}/reports/{{experiment_id}}/sheets/{{key}}/{{number}}")
+    def report_sheet(experiment_id: str, key: Annotated[str, PathParam(pattern="^[0-9a-f]{16}$")],
+                     number: Annotated[int, PathParam(ge=1, le=500)]) -> FileResponse:
+        path = experiment(experiment_id).directory / "report" / "sheets" / key / f"{number}.png"
+        if not path.is_file():
+            raise HTTPException(404, "no such sheet; ask for the sheets of this report again")
+        return FileResponse(path, media_type="image/png", headers={
+            "Cache-Control": "private, max-age=31536000, immutable"})
 
     @app.post(f"{API}/ai/explain")
     def ai(body: AiIn, request: Request) -> dict[str, Any]:

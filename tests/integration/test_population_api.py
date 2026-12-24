@@ -67,6 +67,21 @@ def test_the_report_carries_the_budget_and_the_gates(run) -> None:  # type: igno
     assert client.get(f"{API}/reports/{eid}?format=pdf").content[:4] == b"%PDF"
 
 
+def test_the_sheets_of_the_report_can_be_looked_at(run) -> None:  # type: ignore[no-untyped-def]
+    client, _, eid = run
+    first = client.get(f"{API}/reports/{eid}/sheets").json()
+    assert first["sheets"] >= 4 and client.get(f"{API}/reports/{eid}/sheets").json() == first
+    sheet = f"{API}/reports/{eid}/sheets/{first['key']}"
+    for n in (1, first["sheets"]):
+        got = client.get(f"{sheet}/{n}")
+        assert got.status_code == 200 and got.content[:8] == b"\x89PNG\r\n\x1a\n"
+        assert "immutable" in got.headers["cache-control"]
+    assert client.get(f"{sheet}/{first['sheets'] + 1}").status_code == 404
+    assert client.get(f"{API}/reports/{eid}/sheets/{'0' * 16}/1").status_code == 404
+    assert client.get(f"{API}/reports/{eid}/sheets/..%2F..%2Fmanifest/1").status_code in (404, 422)
+    assert client.get(f"{API}/reports/EXP_999/sheets").status_code == 404
+
+
 def test_gates_are_judged_suggested_and_checked(run) -> None:  # type: ignore[no-untyped-def]
     client, _, eid = run
     gate = {"tolerance": "output_friction", "low": None, "high": 0.06}

@@ -24,14 +24,16 @@ export function taskMetrics(task: Task, joints: Joint[]): string[] {
     : [...(turns ? [m] : []), ...(slides ? [m.startsWith("angle_") ? "travel_error_final" : `travel_${m}`] : [])]));
 }
 
+const DEG = Math.PI / 180;
 /** Somewhere sensible for a joint to be: within its travel, and in its own unit. */
 function spots(j: Joint | undefined): { rest: number; work: number; swing: number; fine: number } {
   const slides = j?.slides ?? false;
   const [lo, hi] = j?.range ?? (slides ? [0, 0.2] : [-Math.PI, Math.PI]);
   const inside = (v: number, room = 0) => (hi - lo <= 2 * room ? (lo + hi) / 2 : Math.min(Math.max(v, lo + room), hi - room));
-  const swing = Math.min(slides ? 0.02 : 0.2, (hi - lo) / 4);
-  const tidy = (v: number) => (slides ? Number(v.toFixed(4)) : v);
-  return { rest: tidy(inside(0)), work: tidy(slides ? lo + (hi - lo) / 2 : inside(Math.PI / 2, swing)), swing: tidy(swing), fine: slides ? 2e-4 : 0.002 };
+  const swing = Math.min(slides ? 0.02 : 10 * DEG, (hi - lo) / 4);
+  // tenths of a millimetre or whole degrees, but never past an end of the travel
+  const tidy = (v: number, room = 0) => (slides ? Number(v.toFixed(4)) : [Math.round, Math.floor, Math.ceil].map((f) => f(v / DEG) * DEG).find((x) => x >= lo + room && x <= hi - room) ?? v);
+  return { rest: tidy(inside(0)), work: slides ? tidy(lo + (hi - lo) / 2) : tidy(inside(Math.PI / 2, swing), swing), swing: slides ? tidy(swing) : swing, fine: slides ? 2e-4 : 0.1 * DEG };
 }
 
 /** Where every joint may rest: zero, or the end of its travel nearest to it. */
@@ -51,23 +53,26 @@ export function defaultTask(type: Task["type"], joints: Joint[], joint?: string)
   // the other joints rest where they may be, so that every pose is one the machine can take
   const rest: Dict = Object.fromEntries(joints.filter((q) => q.name !== n).map((q) => [q.name, spots(q).rest]));
   const at = (v: number): Dict => ({ ...rest, [n]: v });
-  const far = j?.slides || j?.range ? s.work : 1.0;
+  const far = j?.slides || j?.range ? s.work : 60 * DEG;
   switch (type) {
     case "point_to_point": return { type, start: at(s.rest), target: at(far), duration: 1.0, settle: 0.4, payload_mass: 0.2 };
-    case "reversal": return { type, target: at(j?.range || j?.slides ? s.work : 1.5708), joint: n, excursion: s.swing, move_time: 0.6, settle: 0.4, payload_mass: 0.2 };
+    case "reversal": return { type, target: at(s.work), joint: n, excursion: s.swing, move_time: 0.6, settle: 0.4, payload_mass: 0.2 };
     case "static_hold": return { type, pose: at(s.rest), duration: 0.6, payload_mass: 0.2 };
     case "repeat_cycles": return { type, a: at(s.rest), b: at(far), cycles: 3, move_time: 0.8, settle: 0.3, payload_mass: 0.2 };
     case "frequency_response": return { type, pose: at(j?.slides ? s.work : s.rest), joint: n, amplitude: s.fine, frequencies: [1, 2, 4, 8, 16, 32], cycles: 12, payload_mass: 0.2 };
-    case "workspace_sweep": return { type, poses: (j?.slides || j?.range ? [0.1, 0.4, 0.7, 0.9].map((q) => Number((lo + q * (hi - lo)).toFixed(4))) : [-0.8, 0, 0.8, 1.5708]).map(at),
+    case "workspace_sweep": return { type, poses: (j?.slides || j?.range ? [0.1, 0.4, 0.7, 0.9].map((q) => (j.slides ? Number((lo + q * (hi - lo)).toFixed(4)) : Math.round((lo + q * (hi - lo)) / DEG) * DEG)) : [-45 * DEG, 0, 45 * DEG, 90 * DEG]).map(at),
       move_time: 0.8, settle: 0.3, payload_mass: 0.2 };
   }
 }
+
+/** For an input box. 1.5708 rad is meant as 90 degrees and not as 90.0002. */
+const even = (x: number): number => { const near = Math.round(x * 10) / 10; return Math.abs(x - near) < 5e-4 ? near : Number(x.toFixed(4)); };
 
 export function TaskEditor({ task, joints, onChange }: { task: Task; joints: Joint[]; onChange: (t: Task) => void }) {
   const about = "joint" in task ? task.joint : "";
   const position = (label: string, joint: string, value: number, set: (v: number) => void) => {
     const [k, u] = unitsOf(joints.find((j) => j.name === joint)?.slides ?? false).position;
-    return <Field label={`${label} (${u === "°" ? "deg" : u})`} key={label}><Num value={Number.isFinite(value) ? Number((value * k).toFixed(4)) : NaN} onChange={(v) => set(v / k)} /></Field>;
+    return <Field label={`${label} (${u === "°" ? "deg" : u})`} key={label}><Num value={Number.isFinite(value) ? even(value * k) : NaN} onChange={(v) => set(v / k)} /></Field>;
   };
   /** One field per joint; with a single joint the label names the pose only when it has to. */
   const pose = (label: string, value: Dict, set: (v: Dict) => void, only?: (j: Joint) => boolean) =>

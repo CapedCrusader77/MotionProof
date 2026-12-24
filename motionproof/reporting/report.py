@@ -284,6 +284,14 @@ def to_pdf(rep: dict[str, Any], experiment: Experiment, path: str | Path) -> Pat
     return pdf.write(rep, experiment.manifest, experiment.results(), path)
 
 
+def sheets(rep: dict[str, Any], experiment: Experiment) -> tuple[str, int]:
+    """Pictures of the sheets of the PDF, kept beside it: (key, how many)."""
+    from motionproof.reporting import pdf
+
+    return pdf.preview(rep, experiment.manifest, experiment.results(),
+                       experiment.directory / "report" / "sheets")
+
+
 def write_all(experiment: Experiment, directory: str | Path | None = None) -> dict[str, str]:
     out = Path(directory) if directory else experiment.directory / "report"
     out.mkdir(parents=True, exist_ok=True)

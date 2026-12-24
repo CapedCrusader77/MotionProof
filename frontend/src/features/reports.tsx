@@ -5,12 +5,13 @@ import { useExperiment } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import { words } from "../lib/names";
 import { Alert, Empty, Field, Load, NeedSelection, Panel, Screen, cap, pct } from "../components/ui";
+import { ReportSheets } from "../components/ReportSheets";
 import { statusBadge } from "./projects";
 import { ScenarioReplay } from "./robustness";
 import { SettingsPage } from "./account";
 
 const FORMATS: ["pdf" | "markdown" | "json" | "csv", string, string][] = [
-  ["pdf", "PDF", "To read, print and file: method, results, figures, assumptions, limits"], ["markdown", "Markdown", "The same as text, for a repository or a wiki"],
+  ["pdf", "PDF", "The sheets above, to print, send and file"], ["markdown", "Markdown", "The same as text, for a repository or a wiki"],
   ["csv", "CSV", "Every assembly as a row, with its dimensions and results"], ["json", "JSON", "Everything, for another program"]];
 
 export function ReportsScreen() {
@@ -37,6 +38,7 @@ export function ReportsScreen() {
       leftLabel="Experiments" leftWidth={284} leftFlush left={<Load state={list}>{(rows) => rows.length === 0 ? <Empty title="No experiment yet" action={<button className="btn" onClick={() => go("builder")}>Build one</button>} /> : (
         <div className="list" style={{ paddingTop: 10 }}>{rows.map((e) => <button key={e.id} className={`list-item ${e.id === experimentId ? "selected" : ""}`} aria-current={e.id === experimentId} onClick={() => { setExperiment(e.id); setModel(e.model_id); setReplay(null); setAnswer(null); }}>
           <span className="name">{e.name}<small>{e.summary ? `${e.summary.scenarios.completed.toLocaleString("en-GB")} assemblies, ${pct(e.summary.all_constraints.pass_fraction, 0)} pass` : words(e.status)}</small></span>{e.status !== "completed" && statusBadge(e.status)}</button>)}</div>)}</Load>}>
+      {experimentId && (exp.data?.summary?.scenarios.valid ?? 0) > 0 && <ReportSheets experimentId={experimentId} />}
       {experimentId && <Load state={report} label="Assembling the report">{(r) => (<>
         <div className="exports">{FORMATS.map(([f, name, about]) => <a key={f} href={api.reportUrl(experimentId, f)} target="_blank" rel="noreferrer" download={f === "csv" || f === "pdf" ? "" : undefined}><b>{name}</b><span>{about}</span></a>)}</div>
         <div className="grid2">

@@ -9,6 +9,9 @@
 | One-at-a-time | 2d + 1 simulations | Effect of moving each variable alone to its bounds | No interactions |
 | Sobol indices | N·(d + 2) simulations | First- and total-order variance shares with bootstrap intervals | Requires independent inputs; refused when correlations are defined |
 
+Sensitivity ranks dimensions. Which *physics* makes the error (backlash, windup, friction, the position
+of the axis) is the question of the [error budget](error-budget.md).
+
 The interface labels every result with its method and never shows Sobol indices unless that
 analysis has been run. A variable that varies widely but has a correlation interval spanning
 zero is reported as "not distinguishable from zero".

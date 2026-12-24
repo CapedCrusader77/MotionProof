@@ -22,6 +22,12 @@ harder when the load changes sides (the peak torque grows with the root of the s
 times the stiffness, 23 of 34 assemblies of the reference design that met every requirement missed
 the one on the motor torque, with their position errors unchanged.
 
+**One run may say little.** Where gravity does not hold the gears on one side, as in an arm that
+stands upright, the output stops somewhere in the dead band, and small things decide where: the
+direction error of the reference design at 90 degrees lies between 0.2 and 2.4 mm for moves that
+hardly differ, and below 0.05 mm at 75 degrees. Every case is therefore run at five paces, up to a
+tenth slower and faster, and the budget gives the middle result with the range of all five.
+
 ``over_population`` asks the same of a finished experiment: how many of its assemblies would meet
 the requirements without a mechanism. Each assembly is compared with itself, so the result rests on
 those that change sides, and an exact sign test on them says whether the change may be chance.
@@ -50,12 +56,14 @@ from motionproof.experiments.runner import (
 )
 from motionproof.manufacturing.variants import JointVariant, Variant
 from motionproof.model import MechanicalModel
-from motionproof.simulation.tasks import _Task
+from motionproof.simulation.tasks import StaticHold, _Task
 from motionproof.statistics.robustness import wilson_interval
 
 RIGID = 10.0
+PACES = (0.9, 0.95, 1.0, 1.05, 1.1)  # the time a move takes, as a multiple of the one asked for
 Progress = Callable[[dict[str, Any]], None] | None
 Measure = tuple[str, float, str]  # what it is, how much, unit
+Range = dict[str, list[float]]  # the smallest and the greatest value of every metric
 
 
 @dataclass(frozen=True)
@@ -155,51 +163,80 @@ def _described(found: dict[str, list[Measure]]) -> dict[str, list[dict[str, Any]
     return {j: [{"name": n, "value": v, "unit": u} for n, v, u in ms] for j, ms in found.items()}
 
 
+def paced(task: _Task) -> list[_Task]:
+    """The task at every pace. Holding still and a stepped sine have none: just the task."""
+    field = next((f for f in ("move_time", "duration") if f in type(task).model_fields
+                  and not isinstance(task, StaticHold)), None)
+    if field is None:
+        return [task]
+    return [task.model_copy(update={field: getattr(task, field) * p}) for p in PACES]
+
+
 def error_budget(model: MechanicalModel, task: _Task, values: dict[str, float] | None = None,
                  progress: Progress = None, cancel: threading.Event | None = None
                  ) -> dict[str, Any]:
-    """The budget of one machine: the nominal design, or the one with ``values``."""
+    """The budget of one machine: the nominal design, or the one with ``values``.
+
+    Every result is the middle one of the runs at all ``PACES``; the entries named ``range`` hold
+    the smallest and the greatest."""
     variant = model.variant(values or {})
     found = present(variant)
     every: list[Part] = [(k, j) for k, of in found.items() for j in of]
     joints = [j for j in variant.joints if any(j == part[1] for part in every)]
     several = len(joints) > 1
     notes: list[str] = []
-    total = 2 + 2 * len(found) + (2 * len(joints) if several else 0)
+    tasks = paced(task)
+    total = len(tasks) * (2 + 2 * len(found) + (2 * len(joints) if several else 0))
     done = 0
 
-    def run(parts: Iterable[Part], what: str) -> dict[str, float] | None:
+    def run(parts: Iterable[Part], what: str) -> tuple[dict[str, float] | None, Range | None]:
         nonlocal done
-        if cancel is not None and cancel.is_set():
-            return None
-        res = model.engine.run(without(variant, parts), task)
-        done += 1
-        if progress is not None:
-            progress({"done": done, "total": total})
-        if not res.valid:
-            notes.append(f"{what} could not be simulated: {res.message}")
-            return None
-        return res.metrics
+        made, runs, failed = without(variant, parts), [], ""
+        for t in tasks:
+            if cancel is not None and cancel.is_set():
+                return None, None
+            res = model.engine.run(made, t)
+            done += 1
+            if progress is not None:
+                progress({"done": done, "total": total})
+            if res.valid:
+                runs.append(res.metrics)
+            failed = failed or ("" if res.valid else res.message)
+        if failed:
+            notes.append(f"{what} could not be simulated"
+                         + (f" at {len(tasks) - len(runs)} of {len(tasks)} paces" if runs else "")
+                         + f": {failed}")
+        if not runs:
+            return None, None
+        names = [k for k in runs[0] if all(k in r for r in runs)]
+        # with an even number of runs left, the lower of the two in the middle: a real result
+        return ({k: sorted(r[k] for r in runs)[(len(runs) - 1) // 2] for k in names},
+                {k: [min(r[k] for r in runs), max(r[k] for r in runs)] for k in names})
 
-    full = run([], "the machine")
+    def both(cured: Iterable[Part], name: str, left: Iterable[Part], other: str) -> dict[str, Any]:
+        (lacking, a), (alone, b) = run(cured, name), run(left, other)
+        return {"without": lacking, "alone": alone, "range": {"without": a, "alone": b}}
+
+    full, full_range = run([], "the machine")
     if full is None:
         return {"status": "cancelled" if not notes else "invalid", "notes": notes}
-    ideal = run(every, "the ideal machine")
+    ideal, ideal_range = run(every, "the ideal machine")
     rows = [{
         "key": key, "title": BY_KEY[key].title, "cure": BY_KEY[key].cure,
         "joints": _described(of),
-        "without": run([(key, j) for j in of], f"the machine without {BY_KEY[key].title.lower()}"),
-        "alone": run([p for p in every if p[0] != key], f"{BY_KEY[key].title.lower()} alone"),
+        **both([(key, j) for j in of], f"the machine without {BY_KEY[key].title.lower()}",
+               [p for p in every if p[0] != key], f"{BY_KEY[key].title.lower()} alone"),
     } for key, of in found.items()]
     by_joint = [{
         "joint": j,
-        "without": run([p for p in every if p[1] == j], f"the machine with an ideal {j}"),
-        "alone": run([p for p in every if p[1] != j], f"{j} alone"),
+        **both([p for p in every if p[1] == j], f"the machine with an ideal {j}",
+               [p for p in every if p[1] != j], f"{j} alone"),
     } for j in joints] if several else []
     return {
         "status": "cancelled" if cancel is not None and cancel.is_set() else "completed",
         "task": task.model_dump(mode="json"), "values": values or {},
         "metrics": full, "ideal": ideal, "mechanisms": rows, "joints": by_joint, "notes": notes,
+        "range": {"metrics": full_range, "ideal": ideal_range}, "runs": len(tasks),
         "note": f"windup is not taken out but cut to a tenth, by a gearbox {RIGID:g} times as "
                 "stiff; mechanisms act together, so the shares need not add up",
     }

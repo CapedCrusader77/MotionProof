@@ -7,6 +7,7 @@ motion is b + 2 fc/k. A joint axis tilted by t about the vertical moves the tool
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,7 @@ import pytest
 
 from motionproof.experiments.runner import Experiment, ExperimentConfig
 from motionproof.model import MechanicalModel
-from motionproof.sensitivity.mechanisms import RIGID, error_budget, over_population
+from motionproof.sensitivity.mechanisms import PACES, RIGID, error_budget, over_population
 from motionproof.simulation.tasks import Reversal, StaticHold
 from tests.conftest import ARM_LENGTH, ARM_MASS, SINGLE_XML, single_joint_dict
 
@@ -58,6 +59,23 @@ def test_friction_needs_the_spring_to_make_lost_motion(single_joint) -> None:  #
     # ... and neither makes any alone (a tenth of the windup is left with the stiffer gearbox)
     assert 0.0 <= lost["friction"][1] <= 1.05 * 2 * fc / (RIGID * K)
     assert lost["windup"][1] == pytest.approx(0.0, abs=5e-5)
+
+
+def test_a_result_that_hangs_on_the_pace_says_so(single_joint) -> None:  # type: ignore[no-untyped-def]
+    """Held level, the weight keeps the gears on one flank and a reversal is over in the same place
+    at every pace. Upright, the weight has no lever: where the arm stops in the dead band of 20 mrad
+    is decided by how it arrives, and only curing the backlash gives a sure result."""
+    model = single_joint(friction=0.1, backlash=0.02)
+    level, upright = (error_budget(model, Reversal(target={"j": t}, joint="j", payload_mass=0.0))
+                      for t in (0.0, math.pi / 2))
+    k = "lost_motion"
+    assert level["runs"] == upright["runs"] == len(PACES)
+    lo, hi = level["range"]["metrics"][k]
+    assert hi - lo < 2e-4 and hi < 0.02 * 0.02 + 2 * 0.1 / K + 1e-4
+    lo, hi = upright["range"]["metrics"][k]
+    assert lo <= upright["metrics"][k] <= hi and hi - lo > 0.002
+    lo, hi = rows(upright)["backlash"]["range"]["without"][k]
+    assert hi <= 2 * 0.1 / K + 1e-4  # what friction and windup leave, at every pace
 
 
 def tilted(tmp_path: Path, tilt: float) -> MechanicalModel:

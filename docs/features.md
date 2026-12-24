@@ -12,6 +12,9 @@
 | **Tasks** | point-to-point, reversal (lost motion), static hold, repeated cycles, workspace sweep, frequency response (stepped sine: bandwidth, resonance, Bode plot) |
 | **Experiments** | immutable manifests, checkpoint and resume, bit-exact replay of any scenario |
 | **Analysis** | Wilson and Clopper-Pearson intervals, Spearman/regression/Sobol sensitivity with a flag for errors that hurt in both directions, worst-case search, root cause by counterfactual rerun |
+| **Error budget** | what the error is made of: backlash, windup, friction, axis, transmission or zero point, each taken out in turn, for one machine or a whole experiment ([details](error-budget.md)) |
+| **Playback** | a stored assembly moves in 3D next to the nominal machine, its deviation drawn larger, in step with the charts of the run |
+| **Inspection gates** | what the pass rate becomes when a dimension is inspected and only a narrower band accepted; finds the gate that helps most and checks it with fresh assemblies ([details](inspection-gates.md)) |
 | **Optimisation** | Engineering Challenge: least-cost tolerances under a verified reliability bound, with a yield (scrap) cost model; [parts choice](parts-choice.md): cheapest catalogue combination (bearing grade, gearbox supplier, output encoder, motor, ...) that meets a motion target, or none |
 | **As-built** | point-cloud import, cleaning, ICP or datum registration, deviation maps, feature fits |
 | **Manufacturing** | hierarchical process variation (batch, setup, tool, part), drift, variance components, measured-dimension import |
@@ -19,4 +22,4 @@
 | **Hardware** | JSON-lines rig protocol, safety monitor, ESP32 firmware sketch, encoder analysis without the model |
 | **Accounts** | sign-in with salted scrypt hashes and HttpOnly sessions; every account gets its own workspace and private jobs |
 | **AI (optional)** | explanations of an experiment's results from a local Ollama model or, with a server-side API key, Anthropic or an OpenAI-compatible API; daily limit per account; see [AI assistant](ai-assistant.md) |
-| **Interfaces** | web app (30 screens), REST API (97 routes), CLI (57 commands), Python SDK, PDF/Markdown/JSON/CSV reports |
+| **Interfaces** | web app (32 screens), REST API (101 routes), CLI (60 commands), Python SDK, reports as typeset PDF, Markdown, JSON and CSV |

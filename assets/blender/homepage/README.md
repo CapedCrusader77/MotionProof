@@ -4,7 +4,7 @@ Blender 5.2.2 LTS at `E:/Blender/blender.exe`. Run from the repository root.
 
 | Step | Command | Produces |
 |---|---|---|
-| 1. Real data + variant geometry | `uv run python scripts/export_homepage_data.py` | `frontend/public/assets/motionproof/data.json`, `build/nominal`, `build/variants/{typical,p90,worst}` |
+| 1. Real data + variant geometry | `uv run python scripts/export_homepage_data.py` | `build/data.json`, `build/nominal`, `build/variants/{typical,p90,worst}` |
 | 2. Interactive GLB + .blend | `blender -b --factory-startup -P assets/blender/homepage/build_scene.py -- <repo>` | `motionproof_homepage.blend`, `frontend/public/assets/motionproof/assembly.glb` |
 | 3. Cinematic stills / WebM | `blender -b -P assets/blender/homepage/render_cinematic.py -- <repo> reveal\|finale [--still N] [--samples S] [--scale %]` | `renders/` |
 
@@ -19,7 +19,8 @@ Blender 5.2.2 LTS at `E:/Blender/blender.exe`. Run from the repository root.
   worst match distance per part in `build/variant_deviation_mm.json`). Deviations are microns to tens of microns, so any visible
   difference is a magnification and must be labelled as one.
 * **Clips**: `Explode` (axial, 120 frames) and `Run` (96-frame loop of the ideal 33:1 kinematics). These are kinematic
-  animations, not simulation results. Dynamic response comes only from `data.json`.
+  animations, not simulation results. Dynamic response comes only from `build/data.json`.
+  The run that the page itself shows is exported by `scripts/export_homepage_run.py`.
 * **Render-only** (`render_cinematic.py`, collection `RenderOnly`, never exported): gear teeth, housing cutaway, studio lights,
   floor, cameras. Not simulated by MotionProof.
 

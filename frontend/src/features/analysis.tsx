@@ -88,8 +88,8 @@ function Mechanisms({ experimentId }: { experimentId: string }) {
         <button className="btn primary" disabled={a.busy || !(samples >= 10)} onClick={() => void a.start({ samples })}>{r ? "Run again" : "Run"}</button></>}>
       <JobLine job={a.job} onCancel={a.cancel} />
       {!r ? !a.busy && <Empty title="Not run yet">Simulates the same assemblies again, each time with one mechanism taken out, and compares every assembly with itself. That tells whether to look for a better gear pair, a stiffer gearbox or another bearing.</Empty> : (<>
-        <div className="table-wrap"><table className="grid"><thead><tr><th>Without</th><th className="num">Pass</th><th className="opt" style={{ width: "26%", minWidth: 130 }}>with 95 % interval, as it is dashed</th><th className="num">Now pass</th><th className="num">Now fail</th><th>What helps</th></tr></thead><tbody>
-          {rows.map((m) => <tr key={m.key}><td><b style={{ fontWeight: 600 }}>{m.title}</b></td><td className="num">{pct(m.pass_fraction)}</td><td className="mid opt"><Rate value={m.pass_fraction} interval={m.interval} target={r.pass_fraction ?? undefined} tone={sure(m) ? (m.fixed > m.broken ? "ok" : "fails") : "open"} /></td>
+        <div className="table-wrap"><table className="grid"><thead><tr><th>Without</th><th className="num">Pass</th><th className="wide-only" style={{ width: "26%", minWidth: 130 }}>with 95 % interval, as it is dashed</th><th className="num">Now pass</th><th className="num">Now fail</th><th>What helps</th></tr></thead><tbody>
+          {rows.map((m) => <tr key={m.key}><td><b style={{ fontWeight: 600 }}>{m.title}</b></td><td className="num">{pct(m.pass_fraction)}</td><td className="mid wide-only"><Rate value={m.pass_fraction} interval={m.interval} target={r.pass_fraction ?? undefined} tone={sure(m) ? (m.fixed > m.broken ? "ok" : "fails") : "open"} /></td>
             <td className="num" title={`Exact sign test: p = ${fmt(m.p_value, 2)}`}>{m.fixed}</td><td className={`num ${m.broken ? "neg" : ""}`}>{m.broken}</td><td className="muted">{m.fixed > m.broken ? cap(m.cure) : ""}</td></tr>)}</tbody></table></div>
         <p className="note">From {r.scenarios} assemblies, of which {r.passed} pass as they are ({pct(r.pass_fraction)}). A grey mark may be chance: too few of them change sides. Windup is not taken out but cut to a tenth, by a gearbox ten times as stiff.</p></>)}
     </Panel>);
@@ -266,6 +266,8 @@ export function OptimisationScreen() {
   const [target, setTarget] = useState(95);
   const al = useAnalysis<Allocation>(experimentId, "allocation");
   const [pick, setPick] = useState<string | null>(null);
+  // the settings beside a stored result are those it came from
+  useEffect(() => { const a = al.result; if (a?.status !== "completed") return; setTarget(Math.round(1000 * a.target_pass_fraction) / 10); setCandidates(a.candidates.length); setSamples(a.candidates[0]?.valid ?? 60); setChosen(a.tolerances); }, [al.result]);
   if (!experimentId) return <NoExperiment />;
   const scalable = (tols.data?.tolerances ?? []).filter((t) => SCALABLE.includes(t.distribution.type)).map((t) => t.id);
   const priced = chosen.some((c) => costs[c] > 0);
@@ -293,9 +295,9 @@ export function OptimisationScreen() {
             xLabel={cap(r.cost_label.split(" (")[0]) as string} yLabel="Assemblies that pass, %" height={300} onPick={setPick} describe={(p) => <><b>{fmt(p.y, 3)} %</b> pass<br />cost {fmt(p.x)}<br />{candidate(p.label ?? "")}</>} />
           <p className="note">Diamonds: nothing else is both cheaper and better. Choose one to see its tolerances.</p></Panel>
         <div className="grid2">
-          <Panel title="Candidates"><div className="table-wrap" style={{ maxHeight: 360 }}><table className="grid"><thead><tr><th>Candidate</th><th className="num">Cost</th><th className="num">Pass</th><th className="opt" style={{ width: 84 }} /><th className="num" title={r.objective} style={{ whiteSpace: "normal" }}>{label(metric)}, 95 %</th></tr></thead><tbody>
+          <Panel title="Candidates"><div className="table-wrap" style={{ maxHeight: 360 }}><table className="grid"><thead><tr><th>Candidate</th><th className="num">Cost</th><th className="num">Pass</th><th className="wide-only" style={{ width: 84 }} /><th className="num" title={r.objective} style={{ whiteSpace: "normal" }}>{label(metric)}, 95 %</th></tr></thead><tbody>
             {[...r.candidates].sort((x, y) => x.cost - y.cost).map((c) => (<tr key={c.id} className={`click ${sel?.id === c.id ? "selected" : ""}`} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") setPick(c.id); }} onClick={() => setPick(c.id)}>
-              <td>{candidate(c.id)}{c.id === r.recommended && <> <Badge kind="ok">recommended</Badge></>}</td><td className="num">{fmt(c.cost, 3)}</td><td className="num">{pct(c.pass_fraction)}</td><td className="mid opt"><Rate value={c.pass_fraction} interval={c.pass_interval} target={r.target_pass_fraction} /></td><td className="num">{metricFmt(metric, c.objective)}</td></tr>))}
+              <td>{candidate(c.id)}{c.id === r.recommended && <> <Badge kind="ok">recommended</Badge></>}</td><td className="num">{fmt(c.cost, 3)}</td><td className="num">{pct(c.pass_fraction)}</td><td className="mid wide-only"><Rate value={c.pass_fraction} interval={c.pass_interval} target={r.target_pass_fraction} /></td><td className="num">{metricFmt(metric, c.objective)}</td></tr>))}
           </tbody></table></div></Panel>
           <Panel title={sel ? `Tolerances of ${sel.id === "current" ? "today" : candidate(sel.id).toLowerCase()}` : "Tolerances"}>
             {sel && <div className="table-wrap"><table className="grid"><thead><tr><th>Dimension</th><th className="num">Width of the zone</th><th /></tr></thead><tbody>{Object.entries(sel.scales).map(([t, x]) => <tr key={t}><td title={t}>{nameOf(t)}</td><td className="num">{pct(x, 0)}</td><td className="muted">{x < 0.98 ? "tighter" : x > 1.02 ? "looser" : "as today"}</td></tr>)}</tbody></table></div>}
@@ -316,6 +318,10 @@ export function ComparisonScreen() {
   const cmp = useAnalysis<Comparison>(experimentId, "comparison");
   const [variants, setVariants] = useState<{ name: string; scale: number; tolerances: string[] }[]>([{ name: "tightened", scale: 0.5, tolerances: [] }]);
   const [samples, setSamples] = useState(100);
+  // the settings beside a stored result are those it came from; a variant with several widths has no box here
+  useEffect(() => { const c = cmp.result; if (!c) return; setSamples(c.samples);
+    const own = Object.entries(c.variants).filter(([n]) => n !== "current").map(([name, v]) => ({ name, scale: Object.values(v.scales)[0] ?? 1, tolerances: Object.keys(v.scales), even: new Set(Object.values(v.scales)).size === 1 }));
+    if (own.length && own.every((v) => v.even)) setVariants(own.map(({ name, scale, tolerances }) => ({ name, scale, tolerances }))); }, [cmp.result]);
   if (!experimentId) return <NoExperiment />;
   const scalable = (tols.data?.tolerances ?? []).filter((t) => SCALABLE.includes(t.distribution.type)).map((t) => t.id);
   const ok = variants.every((v) => v.name.trim() && v.name !== "current" && v.tolerances.length > 0 && v.scale > 0) && new Set(variants.map((v) => v.name)).size === variants.length;

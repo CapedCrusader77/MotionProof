@@ -35,6 +35,8 @@ export function BudgetScreen() {
   if (!modelId) return <NeedSelection what="model" />;
   const [k, u] = metricUnit(m), of = (d: Dict | null | undefined) => (d && d[m] !== undefined ? d[m] * k : null);
   const now = of(full) ?? 0;
+  const span = (d: Dict<[number, number]> | null | undefined): [number, number] | null => (d?.[m] ? [d[m][0] * k, d[m][1] * k] : null);
+  const spread = span(out?.range?.metrics), loose = !!spread && spread[1] - spread[0] > 0.25 * Math.max(now, spread[1]);
   const better = m.startsWith("min_") ? -1 : 1;
   const rows = [...(out?.mechanisms ?? [])].sort((x, y) => better * ((of(x.without) ?? Infinity) - (of(y.without) ?? Infinity)));
   const each = [...(out?.joints ?? [])].sort((x, y) => better * ((of(x.without) ?? Infinity) - (of(y.without) ?? Infinity)));
@@ -53,10 +55,11 @@ export function BudgetScreen() {
       leftFoot={<RunFoot a={{ job, busy, cancel: () => { if (jobId) void api.cancelJob(jobId); } }} text="Split up the error" disabled={!task || (which === "picked" && !picked.data)} onRun={() => void run()} />}>
       {!full ? !busy && <Empty title={out ? "No budget" : "Not computed yet"}>{out?.notes.join(" ") || "Choose a task on the left."}</Empty> : (<>
         {out!.notes.map((n) => <Alert key={n} kind="warn">{cap(n)}</Alert>)}
+        {loose && <Alert kind="warn">This error hangs on the pace of the move: it lies between {metricFmt(m, out!.range!.metrics![m][0])} and {metricFmt(m, out!.range!.metrics![m][1])} when the move is up to a tenth slower or faster. That happens where gravity does not hold the gears on one side. The bars are the middle of {out!.runs} runs; only a cure whose whole range is small will help. {experimentId && <>The safer guide counts many assemblies: <button className="linkish" onClick={() => go("sensitivity")}>Sensitivity</button>, By mechanism.</>}</Alert>}
         <Panel title={`${label(m)} without each mechanism`}>
-          <Left rows={rows.map((r) => ({ name: r.title, left: of(r.without), alone: of(r.alone) }))} full={now} unit={u} label={label(m)} />
+          <Left rows={rows.map((r) => ({ name: r.title, left: of(r.without), alone: of(r.alone), span: span(r.range.without) }))} full={now} fullSpan={spread} unit={u} label={label(m)} />
           <p className="note">The parts need not add up. Friction, for one, only makes lost motion together with windup or backlash, so curing either takes its share away. Windup is cut to a tenth, by a gearbox ten times as stiff.</p></Panel>
-        {each.length > 0 && <Panel title={`${label(m)} with one joint ideal`}><Left rows={each.map((r) => ({ name: r.joint, left: of(r.without), alone: of(r.alone) }))} full={now} unit={u} label={label(m)} /></Panel>}
+        {each.length > 0 && <Panel title={`${label(m)} with one joint ideal`}><Left rows={each.map((r) => ({ name: r.joint, left: of(r.without), alone: of(r.alone), span: span(r.range.without) }))} full={now} fullSpan={spread} unit={u} label={label(m)} /></Panel>}
         <Panel title="How much of each there is"><div className="table-wrap"><table className="grid"><thead><tr><th>Mechanism</th><th>In this machine</th><th className="num">Left without it</th><th className="num">Alone</th><th>What helps</th></tr></thead><tbody>
           {rows.map((r) => <tr key={r.key}><td><b style={{ fontWeight: 600 }}>{r.title}</b></td><td>{Object.entries(r.joints).map(([j, ms]) => <div key={j}>{Object.keys(r.joints).length > 1 && <span className="muted">{words(j)}: </span>}{ms.map(size).join(", ")}</div>)}</td>
             <td className="num">{metricFmt(m, r.without?.[m])}</td><td className="num">{metricFmt(m, r.alone?.[m])}</td><td className="muted">{cap(r.cure)}</td></tr>)}</tbody></table></div></Panel>

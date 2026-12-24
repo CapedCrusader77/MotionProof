@@ -347,6 +347,13 @@ table.grid td .btn { margin: -3px 0; }
 .modal-back { position: fixed; inset: 0; background: rgba(16, 20, 24, 0.42); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
 .modal { width: min(580px, 100%); max-height: 88vh; background: var(--surface); border-radius: 4px; box-shadow: var(--shade); padding: 18px 22px 20px; }
 .modal .panel-foot { max-width: none; padding-top: 16px; }
+.modal.wide { width: min(880px, 100%); max-height: 94vh; display: flex; flex-direction: column; } .modal.wide .panel-body { overflow: auto; min-height: 0; }
+.sheet { display: block; width: 100%; height: auto; }
+/* paper stays white in the dark theme too */
+.sheets-room { min-height: 228px; }
+.sheets { display: flex; flex-wrap: wrap; gap: 14px; margin: 4px 0 26px; }
+.sheets button { width: 138px; padding: 0; border: 1px solid var(--border-strong); background: #fff; cursor: pointer; } .sheets button:hover { border-color: var(--accent); outline: 1px solid var(--accent); }
+.sheets img { display: block; width: 100%; height: auto; }
 
 /* command palette */
 .palette { width: min(640px, 100%); max-height: 70vh; padding: 0; align-self: flex-start; margin-top: 12vh; overflow: hidden; }
@@ -519,7 +526,7 @@ table.grid td .btn { margin: -3px 0; }
 }
 .here { display: none; font-weight: 600; white-space: nowrap; }
 @media (max-width: 760px) {
-  .opt { display: none; }
+  .wide-only { display: none; }
   .bar { padding: 0 10px 0 14px; }
   .brand { padding-right: 8px; }
   .find span { display: none; }

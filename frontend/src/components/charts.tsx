@@ -319,23 +319,28 @@ export function HBars(props: { rows: { name: string; value: number; lo?: number;
 
 /** What is left of a result when one cause after another is taken away: a bar up to what is left,
  *  against a line for the result as it is. A ring marks what the cause gives on its own. */
-export function Left(props: { rows: { name: string; left: number | null; alone: number | null }[]; full: number; unit: string; label: string }) {
+export function Left(props: { rows: { name: string; left: number | null; alone: number | null; /** how far it spreads */ span?: [number, number] | null }[]; full: number; fullSpan?: [number, number] | null; unit: string; label: string }) {
   const ROW = 34, top = 30;
   const rows = props.rows, H = top + ROW * rows.length + M.bottom;
   const [hover, setHover] = useState<number | null>(null);
   const place = useRef<Scale | null>(null);
   const longest = Math.max(...rows.map((r) => r.name.length), 6), h = hover === null ? null : rows[hover];
+  // a spread that the eye could not tell from the value is not drawn
+  const top0 = Math.max(props.full, props.fullSpan?.[1] ?? 0, ...rows.flatMap((r) => [r.left ?? 0, r.alone ?? 0, r.span?.[1] ?? 0])) || 1;
+  const spreads = (s: [number, number] | null | undefined): s is [number, number] => !!s && s[1] - s[0] > 0.01 * top0;
+  const said = (s: [number, number] | null | undefined) => (spreads(s) ? ` (${fmt(s[0], 3)} to ${fmt(s[1], 3)})` : "");
   return (
-    <Plot name={props.label} height={H} keys={<div className="keys"><span className="key"><i className="dot" style={{ background: "var(--data)", borderRadius: 0 }} />left without it</span><span className="key"><i className="dot" style={{ background: "none", border: "1.6px solid var(--text)" }} />this alone</span></div>}
-      table={() => ({ columns: ["cause", `left without it (${props.unit})`, `this alone (${props.unit})`], rows: rows.map((r) => [r.name, r.left, r.alone]) })}
-      tip={h && place.current ? { x: place.current(Math.max(h.left ?? 0, h.alone ?? 0)), y: top + hover! * ROW - 6, body: <><b>{fmt(h.left, 3)} {props.unit}</b> left without it<br /><b>{fmt(h.alone, 3)} {props.unit}</b> from this alone</> } : null}>{(w) => {
+    <Plot name={props.label} height={H} keys={<div className="keys"><span className="key"><i className="dot" style={{ background: "var(--data)", borderRadius: 0 }} />left without it</span><span className="key"><i className="dot" style={{ background: "none", border: "1.6px solid var(--text)" }} />this alone</span>{rows.some((r) => spreads(r.span)) && <span className="key"><i style={{ width: 16, borderTop: "1.6px solid var(--text)", display: "inline-block", verticalAlign: "middle", marginRight: 6 }} />range over the paces</span>}</div>}
+      table={() => ({ columns: ["cause", `left without it (${props.unit})`, "least", "most", `this alone (${props.unit})`], rows: rows.map((r) => [r.name, r.left, r.span?.[0] ?? null, r.span?.[1] ?? null, r.alone]) })}
+      tip={h && place.current ? { x: place.current(Math.max(h.left ?? 0, h.alone ?? 0)), y: top + hover! * ROW - 6, body: <><b>{fmt(h.left, 3)} {props.unit}</b> left without it{said(h.span)}<br /><b>{fmt(h.alone, 3)} {props.unit}</b> from this alone</> } : null}>{(w) => {
       const L = Math.min(Math.round(w * 0.42), longest * 7.4 + 14), R = w - 62, base = H - M.bottom;
-      const x = linear(0, Math.max(props.full, ...rows.flatMap((r) => [r.left ?? 0, r.alone ?? 0])) * 1.04 || 1, L, R, Math.max(3, Math.floor((w - L) / 90))); place.current = x;
+      const x = linear(0, top0 * 1.04, L, R, Math.max(3, Math.floor((w - L) / 90))); place.current = x;
       const at = x(props.full), flag = `as it is ${fmt(props.full, 3)} ${props.unit}`;
       return (
         <svg data-figure height={H} role="img" aria-label={`${props.label}: ${fmt(props.full, 3)} ${props.unit} as it is. ${rows.map((r) => `${fmt(r.left, 3)} without ${r.name.toLowerCase()}`).join(", ")}.`}>
           <Axes x={x} w={w} h={H} left={L} xLabel={`${props.label}, ${props.unit}`} />
           <g aria-hidden="true">{x.ticks.map((t) => <line key={t} className="gridline" x1={Math.round(x(t)) + 0.5} x2={Math.round(x(t)) + 0.5} y1={top} y2={base} />)}</g>
+          {spreads(props.fullSpan) && <rect x={x(props.fullSpan[0])} y={top} width={x(props.fullSpan[1]) - x(props.fullSpan[0])} height={base - top} fill="var(--text)" opacity={0.05} />}
           {rows.map((r, i) => { const cy = top + (i + 0.5) * ROW, left = r.left ?? 0; return (
             <g key={r.name} onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(null)}>
               <rect data-live x={0} y={cy - ROW / 2} width={w} height={ROW} fill={hover === i ? "var(--surface-2)" : "transparent"} />
@@ -343,7 +348,8 @@ export function Left(props: { rows: { name: string; left: number | null; alone: 
               {r.left === null ? <text x={L + 6} y={cy + 5}>could not be simulated</text> : (<>
                 <line x1={x(Math.min(left, props.full))} x2={at} y1={cy} y2={cy} stroke="var(--border-strong)" strokeWidth={1.2} />
                 <rect x={x(0)} y={cy - 8} width={Math.max(1.5, x(Math.min(left, props.full)) - x(0))} height={16} fill="var(--data)" />
-                {left > props.full * 1.0005 && <rect x={at} y={cy - 8} width={x(left) - at} height={16} fill="var(--fail)" />}</>)}
+                {left > props.full * 1.0005 && <rect x={at} y={cy - 8} width={x(left) - at} height={16} fill="var(--fail)" />}
+                {spreads(r.span) && (() => { const [a, b] = [x(r.span[0]), x(r.span[1])]; return <g stroke="var(--surface)" strokeWidth={4}><path d={`M${a} ${cy}H${b}M${a} ${cy - 5}v10M${b} ${cy - 5}v10`} /><path d={`M${a} ${cy}H${b}M${a} ${cy - 5}v10M${b} ${cy - 5}v10`} stroke="var(--text)" strokeWidth={1.5} /></g>; })()}</>)}
               {r.alone !== null && <circle cx={x(r.alone)} cy={cy} r={4.6} fill="var(--surface)" stroke="var(--text)" strokeWidth={1.6} />}
             </g>); })}
           <line x1={at} x2={at} y1={top - 8} y2={base} stroke="var(--text)" strokeWidth={1.3} strokeDasharray="9 3 2 3" />

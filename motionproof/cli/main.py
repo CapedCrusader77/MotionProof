@@ -440,6 +440,7 @@ def model_budget(
     """
     from pydantic import TypeAdapter
 
+    from motionproof.core.display import metric_value
     from motionproof.sensitivity.mechanisms import error_budget
     from motionproof.simulation.tasks import Task
 
@@ -461,21 +462,34 @@ def model_budget(
         raise typer.BadParameter(f"the task has no result {name!r}; it has: "
                                  f"{', '.join(sorted(out['metrics']))}")
 
-    def shown(metrics: dict[str, float] | None) -> str:
-        return "-" if metrics is None or name not in metrics else metric_text(name, metrics[name])
+    def shown(metrics: dict[str, float] | None,
+              spread: dict[str, list[float]] | None = None) -> str:
+        if metrics is None or name not in metrics:
+            return "-"
+        text = metric_value(name, metrics[name])
+        lo, hi = (spread or {}).get(name, (0.0, 0.0))
+        if hi - lo <= 0.05 * abs(metrics[name]):
+            return text
+        least, most = metric_value(name, lo), metric_value(name, hi)
+        same = least.split()[-1] == most.split()[-1]
+        return f"{text} ({least.split()[0] if same else least} to {most})"
 
-    console.print(f"{name}: {shown(out['metrics'])}; with an ideal drive train "
-                  f"{shown(out['ideal'])}")
+    console.print(f"{name}: {shown(out['metrics'], out['range']['metrics'])}; with an ideal drive "
+                  f"train {shown(out['ideal'], out['range']['ideal'])}")
+    if out["runs"] > 1:
+        console.print(f"[dim]the middle of {out['runs']} runs, the move up to a tenth slower and "
+                      "faster; in brackets their range[/dim]")
     table = Table("mechanism", "how much there is", "without it", "it alone", "what helps")
     order = sorted(out["mechanisms"], key=lambda m: (m["without"] or {}).get(name, math.inf))
     for m in order:
-        table.add_row(m["title"], _size(m["joints"]), shown(m["without"]), shown(m["alone"]),
-                      m["cure"])
+        table.add_row(m["title"], _size(m["joints"]), shown(m["without"], m["range"]["without"]),
+                      shown(m["alone"], m["range"]["alone"]), m["cure"])
     console.print(table)
     if out["joints"]:
         joints = Table("joint", "with this joint ideal", "only this joint not ideal")
         for j in sorted(out["joints"], key=lambda j: (j["without"] or {}).get(name, math.inf)):
-            joints.add_row(j["joint"], shown(j["without"]), shown(j["alone"]))
+            joints.add_row(j["joint"], shown(j["without"], j["range"]["without"]),
+                           shown(j["alone"], j["range"]["alone"]))
         console.print(joints)
     for n in out["notes"]:
         console.print(f"[yellow]{n}[/yellow]")

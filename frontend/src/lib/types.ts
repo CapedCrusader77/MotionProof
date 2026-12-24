@@ -271,9 +271,12 @@ export interface GateSuggestions {
 }
 export interface GateCheck { status: string; gates: Gate[]; scenarios: number; passed: number; invalid: number; pass_fraction: number | null; interval: [number, number] | null; seed: number; notes: string[]; method: string }
 /** What the error of a task is made of: the results without each mechanism, and with each alone. */
-export interface BudgetRow { key: string; title: string; cure: string; joints: Dict<{ name: string; value: number; unit: string }[]>; without: Dict | null; alone: Dict | null }
+export interface BudgetRow { key: string; title: string; cure: string; joints: Dict<{ name: string; value: number; unit: string }[]>; without: Dict | null; alone: Dict | null; range: BudgetRange }
+/** The smallest and the greatest result over all paces of the move. */
+export interface BudgetRange { without: Dict<[number, number]> | null; alone: Dict<[number, number]> | null }
 export interface Budget {
-  status: string; metrics?: Dict; ideal?: Dict | null; mechanisms?: BudgetRow[]; joints?: { joint: string; without: Dict | null; alone: Dict | null }[]; notes: string[]; note?: string; values?: Dict; task?: Task;
+  status: string; metrics?: Dict; ideal?: Dict | null; range?: { metrics: Dict<[number, number]> | null; ideal: Dict<[number, number]> | null }; /** how many paces */ runs?: number;
+  mechanisms?: BudgetRow[]; joints?: { joint: string; without: Dict | null; alone: Dict | null; range: BudgetRange }[]; notes: string[]; note?: string; values?: Dict; task?: Task;
 }
 /** How many assemblies of an experiment would pass without each mechanism. */
 export interface PopulationBudget {

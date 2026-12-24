@@ -348,7 +348,8 @@ export function BenchmarksScreen() {
       about="Problems with a known answer, solved by this installation. They check the calculation. None of them is a measurement of a real machine."
       actions={<button className={`btn ${results ? "" : "primary"}`} disabled={job.busy} onClick={() => job.start(() => adv.runBenchmarks())}>{job.busy ? "Running…" : "Run all"}</button>}>
       {job.busy && <Spinner label="Solving the reference problems" />}
-      {!results ? !job.busy && <Empty title="Not run yet">It takes about two minutes.</Empty> : (
+      {!results ? <Load state={list}>{(l) => <div className="table-wrap"><table className="grid"><thead><tr><th style={{ width: 40 }} /><th>Problem</th><th /></tr></thead><tbody>
+        {l.benchmarks.map((b: AnyJson) => <tr key={b.id}><td className="muted">{b.id}</td><td>{b.title}</td><td className="num"><button className="btn ghost small" disabled={job.busy} onClick={() => void job.start(() => adv.runBenchmarks([b.id]))}>Run</button></td></tr>)}</tbody></table></div>}</Load> : (
         <div className="table-wrap"><table className="grid"><thead><tr><th style={{ width: 40 }} /><th>Problem</th><th>Result</th><th className="num">Checks</th><th className="num">Time</th><th /></tr></thead><tbody>
           {results.map((r) => { const on = open === r.id; return [
             <tr key={r.id} className={`click ${on ? "selected" : ""}`} tabIndex={0} aria-expanded={on} onClick={() => setOpen(on ? null : r.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpen(on ? null : r.id); }}>

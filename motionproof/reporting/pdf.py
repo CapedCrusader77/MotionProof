@@ -6,8 +6,12 @@ Nothing is computed anew here except the counts in the histograms.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
+import shutil
+import tempfile
 import threading
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -73,7 +77,7 @@ def between(interval: Sequence[float] | None) -> str:
 
 
 def limit_text(metric: str, op: str, limit: float) -> str:
-    return f"{OPERATORS[op]}{NB}{metric_value(metric, limit).replace(' ', NB)}"
+    return minus(f"{OPERATORS[op]}{NB}{metric_value(metric, limit).replace(' ', NB)}")
 
 
 def minus(text: str) -> str:
@@ -228,7 +232,7 @@ def _requirements(s: Sheets, rep: dict[str, Any], values: dict[str, list[float]]
             T(share(met) if counted else f"{c['passed']:,} of {c['n']:,}",
               between(c.get("interval")), bold=True),
             T(f"{c['failed']:,}", colour=RED if c["failed"] else INK),
-            metric_value(c["metric"], worst).replace(" ", NB)])
+            minus(metric_value(c["metric"], worst).replace(" ", NB))])
     s.table([Col("Requirement", 50), Col("Must be", 24), Col("", 37), Col("Meet it", 26, "right"),
              Col("Do not", 14, "right"), Col("Worst", 23, "right")], rows,
             head=[None, None, scale_head("0", "50", f"100{NB}%")] if counted else [])
@@ -591,6 +595,27 @@ def _title_blocks(s: Sheets, rep: dict[str, Any]) -> None:
                 x += w
         s.line(LEFT, top + 2 * tall, RIGHT, top + 2 * tall, INK, 0.35, page=page)
     assert top + 2 * tall < H - 8
+
+
+def preview(rep: dict[str, Any], manifest: dict[str, Any], results: Iterable[dict[str, Any]],
+            directory: Path, dpi: int = 120) -> tuple[str, int]:
+    """The sheets as pictures, to look at before the file is saved: (key, how many).
+
+    They are kept in ``directory/<key>`` and made anew when the report says something else."""
+    said = {k: v for k, v in rep.items() if k != "generated"} | {"day": rep["generated"][:10]}
+    key = hashlib.sha256(json.dumps(said, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    out = directory / key
+    with _ONE:
+        if not out.is_dir():
+            directory.mkdir(parents=True, exist_ok=True)
+            making = Path(tempfile.mkdtemp(prefix="making-", dir=directory))
+            for i, page in enumerate(compose(rep, manifest, results).pages, start=1):
+                page.savefig(making / f"{i}.png", dpi=dpi)
+            for old in directory.iterdir():
+                if old != making:
+                    shutil.rmtree(old, ignore_errors=True)
+            making.rename(out)
+    return key, len(list(out.glob("*.png")))
 
 
 def write(rep: dict[str, Any], manifest: dict[str, Any], results: Iterable[dict[str, Any]],

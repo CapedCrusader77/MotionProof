@@ -172,6 +172,8 @@ export const api = {
   calibration: (modelId: string) => request<T.AnalysisFile<T.CalibrationResult>>(`/calibration/${modelId}`),
 
   report: (id: string) => request<T.Report>(`/reports/${id}`),
+  reportSheets: (id: string) => request<{ key: string; sheets: number }>(`/reports/${id}/sheets`),
+  reportSheet: (id: string, key: string, n: number) => `${BASE}/reports/${id}/sheets/${key}/${n}`,
   reportUrl: (id: string, format: "json" | "markdown" | "csv" | "pdf") => `${BASE}/reports/${id}?format=${format}`,
   explain: (experimentId: string, question: string) =>
     request<{ available: boolean; reason?: string; answer?: string; model?: string; disclaimer?: string }>(

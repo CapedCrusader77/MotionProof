@@ -142,7 +142,7 @@ function Count({ data, failed }: { data: Data | null; failed: boolean }) {
           </div>
           <div>
             <h3>What decides it</h3>
-            <HBars rows={data.sensitivity.rows.slice(0, 6).map((r) => ({ name: r.parameter, title: nameOf(r.parameter), value: r.rho, lo: r.interval[0], hi: r.interval[1] }))} domain={[-0.2, 0.6]} label="How closely the error of the joint follows it, rank correlation" />
+            <HBars rows={data.sensitivity.rows.slice(0, 6).map((r) => ({ name: r.parameter, title: nameOf(r.parameter), value: r.rho, lo: r.interval[0], hi: r.interval[1] }))} domain={[-0.6, 0.6]} label="How closely the direction error follows it, rank correlation" />
           </div>
         </div>
         <p className="hm-small">The joint is a synthetic reference design. Its tolerances, motor and gearbox are illustrative assumptions, nobody's hardware.</p>

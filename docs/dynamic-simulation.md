@@ -18,7 +18,10 @@ Payload is added as a point mass at the end effector. Joint misalignment (tilt, 
 applied to the model geometry of the variant.
 
 As a last check the energy is balanced: links, rotors and springs may never hold more than they started
-with plus the work of the motors. A run that gains energy is reported as invalid.
+with plus the work of the motors. A run that gains energy, or whose numbers grow without end, is done
+again with a step five times finer, and the result says so; if that does not hold either, it is reported
+as invalid. The limits above are for the motion of rotor against link. A heavy load that friction holds
+still can come loose a little below them, from `frequency × step` 0.97 on in a map of 896 runs.
 
 **Joints that follow others.** Mimic joints of a URDF and the equality constraints of an MJCF file (a
 coupled joint, a closed linkage) are solved with the drives: the passive joints are placed where the
