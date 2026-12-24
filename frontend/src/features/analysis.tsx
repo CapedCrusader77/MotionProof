@@ -257,8 +257,8 @@ export function OptimisationScreen() {
       about={r ? `${now ? `Today's tolerances reach ${pct(now.pass_fraction)}. ` : ""}Every candidate widens or narrows ${r.tolerances.length} tolerances and is built with the same random parts, so differences come from the tolerances and not from luck.` : "Widens some tolerances and narrows others, simulates each combination, and shows which gives the most for its cost."}
       leftLabel="Settings" leftWidth={344} left={<>
         <Panel title="Aim"><div className="form">
-          <Field label="Assemblies that must pass (%)"><Num value={target} min={1} max={100} onChange={setTarget} /></Field>
-          <Field label="Also keep small">{base.data ? <MetricSelect metrics={base.data.metrics} value={metric} onChange={setMetric} /> : <Spinner />}</Field>
+          <Field label="Also keep small" wide>{base.data ? <MetricSelect metrics={base.data.metrics} value={metric} onChange={setMetric} /> : <Spinner />}</Field>
+          <Field label="Must pass (%)"><Num value={target} min={1} max={100} onChange={setTarget} /></Field>
           <Field label="Candidates"><Num value={candidates} min={2} max={200} step={1} onChange={setCandidates} /></Field>
           <Field label="Assemblies each"><Num value={samples} min={10} max={5000} step={1} onChange={setSamples} /></Field></div></Panel>
         <Panel title="Tolerances that may change">
@@ -271,14 +271,14 @@ export function OptimisationScreen() {
             xLabel={cap(r.cost_label.split(" (")[0]) as string} yLabel="Assemblies that pass, %" height={300} onPick={setPick} describe={(p) => <><b>{fmt(p.y, 3)} %</b> pass<br />cost {fmt(p.x)}<br />{candidate(p.label ?? "")}</>} />
           <p className="note">Diamonds: nothing else is both cheaper and better. Choose one to see its tolerances.</p></Panel>
         <div className="grid2">
-          <Panel title="Candidates"><div className="table-wrap" style={{ maxHeight: 360 }}><table className="grid"><thead><tr><th>Candidate</th><th className="num">Cost</th><th className="num">Pass</th><th style={{ width: 110 }} /><th className="num" title={r.objective}>{label(metric)}, 95 %</th></tr></thead><tbody>
+          <Panel title="Candidates"><div className="table-wrap" style={{ maxHeight: 360 }}><table className="grid"><thead><tr><th>Candidate</th><th className="num">Cost</th><th className="num">Pass</th><th style={{ width: 84 }} /><th className="num" title={r.objective} style={{ whiteSpace: "normal" }}>{label(metric)}, 95 %</th></tr></thead><tbody>
             {[...r.candidates].sort((x, y) => x.cost - y.cost).map((c) => (<tr key={c.id} className={`click ${sel?.id === c.id ? "selected" : ""}`} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") setPick(c.id); }} onClick={() => setPick(c.id)}>
               <td>{candidate(c.id)}{c.id === r.recommended && <> <Badge kind="ok">recommended</Badge></>}</td><td className="num">{fmt(c.cost, 3)}</td><td className="num">{pct(c.pass_fraction)}</td><td className="mid"><Rate value={c.pass_fraction} interval={c.pass_interval} target={r.target_pass_fraction} /></td><td className="num">{metricFmt(metric, c.objective)}</td></tr>))}
           </tbody></table></div></Panel>
           <Panel title={sel ? `Tolerances of ${sel.id === "current" ? "today" : candidate(sel.id).toLowerCase()}` : "Tolerances"}>
             {sel && <div className="table-wrap"><table className="grid"><thead><tr><th>Dimension</th><th className="num">Width of the zone</th><th /></tr></thead><tbody>{Object.entries(sel.scales).map(([t, x]) => <tr key={t}><td title={t}>{nameOf(t)}</td><td className="num">{pct(x, 0)}</td><td className="muted">{x < 0.98 ? "tighter" : x > 1.02 ? "looser" : "as today"}</td></tr>)}</tbody></table></div>}
             {r.recommended && v && <p className="note" style={{ marginTop: 14 }}>{candidate(r.recommended)} was simulated again with {v.valid.toLocaleString("en-GB")} new assemblies: {pct(v.pass_fraction)} pass, {range(v.pass_interval)}. {v.meets_target ? "It meets" : "It does not meet"} the aim of {pct(r.target_pass_fraction, 0)}.</p>}
-            {!r.recommended && r.note && <p className="note">{cap(r.note)}</p>}</Panel>
+          </Panel>
         </div>
       </>)}
     </Screen>

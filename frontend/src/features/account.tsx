@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, auth, type User } from "../lib/api";
 import { useAsync } from "../hooks/useAsync";
 import { useApp } from "../stores/app";
-import { Alert, Load } from "../components/ui";
+import { Alert, Load, Screen } from "../components/ui";
 
 const MIN = 8;
 
@@ -117,7 +117,7 @@ function Accounts({ me }: { me: User }) {
 
 const SECTIONS = [
   ["account", "Account"], ["security", "Security"], ["appearance", "Appearance"], ["workspace", "Workspace"],
-  ["system", "System"], ["admin", "Administration"], ["danger", "Danger zone"],
+  ["system", "System"], ["admin", "Accounts"], ["danger", "Delete account"],
 ] as const;
 
 function Row(props: { label: string; hint?: string; children: React.ReactNode }) {
@@ -175,15 +175,10 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="page st">
-      <div className="page-head"><h1>Settings</h1>{user && <span className="sub">{user.email}</span>}</div>
-      <div className="st-layout">
-        <nav className="st-index" aria-label="Settings sections">
-          {SECTIONS.filter(([id]) => id !== "admin" || user?.admin).map(([id, label]) => (
-            <button key={id} className={active === id ? "on" : ""} onClick={() => jump(id)} aria-current={active === id}>
-              {label}</button>))}
-        </nav>
-        <div className="st-body">
+    <Screen title="Settings" about={user ? `Signed in as ${user.email}` : undefined} leftLabel="Sections" leftWidth={220} leftFlush
+      left={<nav className="list" style={{ paddingTop: 10 }} aria-label="Settings sections">{SECTIONS.filter(([id]) => id !== "admin" || user?.admin).map(([id, label]) => (
+        <button key={id} className={`list-item ${active === id ? "selected" : ""}`} onClick={() => jump(id)} aria-current={active === id}><span className="name">{label}</span></button>))}</nav>}>
+      <div className="st-body">
           <Section id="account" title="Account">
             {!user ? <p className="muted small">Loading…</p> : <>
               <Row label="Email"><span className="mono">{user.email}</span></Row>
@@ -225,13 +220,12 @@ export function SettingsPage() {
             <Row label="Scope of results"><span className="muted">Model predictions conditional on the supplied geometry, tolerances and drive-train values. Not a certification of strength, fatigue life, thermal behaviour or real-world reliability.</span></Row>
           </Section>
 
-          {user?.admin && <Section id="admin" title="Administration"><Accounts me={user} /></Section>}
+          {user?.admin && <Section id="admin" title="Accounts"><Accounts me={user} /></Section>}
 
-          <Section id="danger" title="Danger zone" tone="danger">
-            {user && <Row label="Delete account" hint="Your projects stay on disk, but no account can open them."><DeleteAccount user={user} /></Row>}
+          <Section id="danger" title="Delete account" tone="danger">
+            {user && <Row label="This account" hint="Your projects stay on disk, but no account can open them."><DeleteAccount user={user} /></Row>}
           </Section>
-        </div>
       </div>
-    </div>
+    </Screen>
   );
 }

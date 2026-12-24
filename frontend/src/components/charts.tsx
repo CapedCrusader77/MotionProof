@@ -187,17 +187,17 @@ export function Population(props: { items: Assembly[]; limit?: number; op?: "<="
 
 // ---------------------------------------------------------------- histogram
 
-export function Histogram(props: { hist: Hist; scale?: number; unit?: string; limit?: number; height?: number; failAbove?: boolean; failBelow?: boolean; name?: string; count?: string }) {
+export function Histogram(props: { hist: Hist; scale?: number; unit?: string; limit?: number; height?: number; failAbove?: boolean; failBelow?: boolean; /** a lower and an upper limit instead of one */ zone?: [number, number]; name?: string; count?: string }) {
   const id = useId().replace(/:/g, "");
   const k = props.scale ?? 1, H = props.height ?? 190;
   const [hover, setHover] = useState<number | null>(null);
   const n = props.hist.x.length;
   const width = (props.hist.width ?? (n > 1 ? props.hist.x[1] - props.hist.x[0] : 1)) * k;
-  const lim = props.limit === undefined ? undefined : props.limit * k;
+  const zone = props.zone, lim = zone ? zone[1] * k : props.limit === undefined ? undefined : props.limit * k, low = zone ? zone[0] * k : undefined;
   const a = (props.hist.x[0] ?? 0) * k - width / 2, b = (props.hist.x[n - 1] ?? 1) * k + width / 2;
   // a limit outside the data belongs in the picture unless it would squeeze the bars into a line
   const near = lim !== undefined && lim >= a - 2 * (b - a) && lim <= b + 2 * (b - a);
-  const failing = (x: number) => lim !== undefined && ((!!props.failAbove && x > lim) || (!!props.failBelow && x < lim));
+  const failing = (x: number) => lim !== undefined && ((low !== undefined && (x > lim || x < low)) || (!!props.failAbove && x > lim) || (!!props.failBelow && x < lim));
   const top = Math.max(1, ...props.hist.count);
   const name = props.name ?? "Distribution";
   const what = props.count ?? "assemblies";
@@ -207,15 +207,16 @@ export function Histogram(props: { hist: Hist; scale?: number; unit?: string; li
     <Plot name={name} height={H} table={() => ({ columns: [`from${props.unit ? ` (${props.unit})` : ""}`, "to", what], rows: props.hist.x.map((x, i) => [x * k - width / 2, x * k + width / 2, props.hist.count[i]]) })}
       tip={at ? { x: px, y: 26, body: <><b>{at.n}</b> {what}<br />{fmt(at.x - width / 2)} to {fmt(at.x + width / 2)} {props.unit}</> } : null}>{(w) => {
       const base = H - M.bottom, y = linear(0, top * 1.06, base, M.top, 3), L = leftFor(y), R = w - M.right;
-      const x = linear(near ? Math.min(a, lim!) - (lim! < a ? width : 0) : a, near ? Math.max(b, lim!) + (lim! > b ? width : 0) : b, L, R, Math.max(3, Math.floor(w / 95)));
+      const x = linear(near ? Math.min(a, lim!, low !== undefined ? low - width : lim!) - (lim! < a ? width : 0) : a, near ? Math.max(b, lim!) + (lim! > b ? width : 0) : b, L, R, Math.max(3, Math.floor(w / 95)));
       const lx = near ? x(lim!) : 0, bw = Math.max(1, x(width) - x(0) - 1);
       return (
         <svg data-figure height={H} role="img" aria-label={`${name}: ${props.hist.count.reduce((s, c) => s + c, 0)} ${what}${lim !== undefined ? `, limit ${fmt(lim)} ${props.unit ?? ""}` : ""}`}>
           <defs><Hatch id={id} /></defs>
           <Axes x={x} y={y} w={w} h={H} left={L} xLabel={props.unit} yLabel={what} />
-          {near && <rect x={props.failAbove ? lx : lx - 8} y={M.top - 4} width={8} height={base - M.top + 4} fill={`url(#${id})`} opacity={0.75} />}
+          {near && <rect x={props.failAbove || zone ? lx : lx - 8} y={M.top - 4} width={8} height={base - M.top + 4} fill={`url(#${id})`} opacity={0.75} />}
+          {near && low !== undefined && <><rect x={x(low) - 8} y={M.top - 4} width={8} height={base - M.top + 4} fill={`url(#${id})`} opacity={0.75} /><line className="limit" x1={x(low)} x2={x(low)} y1={M.top - 4} y2={base} /><text className="strong" x={Math.max(L + 20, x(low))} y={12} textAnchor="middle">{fmt(low, 6)} {props.unit}</text></>}
           {props.hist.x.map((v, i) => props.hist.count[i] > 0 && <rect key={i} x={x(v * k - width / 2) + 0.5} width={bw} y={y(props.hist.count[i])} height={base - y(props.hist.count[i])} fill={failing(v * k) ? "var(--fail)" : "var(--data)"} opacity={hover === null || hover === i ? 1 : 0.55} />)}
-          {near && <><line className="limit" x1={lx} x2={lx} y1={M.top - 4} y2={base} /><text className="strong" x={Math.min(R, Math.max(L + 20, lx))} y={12} textAnchor={lx > R - 40 ? "end" : "middle"}>{fmt(lim!)} {props.unit}</text></>}
+          {near && <><line className="limit" x1={lx} x2={lx} y1={M.top - 4} y2={base} /><text className="strong" x={Math.min(R, Math.max(L + 20, lx))} y={12} textAnchor={lx > R - 40 ? "end" : "middle"}>{fmt(lim!, 6)} {props.unit}</text></>}
           <rect data-live className="hit" x={L} y={M.top} width={R - L} height={base - M.top} onPointerLeave={() => setHover(null)}
             onPointerMove={(e) => { const q = e.clientX - e.currentTarget.ownerSVGElement!.getBoundingClientRect().left; setPx(q); const i = Math.floor((x.inv(q) - a) / width); setHover(i >= 0 && i < n ? i : null); }} />
         </svg>); }}</Plot>
@@ -242,8 +243,8 @@ export function Lines(props: { data: Record<string, number>[]; x: string; series
   const row = hover === null ? null : props.data[hover];
   return (
     <Plot name={name} height={H} table={() => ({ columns: [props.xLabel ?? props.x, ...series.map((s) => s.name)], rows: props.data.map((r) => [r[props.x], ...series.map((s) => (Number.isFinite(r[s.key]) ? r[s.key] : null))]) })}
-      keys={series.length > 1 ? <div className="keys">{series.map((s) => <span key={s.key} className="key"><i className={s.dashed ? "dash" : ""} style={{ borderColor: s.color }} />{s.name}</span>)}</div> : undefined}
-      tip={row && geo.current ? { x: geo.current.x(row[props.x]), y: M.top, body: <>{fmt(row[props.x])} {(props.xLabel ?? "").split(" ").slice(-1)[0]}{series.map((s) => <div key={s.key}><i style={{ borderColor: s.color }} /><b>{fmt(row[s.key])}</b> {series.length > 1 ? s.name : ""}</div>)}</> } : null}>{(w) => {
+      keys={series.length > 1 ? <div className="keys">{series.filter((s) => s.name).map((s) => <span key={s.key} className="key"><i className={s.dashed ? "dash" : ""} style={{ borderColor: s.color }} />{s.name}</span>)}</div> : undefined}
+      tip={row && geo.current ? { x: geo.current.x(row[props.x]), y: M.top, body: <>{fmt(row[props.x])} {(props.xLabel ?? "").split(" ").slice(-1)[0]}{series.filter((s) => s.name || series.length === 1).map((s) => <div key={s.key}><i style={{ borderColor: s.color }} /><b>{fmt(row[s.key])}</b> {series.length > 1 ? s.name : ""}</div>)}</> } : null}>{(w) => {
       const base = H - M.bottom;
       const all = props.data.flatMap((r) => [...series.map((s) => r[s.key]), ...(props.band ? props.band.map((k) => r[k]) : [])]);
       const [d0, d1] = extent(all); const lim = props.limit && props.limit.value >= d0 - 1.5 * (d1 - d0) && props.limit.value <= d1 + 1.5 * (d1 - d0) ? props.limit : undefined;

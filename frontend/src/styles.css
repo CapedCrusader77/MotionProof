@@ -187,7 +187,7 @@ code, .mono { font-family: var(--mono); font-size: 0.89em; }
 .muted { color: var(--muted); } .faint { color: var(--faint); } .small { font-size: 13.5px; }
 .pos { color: var(--ok); } .neg { color: var(--bad); }
 .nowrap { white-space: nowrap; }
-.note { color: var(--muted); max-width: 78ch; }
+.note { color: var(--muted); max-width: 78ch; } .note:not(:first-child) { margin-top: 10px; }
 .notes { margin: 0; padding-left: 17px; color: var(--muted); max-width: 78ch; display: flex; flex-direction: column; gap: 4px; }
 
 /* ---------------------------------------------------------------- controls */
@@ -583,3 +583,12 @@ table.grid tr.same td { border-top: none; } table.grid tr:has(+ tr.same) td { bo
 .progress.unknown > div { animation: wander 1.6s ease-in-out infinite alternate; } @keyframes wander { from { margin-left: 0; } to { margin-left: 70%; } }
 @media (prefers-reduced-motion: reduce) { .progress.unknown > div { animation: none; width: 100% !important; opacity: .5; } }
 .viewport-wait { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 9px; color: var(--muted); pointer-events: none; }
+.source-row { display: grid; grid-template-columns: 18px 1fr 84px 96px 28px; gap: 6px; align-items: center; } .source-row .shared { grid-column: 2 / 5; } .source-row input[type="checkbox"] { margin: 0; }
+.evidence { display: flex; gap: 2px; height: 26px; max-width: 900px; } .evidence button { flex: 1 1 0; min-width: 6px; border: 0; padding: 0; cursor: pointer; border-radius: 1px; } .evidence button:hover, .evidence button.on { outline: 2px solid var(--text); outline-offset: 1px; }
+.choices, .exports { list-style: none; margin: 0; padding: 0; max-width: 760px; border-top: 1px solid var(--border-strong); }
+.choices button, .exports a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: baseline; width: 100%; padding: 12px 8px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.choices button:hover, .exports a:hover { background: var(--accent-weak); } .choices b, .exports b { font-weight: 600; } .choices span, .exports span { color: var(--muted); }
+.exports a { grid-template-columns: 110px minmax(0, 1fr); } .exports b { color: var(--accent-text); }
+.checks.two { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+.measured + .measured { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); } .measured .kv { margin-top: 6px; }
+.pane-scroll .col > .btn { align-self: flex-start; }

@@ -1,78 +1,61 @@
 import { useState } from "react";
-import { Download, FileJson, FileSpreadsheet, FileText, RefreshCw, Send } from "lucide-react";
 import { api } from "../lib/api";
 import { useAsync } from "../hooks/useAsync";
 import { useExperiment } from "../hooks/useModel";
 import { useApp } from "../stores/app";
-import { Alert, Badge, Empty, Field, Load, NeedSelection, Panel, pct } from "../components/ui";
+import { words } from "../lib/names";
+import { Alert, Empty, Field, Load, NeedSelection, Panel, Screen, cap, pct } from "../components/ui";
 import { statusBadge } from "./projects";
 import { ScenarioReplay } from "./robustness";
 import { SettingsPage } from "./account";
 
+const FORMATS: ["pdf" | "markdown" | "json" | "csv", string, string][] = [
+  ["pdf", "PDF", "To read, print and file: method, results, figures, assumptions, limits"], ["markdown", "Markdown", "The same as text, for a repository or a wiki"],
+  ["csv", "CSV", "Every assembly as a row, with its dimensions and results"], ["json", "JSON", "Everything, for another program"]];
+
 export function ReportsScreen() {
-  const { projectId, experimentId, setExperiment, setModel, go } = useApp();
+  const { projectId, experimentId, scenarioId, setExperiment, setModel, go } = useApp();
   const list = useAsync(projectId ? () => api.experiments(projectId) : null, [projectId]);
   const report = useAsync(experimentId ? () => api.report(experimentId) : null, [experimentId]);
   const health = useAsync(() => api.health(), []);
   const exp = useExperiment();
-  const [scenario, setScenario] = useState("S000001");
+  const [typed, setTyped] = useState<string | null>(null);
   const [replay, setReplay] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Awaited<ReturnType<typeof api.explain>> | null>(null);
   const [asking, setAsking] = useState(false);
-  if (!projectId) return <NeedSelection what="project" action={<button className="btn primary" onClick={() => go("projects")}>Open projects</button>} />;
+  if (!projectId) return <NeedSelection what="project" />;
+  const scenario = typed ?? scenarioId ?? "S000001";
   const ask = async () => {
     if (!experimentId) return;
     setAsking(true);
     try { setAnswer(await api.explain(experimentId, question)); } catch (e) { setAnswer({ available: false, reason: (e as Error).message }); } finally { setAsking(false); health.reload(); }
   };
-  const formats: ["pdf" | "markdown" | "json" | "csv", string, typeof FileText][] = [
-    ["pdf", "PDF engineering report", FileText], ["markdown", "Markdown report", FileText], ["json", "JSON (full data)", FileJson], ["csv", "CSV (all scenarios)", FileSpreadsheet]];
+  const ai = health.data?.ai;
   return (
-    <div className="page">
-      <div className="page-head"><h1>Reports and experiment history</h1></div>
-      <div className="split two" style={{ gridTemplateColumns: "minmax(0, 1fr) 420px" }}>
-        <div className="col">
-          <Panel title="Experiment history" flush>
-            <Load state={list}>{(rows) => rows.length === 0 ? <Empty title="No experiments yet" action={<button className="btn primary" onClick={() => go("builder")}>Build an experiment</button>} /> : (
-              <table className="grid"><thead><tr><th>Experiment</th><th>Status</th><th>Created</th><th className="num">Scenarios</th><th className="num">Pass</th><th className="num">Failed</th><th className="num">Invalid</th></tr></thead><tbody>
-                {rows.map((e) => (<tr key={e.id} className={`click ${e.id === experimentId ? "selected" : ""}`} onClick={() => { setExperiment(e.id); setModel(e.model_id); setReplay(null); setAnswer(null); }}>
-                  <td>{e.name} <span className="faint">{e.id}</span></td><td>{statusBadge(e.status)}</td><td className="muted">{new Date(e.created).toLocaleString()}</td>
-                  <td className="num">{e.summary?.scenarios.completed ?? "–"}</td><td className="num">{pct(e.summary?.all_constraints.pass_fraction)}</td>
-                  <td className="num">{e.summary?.scenarios.failed ?? "–"}</td><td className="num">{e.summary?.scenarios.invalid ?? "–"}</td></tr>))}
-              </tbody></table>)}</Load>
-          </Panel>
-          {experimentId && <Panel title={`Report for ${experimentId}`}>
-            <Load state={report} label="Assembling the report">{(r) => (<div className="col">
-              {r.synthetic_notice && <Alert kind="warn">{r.synthetic_notice}</Alert>}
-              <div className="row wrap">{formats.map(([f, label, Icon]) => (
-                <a key={f} className="btn" href={api.reportUrl(experimentId, f)} target="_blank" rel="noreferrer" download={f === "csv" || f === "pdf" ? "" : undefined}><Icon />{label}<Download /></a>))}</div>
-              <div className="grid2">
-                <div><h3>Assumptions</h3><ul className="small muted" style={{ paddingLeft: 18, margin: "4px 0" }}>{r.assumptions.length ? r.assumptions.map((a, i) => <li key={i}>{a}</li>) : <li>None recorded for this model.</li>}</ul></div>
-                <div><h3>Limitations</h3><ul className="small muted" style={{ paddingLeft: 18, margin: "4px 0" }}>{r.limitations.map((a, i) => <li key={i}>{a}</li>)}</ul></div>
-              </div>
-              <p className="small faint">The report contains methodology, model fidelity, actual sample count, distributions, failures ({r.failure_count}), sensitivity, results, software versions ({Object.entries(r.versions).filter(([k]) => ["motionproof", "mujoco", "numpy", "scipy"].includes(k)).map(([k, v]) => `${k} ${v}`).join(", ")}) and limitations.</p>
-            </div>)}</Load>
-          </Panel>}
-          {experimentId && <Panel title="Replay a stored scenario" actions={<>
-            <div style={{ width: 130 }}><Field label="Scenario id"><input className="input mono" value={scenario} onChange={(e) => setScenario(e.target.value.trim())} /></Field></div>
-            <button className="btn primary small" disabled={!/^S\d{6}$/.test(scenario)} onClick={() => setReplay(scenario)}><RefreshCw />Replay</button></>}>
-            <p className="muted small">Re-simulates the scenario from the stored configuration and compares every metric with the stored result.</p>
-          </Panel>}
-          {experimentId && replay && <ScenarioReplay experimentId={experimentId} scenario={replay} constraints={exp.data?.manifest.config.constraints ?? []} onClose={() => setReplay(null)} />}
-        </div>
-        <Panel title="AI explanation (optional)" actions={<Badge kind={health.data?.ai.available ? "ok" : "plain"}>{!health.data?.ai.available ? "Not available" : health.data.ai.cloud ? `Cloud: ${health.data.ai.provider}, ${health.data.ai.model}` : `Local: ${health.data.ai.model}`}</Badge>}
-          foot="Explanations are generated text. Every number in MotionProof comes from the engineering engine, never from a language model.">
-          {!health.data?.ai.available ? <Empty title="No AI model configured">{health.data?.ai.reason ?? "Checking…"}. MotionProof works fully without it. To enable explanations, run a local Ollama server with a model installed, or set MOTIONPROOF_AI_PROVIDER, MOTIONPROOF_AI_KEY and MOTIONPROOF_AI_MODEL on the server for a cloud provider.</Empty>
-            : !experimentId ? <Empty title="Select an experiment" /> : (<div className="col">
-              {health.data.ai.cloud && <Alert kind="warn">Your question and a summary of this experiment's results (metrics, constraints, failure categories, assumptions; no CAD files) are sent to {health.data.ai.host}. {health.data.ai.used_today ?? 0} of {health.data.ai.daily_limit} questions used today.</Alert>}
-              <Field label="Question about this experiment's evidence"><textarea rows={3} value={question} placeholder="e.g. Which tolerances drive the positioning failures?" onChange={(e) => setQuestion(e.target.value)} /></Field>
-              <button className="btn primary" disabled={asking || question.trim().length === 0} onClick={ask}><Send />{asking ? "Generating…" : "Ask"}</button>
-              {answer && (answer.available ? <><div style={{ whiteSpace: "pre-wrap" }}>{answer.answer}</div><p className="small faint">{answer.disclaimer}</p></> : <Alert kind="warn">{answer.reason}</Alert>)}
-            </div>)}
-        </Panel>
-      </div>
-    </div>
+    <Screen title={experimentId ? `Report on ${exp.data ? `“${exp.data.name}”` : "…"}` : "Reports"} about={experimentId ? "Put together from the stored run, with the assumptions and limits that belong to it." : "Choose an experiment."}
+      leftLabel="Experiments" leftWidth={284} leftFlush left={<Load state={list}>{(rows) => rows.length === 0 ? <Empty title="No experiment yet" action={<button className="btn" onClick={() => go("builder")}>Build one</button>} /> : (
+        <div className="list" style={{ paddingTop: 10 }}>{rows.map((e) => <button key={e.id} className={`list-item ${e.id === experimentId ? "selected" : ""}`} aria-current={e.id === experimentId} onClick={() => { setExperiment(e.id); setModel(e.model_id); setReplay(null); setAnswer(null); }}>
+          <span className="name">{e.name}<small>{e.summary ? `${e.summary.scenarios.completed.toLocaleString("en-GB")} assemblies, ${pct(e.summary.all_constraints.pass_fraction, 0)} pass` : words(e.status)}</small></span>{e.status !== "completed" && statusBadge(e.status)}</button>)}</div>)}</Load>}>
+      {experimentId && <Load state={report} label="Assembling the report">{(r) => (<>
+        <div className="exports">{FORMATS.map(([f, name, about]) => <a key={f} href={api.reportUrl(experimentId, f)} target="_blank" rel="noreferrer" download={f === "csv" || f === "pdf" ? "" : undefined}><b>{name}</b><span>{about}</span></a>)}</div>
+        <div className="grid2">
+          <Panel title="What it assumes"><ul className="notes">{r.assumptions.length ? r.assumptions.map((a, i) => <li key={i}>{cap(a)}</li>) : <li>Nothing is recorded for this model.</li>}</ul></Panel>
+          <Panel title="What it cannot say"><ul className="notes">{r.synthetic_notice && <li>{r.synthetic_notice}</li>}{r.limitations.map((a, i) => <li key={i}>{cap(a)}</li>)}</ul></Panel></div>
+      </>)}</Load>}
+      {experimentId && <Panel title="Simulate one assembly again">
+        <p className="muted" style={{ marginBottom: 10 }}>From the stored dimensions; every result is compared with the stored one.</p>
+        <div className="row center" style={{ gap: 8 }}><input className="input mono" style={{ width: 120 }} value={scenario} aria-label="Scenario id" onChange={(e) => setTyped(e.target.value.trim())} onKeyDown={(e) => { if (e.key === "Enter" && /^S\d{6}$/.test(scenario)) setReplay(scenario); }} />
+          <button className="btn" disabled={!/^S\d{6}$/.test(scenario)} onClick={() => setReplay(scenario)}>Replay</button></div></Panel>}
+      {experimentId && replay && <ScenarioReplay experimentId={experimentId} scenario={replay} constraints={exp.data?.manifest.config.constraints ?? []} onClose={() => setReplay(null)} />}
+      {experimentId && ai && <Panel title="Ask about the results">
+        {!ai.available ? <p className="note" style={{ marginTop: 0 }}>Optional, and not set up here: {ai.reason}. It needs a local Ollama server with a model, or MOTIONPROOF_AI_PROVIDER, MOTIONPROOF_AI_KEY and MOTIONPROOF_AI_MODEL on the server. Nothing else in MotionProof depends on it.</p> : (
+          <div className="col" style={{ gap: 12, maxWidth: 720 }}>
+            {ai.cloud ? <Alert kind="warn">Your question and a summary of the results (no CAD files) are sent to {ai.host}. {ai.used_today ?? 0} of {ai.daily_limit} questions used today.</Alert> : <p className="note">Answered by {ai.model} on this computer.</p>}
+            <Field label="Question"><textarea rows={3} value={question} placeholder="Which tolerances drive the positioning failures?" onChange={(e) => setQuestion(e.target.value)} /></Field>
+            <div><button className="btn" disabled={asking || question.trim().length === 0} onClick={() => void ask()}>{asking ? "Writing…" : "Ask"}</button></div>
+            {answer && (answer.available ? <><div style={{ whiteSpace: "pre-wrap" }}>{answer.answer}</div><p className="small faint">{answer.disclaimer}</p></> : <Alert kind="warn">{answer.reason}</Alert>)}</div>)}</Panel>}
+    </Screen>
   );
 }
 

@@ -55,13 +55,11 @@ function MeshPart({ url, color, opacity }: { url: string; color: string; opacity
   );
 }
 
-/** Diverging colour for a signed deviation: blue (inside material) - grey - red (outside). */
+const NEUTRAL = new THREE.Color("#b9bcc2"), INSIDE = new THREE.Color("#1f5aa6"), OUTSIDE = new THREE.Color("#d1421a");
+/** Diverging colour for a signed deviation: blue (material missing), grey, red (material too much). */
 export function deviationColor(v: number, limit: number): THREE.Color {
   const t = Math.max(-1, Math.min(1, v / (limit || 1e-9)));
-  const c = new THREE.Color();
-  if (t >= 0) c.setRGB(0.75 + 0.2 * t, 0.75 - 0.55 * t, 0.75 - 0.6 * t);
-  else c.setRGB(0.75 + 0.55 * t, 0.75 + 0.3 * t, 0.75 - 0.2 * t);
-  return c;
+  return NEUTRAL.clone().lerp(t >= 0 ? OUTSIDE : INSIDE, Math.abs(t));
 }
 
 function Cloud({ points, values, limit, missing }: { points: number[][]; values?: number[];
@@ -72,7 +70,7 @@ function Cloud({ points, values, limit, missing }: { points: number[][]; values?
     const col = new Float32Array(points.length * 3);
     points.forEach((p, i) => {
       pos.set([p[0] * MM, p[1] * MM, p[2] * MM], i * 3);
-      const c = values ? deviationColor(values[i], limit) : new THREE.Color("#3a7bd5");
+      const c = values ? deviationColor(values[i], limit) : new THREE.Color("#1f5aa6");
       col.set([c.r, c.g, c.b], i * 3);
     });
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
@@ -111,8 +109,8 @@ export function ScanView(p: ScanViewProps) {
   const nothing = !p.meshUrl && !p.points?.length;
   return (
     <div className="viewport" style={{ height: p.height ?? 360 }}>
-      {p.caption && <div className="legend" style={{ top: 8, bottom: "auto" }}>{p.caption}</div>}
-      {nothing ? <div className="empty">{p.empty ?? "Nothing to display."}</div> : (
+      {p.caption && <div className="hud top"><span className="legend">{p.caption}</span></div>}
+      {nothing ? <div className="viewport-wait">{p.empty ?? "Nothing to show."}</div> : (
         <div className="canvas-wrap">
           <Canvas camera={{ position: [0.08, -0.12, 0.08], up: [0, 0, 1], fov: 35, near: 0.0005, far: 20 }} dpr={[1, 2]}>
             <ambientLight intensity={0.8} />
@@ -125,7 +123,6 @@ export function ScanView(p: ScanViewProps) {
                 </group>
               </Bounds>
             </Suspense>
-            <axesHelper args={[0.01]} />
             <OrbitControls makeDefault enableDamping={false} />
             <Linked link={p.link} id={p.id} />
           </Canvas>
@@ -135,17 +132,12 @@ export function ScanView(p: ScanViewProps) {
 }
 
 export function DeviationLegend({ limit, unit = "mm" }: { limit: number; unit?: string }) {
-  const stops = [-1, -0.5, 0, 0.5, 1];
+  const at = (t: number) => `#${deviationColor(t * limit, limit).getHexString()}`;
   return (
-    <div className="row center small" style={{ gap: 6 }} aria-label="Deviation colour scale">
-      <span className="muted">inside material</span>
-      {stops.map((s) => (
-        <span key={s} className="row center" style={{ gap: 3 }}>
-          <span style={{ width: 14, height: 10, background: `#${deviationColor(s * limit, limit).getHexString()}`, border: "1px solid var(--border)" }} />
-          <span className="mono">{s > 0 ? "+" : ""}{(s * limit).toPrecision(2)}</span>
-        </span>))}
-      <span className="muted">{unit}, outside material</span>
-      <span className="row center" style={{ gap: 3 }}><span style={{ width: 14, height: 10, background: "#c58a00" }} /><span className="muted">no scan coverage</span></span>
+    <div className="keys" aria-label="Deviation colour scale" style={{ alignItems: "center" }}>
+      <span className="key">−{limit} {unit} <i className="ramp" style={{ width: 150, margin: "0 7px", background: `linear-gradient(to right, ${at(-1)}, ${at(-0.5)}, ${at(0)}, ${at(0.5)}, ${at(1)})` }} /> +{limit} {unit}</span>
+      <span>Blue: material is missing. Red: there is too much.</span>
+      <span className="key"><i className="dot" style={{ background: "#c58a00" }} />not covered by the scan</span>
     </div>
   );
 }

@@ -23,4 +23,4 @@ export const words = (key: string): string => sentence(key.replace(/_/g, " "));
 
 const UNIT: Record<string, string> = { "N*m": "N·m", "N*m/rad": "N·m/rad", "N*m*s/rad": "N·m·s/rad", "N*s/m": "N·s/m", um: "µm", "um/m": "µm/m", "um/mm": "µm/mm", "1": "", "-": "" };
 /** A unit of a model file with its proper signs. */
-export const unitText = (u: string | null | undefined): string => (u == null ? "" : UNIT[u.trim()] ?? u);
+export const unitText = (u: string | null | undefined): string => (u == null ? "" : UNIT[u.trim()] ?? u.replace(/\^2/g, "²").replace(/\^3/g, "³"));

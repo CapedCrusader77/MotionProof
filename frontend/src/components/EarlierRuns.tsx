@@ -11,13 +11,13 @@ export function EarlierRuns({ kind, modelId, current, onPick, title = "Earlier r
   useEffect(() => {
     if (opened.current || !list.data) return;
     opened.current = true;
-    const last = list.data.find((r) => r.status === "completed");
+    const last = list.data.find((r) => !/fail|error|running|queued/.test(r.status));
     if (!current && last) onPick(last.id);
   }, [list.data]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Load state={list}>{(rows) => rows.length === 0 ? null : (
       <Panel title={title} flush><div className="list">{rows.map((r) => (
         <button key={r.id} className={`list-item ${r.id === current ? "selected" : ""}`} aria-current={r.id === current} onClick={() => onPick(r.id)}>
-          <span className="name">{r.name.replace(/_/g, " ")}<small>{new Date(r.created).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}{r.status !== "completed" && `, ${r.status}`}</small></span></button>))}</div></Panel>)}</Load>
+          <span className="name">{r.name.replace(/_/g, " ")}<small>{new Date(r.created).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}{!["completed", "generated"].includes(r.status) && `, ${r.status.replace(/_/g, " ")}`}</small></span></button>))}</div></Panel>)}</Load>
   );
 }

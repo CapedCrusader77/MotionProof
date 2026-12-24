@@ -150,19 +150,69 @@ def _solve(src: Arr, dst: Arr, nrm: Arr | None, free: NDArray[np.bool_]) -> Arr:
     return x
 
 
+# a motion that moves the points along the normals this much less (mean square) than the best
+# determined one is left open by the scan: a shaft may spin about its axis
+OPEN_SHARE = 1e-3
+
+
+def _motions(points: Arr, normals: Arr) -> tuple[Arr, Arr, Arr, float, Arr]:
+    """The six motions of a part, least determined first: (mean squares, vectors, centre, size,
+    point-to-plane matrix). Turns are about the centre and scaled by the size, so that a turn and
+    a shift compare."""
+    centre = points.mean(axis=0)
+    centred = points - centre
+    size = float(np.sqrt(np.mean(np.sum(centred**2, axis=1)))) or 1.0
+    a = np.hstack([np.cross(centred, normals) / size, normals])
+    values, vectors = np.linalg.eigh(a.T @ a / len(a))
+    return values, vectors, centre, size, a
+
+
+def _solve_determined(src: Arr, dst: Arr, nrm: Arr) -> Arr:
+    """The point-to-plane update of an unconstrained part, without the motions that the scan
+    leaves open: noise would turn a round part a little further in every round, for ever."""
+    values, vectors, centre, size, a = _motions(src, nrm)
+    known = values >= OPEN_SHARE * values[-1]
+    g = a.T @ -np.einsum("ij,ij->i", src - dst, nrm) / len(a)
+    y = vectors[:, known] @ ((vectors[:, known].T @ g) / values[known])
+    w = y[:3] / size
+    return np.concatenate([w, y[3:] - np.cross(w, centre)])  # about the origin, as ``_solve``
+
+
+def undetermined(points: Arr, normals: Arr) -> list[str]:
+    """Motions of the part that the scan does not fix, in words: a round part may be turned about
+    its axis, a flat patch pushed along itself, and every point still lies on the surface."""
+    values, vectors, _, _, _ = _motions(points, normals)
+    out = []
+    for value, v in zip(values, vectors.T, strict=True):
+        if value >= OPEN_SHARE * values[-1]:
+            break
+        turn = np.linalg.norm(v[:3]) >= np.linalg.norm(v[3:])
+        d = normalize(v[:3] if turn else v[3:])
+        d = d * (1.0 if d[int(np.argmax(np.abs(d)))] > 0 else -1.0)
+        name = ", ".join(f"{x:.2f}".replace("-0.00", "0.00") for x in d)
+        out.append(f"the scan does not say how far the part is turned about ({name}): it is round "
+                   "there, and the turn has no effect on the result" if turn else
+                   f"the scan does not say where the part lies along ({name})")
+    return out
+
+
 def icp(scan_mm: Arr, nominal: Nominal,
         method: Literal["point_to_point", "point_to_plane"] = "point_to_plane",
         init: Arr | None = None, lock: tuple[str, ...] = (), max_iterations: int = 80,
         trim: float = 0.05, max_distance: float | None = None, tolerance: float = 1e-10,
         noise: float | None = None, accept_rms: float | None = None) -> Registration:
-    """Trimmed ICP. ``lock`` names degrees of freedom (in the nominal frame) that stay fixed."""
+    """Trimmed ICP. ``lock`` names degrees of freedom (in the nominal frame) that stay fixed.
+
+    With point to plane and nothing locked, a motion that the scan leaves open (``undetermined``)
+    stays as it started. The alignment has converged when an update is zero, or when three in a
+    row move the points along the surface normals by less than a thousandth of their scatter."""
     unknown = set(lock) - set(DOF)
     if unknown:
         raise ScanError(f"unknown degrees of freedom {sorted(unknown)}; use {DOF}")
     free = np.array([d not in lock for d in DOF])
     t = np.eye(4) if init is None else np.array(init, dtype=float)
     prev = np.inf
-    converged = False
+    converged, still = False, 0
     keep = np.ones(len(scan_mm), dtype=bool)
     res = np.zeros(len(scan_mm))
     it = 0
@@ -177,7 +227,10 @@ def icp(scan_mm: Arr, nominal: Nominal,
         keep = np.abs(res) <= limit
         if keep.sum() < 6:
             break
-        x = _solve(cur[keep], q[keep], n[keep] if method == "point_to_plane" else None, free)
+        if method == "point_to_plane" and free.all():
+            x = _solve_determined(cur[keep], q[keep], n[keep])
+        else:
+            x = _solve(cur[keep], q[keep], n[keep] if method == "point_to_plane" else None, free)
         angle = float(np.linalg.norm(x[:3]))
         step = np.eye(4)
         if angle > 1e-15:
@@ -185,7 +238,9 @@ def icp(scan_mm: Arr, nominal: Nominal,
         step[:3, 3] = x[3:]
         t = step @ t
         rms = float(np.sqrt(np.mean(res[keep] ** 2)))
-        if abs(prev - rms) < tolerance and float(np.linalg.norm(x)) < 1e-9:
+        moved = np.einsum("ij,ij->i", np.cross(x[:3], cur[keep]) + x[3:], n[keep])
+        still = still + 1 if float(np.sqrt(np.mean(moved**2))) < 1e-3 * rms else 0
+        if (abs(prev - rms) < tolerance and float(np.linalg.norm(x)) < 1e-9) or still == 3:
             converged = True
             break
         prev = rms
@@ -213,6 +268,8 @@ def icp(scan_mm: Arr, nominal: Nominal,
         valid = False
         diagnostics.append(f"RMS residual {rms:.4g} mm exceeds the acceptance threshold "
                            f"{threshold:.4g} mm")
+    if keep.sum() >= 6 and not set(DOF[:3]) <= set(lock):
+        diagnostics += undetermined(cur[keep], nominal.normals[idx][keep])
     if not lock:
         diagnostics.append("unconstrained best fit: form errors are spread over the part and "
                            "datum-referenced deviations are not meaningful")

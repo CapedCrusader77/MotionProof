@@ -3,27 +3,20 @@
 // and offers the labelled reference design as a quick start.
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
+import { SCREENS, screenOf } from "../lib/stages";
+import { words } from "../lib/names";
 import { useApp } from "../stores/app";
 import type { ProjectDetail } from "../lib/types";
+import { Alert, Panel, Screen, Spinner, pct } from "./ui";
 
 type What = "project" | "model" | "experiment";
-
-const ROUTE_LABEL: Record<string, string> = {
-  import: "CAD import", workbench: "Assembly workbench", features: "Features and datums", tolerances: "Tolerances",
-  process: "Process batches", virtual: "Virtual assemblies", mechanics: "Mechanical model", asbuilt: "As-built inspection",
-  hardware: "Hardware testing", calibration: "Calibration", builder: "Experiment builder", monitor: "Live monitor",
-  adaptive: "Adaptive experiment", robustness: "Robustness", sensitivity: "Sensitivity", investigate: "Failure investigation",
-  worstcase: "Worst case", workspace: "Workspace analysis", degradation: "Degradation", fidelity: "Model fidelity",
-  challenge: "Engineering Challenge", optimisation: "Tolerance optimisation", comparison: "Design comparison",
-  trust: "Model trust", reports: "Reports",
-};
+interface Pick { id: string; name: string; about: string; use: () => void }
 
 export function Chooser({ what }: { what: What }) {
   const { route, setProject, setModel, setExperiment, go, notify } = useApp();
   const [projects, setProjects] = useState<ProjectDetail[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
   useEffect(() => {
     let live = true;
     api.projects()
@@ -32,11 +25,6 @@ export function Chooser({ what }: { what: What }) {
       .catch((e: Error) => { if (live) setError(e.message); });
     return () => { live = false; };
   }, []);
-
-  const pickModel = (p: ProjectDetail, modelId: string) => { setProject(p.id); setModel(modelId); };
-  const pickExperiment = (p: ProjectDetail, e: ProjectDetail["experiments"][number]) => {
-    setProject(p.id); setModel(e.model_id); setExperiment(e.id);
-  };
   const quickStart = async () => {
     setBusy(true);
     try {
@@ -46,52 +34,21 @@ export function Chooser({ what }: { what: What }) {
       notify("ok", `Reference design added to ${target.name}`);
     } catch (e) { notify("error", (e as Error).message); } finally { setBusy(false); }
   };
-
-  const screen = ROUTE_LABEL[route] ?? "This screen";
-  const models = (projects ?? []).flatMap((p) => p.models.map((m) => ({ p, m })));
-  const exps = (projects ?? []).flatMap((p) => p.experiments.map((e) => ({ p, e })))
-    .sort((a, b) => b.e.created.localeCompare(a.e.created));
-
+  const screen = SCREENS.some((s) => s.route === route) ? screenOf(route).label : "This screen";
+  const several = (projects?.length ?? 0) > 1;
+  const picks: Pick[] = what === "project" ? (projects ?? []).map((p) => ({ id: p.id, name: p.name, about: `${p.models.length} ${p.models.length === 1 ? "model" : "models"}, ${p.experiments.length} ${p.experiments.length === 1 ? "experiment" : "experiments"}`, use: () => setProject(p.id) }))
+    : what === "model" ? (projects ?? []).flatMap((p) => p.models.map((m) => ({ id: m.id, name: m.name, about: `${several ? `${p.name}, ` : ""}${m.synthetic ? "synthetic reference design" : words(m.kind).toLowerCase()}`, use: () => { setProject(p.id); setModel(m.id); } })))
+      : (projects ?? []).flatMap((p) => p.experiments.map((e) => ({ p, e }))).sort((a, b) => b.e.created.localeCompare(a.e.created)).map(({ p, e }) => ({ id: e.id, name: e.name,
+        about: `${several ? `${p.name}, ` : ""}${e.summary ? `${e.summary.scenarios.completed.toLocaleString("en-GB")} assemblies, ${e.summary.all_constraints.pass_fraction === null ? `${e.summary.scenarios.failed} fail` : `${pct(e.summary.all_constraints.pass_fraction, 0)} pass`}` : words(e.status).toLowerCase()}`, use: () => { setProject(p.id); setModel(e.model_id); setExperiment(e.id); } }));
   return (
-    <div className="page">
-      <div className="chooser">
-        <div className="chooser-head">
-          <h1>{screen}</h1>
-          <p className="muted">{screen} works on {what === "experiment" ? "an experiment's results" : `a ${what}`}. Choose one to continue.</p>
-        </div>
-        {error && <p className="neg small">{error}</p>}
-        {!projects && !error && <p className="muted small">Reading the workspace…</p>}
-        {projects && (
-          <div className="chooser-body">
-            {what === "project" && (projects.length === 0 ? <p className="muted">No projects yet.</p> : (
-              <ul className="pick-list">{projects.map((p) => (
-                <li key={p.id}><button onClick={() => setProject(p.id)}>
-                  <span className="pick-name">{p.name}</span>
-                  <span className="pick-meta">{p.models.length} models · {p.experiments.length} experiments</span>
-                  <span className="pick-go">Use</span></button></li>))}</ul>))}
-            {what === "model" && (models.length === 0 ? <p className="muted">No mechanical models in the workspace yet.</p> : (
-              <ul className="pick-list">{models.map(({ p, m }) => (
-                <li key={m.id}><button onClick={() => pickModel(p, m.id)}>
-                  <span className="pick-name">{m.name}</span>
-                  <span className="pick-meta">{p.name} · {m.synthetic ? "synthetic reference" : m.kind} · {m.id}</span>
-                  <span className="pick-go">Use</span></button></li>))}</ul>))}
-            {what === "experiment" && (exps.length === 0 ? <p className="muted">No experiments yet. Build one in the Experiment builder.</p> : (
-              <ul className="pick-list">{exps.map(({ p, e }) => (
-                <li key={e.id}><button onClick={() => pickExperiment(p, e)}>
-                  <span className="pick-name">{e.name}</span>
-                  <span className="pick-meta">{p.name} · {e.status}
-                    {e.summary ? ` · ${e.summary.scenarios.completed} scenarios · ${e.summary.scenarios.failed} failed` : ""}</span>
-                  <span className="pick-go">Use</span></button></li>))}</ul>))}
-            <div className="chooser-alt">
-              {what !== "experiment" && <button className="btn" disabled={busy} onClick={quickStart}
-                title="Adds the synthetic NEMA 17 planetary-joint design generated by MotionProof (labelled synthetic)">
-                {busy ? "Adding…" : "Start with the reference design"}</button>}
-              {what === "experiment" && <button className="btn" onClick={() => go("builder")}>Open the experiment builder</button>}
-              <button className="btn ghost" onClick={() => go("projects")}>Manage projects</button>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
+    <Screen title={`${screen} needs ${what === "experiment" ? "an experiment" : `a ${what}`}`} about={picks.length ? "Choose one to go on." : projects ? { project: "There is no project yet.", model: "There is no model yet. Import your own under Model, or try the reference design.", experiment: "There is no experiment yet. Build one first." }[what] : undefined}>
+      {error && <Alert kind="bad">{error}</Alert>}
+      {!projects && !error && <Spinner label="Reading the workspace" />}
+      {picks.length > 0 && <Panel flush><ul className="choices">{picks.map((p) => <li key={p.id}><button onClick={p.use}><b>{p.name}</b><span>{p.about}</span></button></li>)}</ul></Panel>}
+      {projects && <div className="row wrap" style={{ gap: 10 }}>
+        {what === "experiment" ? <button className={`btn ${picks.length ? "" : "primary"}`} onClick={() => go("builder")}>Build an experiment</button>
+          : <button className={`btn ${picks.length ? "" : "primary"}`} disabled={busy} onClick={quickStart} title="Adds the synthetic NEMA 17 planetary joint that MotionProof generates (labelled synthetic)">{busy ? "Adding…" : "Start with the reference design"}</button>}
+        <button className="btn ghost" onClick={() => go("projects")}>Projects</button></div>}
+    </Screen>
   );
 }
