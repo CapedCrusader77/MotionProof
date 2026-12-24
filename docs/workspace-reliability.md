@@ -12,7 +12,7 @@ virtual Monte Carlo, or the measured as-built variant, optionally with scaled to
   angle);
 * cell-by-cell comparison of two maps on the same grid.
 
-Collision is not evaluated (the models carry no collision geometry). Evaluations are capped at
+Collision between parts is not evaluated. Evaluations are capped at
 400,000 per map.
 
 Verified (benchmark H): map RMS within 5 % of direct Level 2 simulation at three poses; a known

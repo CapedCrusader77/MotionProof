@@ -353,6 +353,18 @@ def _chain_findings(model: MechanicalModel) -> list[tuple[str, str]]:
         verbs = ("has", "is") if len(free) == 1 else ("have", "are")
         out.append(("warning", f"{', '.join(free)} {verbs[0]} no drive and {verbs[1]} not held: "
                                "free to swing or slide in every simulation"))
+    own = [what for what, there in (
+        (f"{m.nu} actuator{'s' if m.nu != 1 else ''}", m.nu > 0),
+        ("gravity compensation", bool(np.any(m.body_gravcomp != 0))),
+        ("armature of driven joints", any(
+            m.dof_armature[m.jnt_dofadr[names.index(j)]] != 0 for j in spec.drives if j in names)),
+    ) if there]
+    if own:
+        out.append(("info", f"the file brings its own {', '.join(own)}: not used, because the "
+                            "drives defined here move the joints and carry the load"))
+    if m.ngeom and np.any((m.geom_contype != 0) | (m.geom_conaffinity != 0)):
+        out.append(("info", "contacts between parts are not simulated: the collision shapes of the "
+                            "file only serve for display"))
     ee = spec.end_effector
     body = -1 if ee is None else mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, ee.body)
     if ee is not None and body >= 0:

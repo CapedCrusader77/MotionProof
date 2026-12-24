@@ -263,8 +263,8 @@ export function MechanicsScreen() {
           {rebuilding ? <MechanismBuilder key={md.fingerprint} model={md} onBuilt={() => { setRebuilding(false); setResult(null); model.reload(); }} onCancel={() => setRebuilding(false)} />
             : <MechanismSummary model={md} onEdit={() => setRebuilding(true)} />}
           {md.has_dynamics && <JointsPanel md={md} active={active} onPick={setJoint} onAdd={(j) => void addDrive(j)} onChange={change} />}
-          {(readiness.data?.checks ?? []).filter((k) => k.area === "dynamics" && ["warning", "error"].includes(k.status) && md.has_dynamics && drive).map((k) => (
-            <Alert key={k.message} kind={k.status === "error" ? "bad" : "warn"}>{cap(k.message) as string}.</Alert>))}
+          {(readiness.data?.checks ?? []).filter((k) => k.area === "dynamics" && k.status !== "ok" && md.has_dynamics && drive).map((k) => (
+            <Alert key={k.message} kind={k.status === "error" ? "bad" : k.status === "warning" ? "warn" : "info"}>{cap(k.message) as string}.</Alert>))}
           {!md.has_dynamics ? <NoDynamics key={md.id} model={md} onBuilt={model.reload} />
             : !drive ? <Panel><Empty title="No driven joint">Add a drive to a joint above. New drives start with placeholder values marked as assumed.</Empty></Panel> : (
               <div className="grid3">

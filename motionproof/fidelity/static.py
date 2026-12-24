@@ -24,6 +24,7 @@ import numpy as np
 
 from motionproof.manufacturing.variants import Variant
 from motionproof.model import MechanicalModel
+from motionproof.simulation.engine import joint_load
 from motionproof.simulation.tasks import StaticHold
 from motionproof.transmissions.motor import available_torque
 
@@ -53,7 +54,7 @@ def static_pose(model: MechanicalModel, variant: Variant, pose: dict[str, float]
     loads: dict[str, float] = {}
     for _ in range(8):
         mujoco.mj_forward(mj, data)
-        loads = {name: -float(data.qfrc_bias[dadr]) for name, _, _, dadr, _ in joints}
+        loads = {name: joint_load(data, dadr) for name, _, _, dadr, _ in joints}
         for name, jv, qadr, _, cmd in joints:
             load = loads[name]
             s = -load / jv.stiffness

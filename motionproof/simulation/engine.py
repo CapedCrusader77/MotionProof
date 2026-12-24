@@ -23,7 +23,9 @@ place of rad and N*m: th_r is then the travel the motor has asked for, and the g
 motor rad per metre. Its figures carry their own metric names, so that a length and an angle are
 never added up or compared.
 
-No tooth contact is resolved. See docs/backlash-modelling.md for derivation and validation.
+No tooth contact is resolved, and parts never touch: collision shapes of an imported file are
+ignored, and so are its actuators, gravity compensation and the armature of driven joints. See
+docs/backlash-modelling.md for derivation and validation.
 """
 
 from __future__ import annotations
@@ -202,6 +204,11 @@ def apply_payload(model: mujoco.MjModel, body: int, mass: float, position: np.nd
     model.body_iquat[body] = matrix_to_quat(v)
 
 
+def joint_load(data: mujoco.MjData, dof: int) -> float:
+    """Torque (or force) gravity, motion and joint springs exert on a joint."""
+    return float(data.qfrc_spring[dof] - data.qfrc_bias[dof])
+
+
 class _Drive:
     """Run-time state of one drive train."""
 
@@ -216,6 +223,7 @@ class _Drive:
             raise SimulationError(f"drive joint {name!r} does not exist in the dynamics model")
         self.qadr = int(model.jnt_qposadr[self.jid])
         self.dadr = int(model.jnt_dofadr[self.jid])
+        self.sprung = bool(np.any(model.jnt_stiffness[self.jid] != 0))
         n = jv.ratio
         self.n = n
         self.slides = jv.slides
@@ -391,11 +399,26 @@ class Engine:
         model = copy.copy(self.nominal)
         model.opt.timestep = self.spec.simulation.timestep / refine
         model.opt.gravity[:] = self.spec.simulation.gravity
+        # Parts do not touch each other here: the shapes of a URDF or MJCF file usually overlap
+        # around the joints, and MuJoCo would push them apart with tens of kN.
+        # What moves the joints are the drives of the model, not actuators of the file: at zero
+        # control a position actuator pulls its joint to zero. For the same reason nothing else may
+        # carry the weight, and the rotor is not counted twice (as the file's armature and the
+        # motor's own inertia).
+        # Any other switch of the file is put back: friction and held joints are constraints that
+        # a <flag> could have turned off.
+        model.opt.disableflags = int(mujoco.mjtDisableBit.mjDSBL_CONTACT
+                                     | mujoco.mjtDisableBit.mjDSBL_ACTUATION)
+        model.opt.enableflags = 0
+        if model.opt.integrator == mujoco.mjtIntegrator.mjINT_RK4:  # evaluates a step four times,
+            model.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST  # the drive only once
+        model.body_gravcomp[:] = 0.0
         for name, jv in variant.joints.items():
             jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
             apply_joint_geometry(model, jid, jv.tilt_x, jv.tilt_y, jv.offset)
             apply_carriage_tilt(model, jid, jv.carriage_tilt)
             dof = model.jnt_dofadr[jid]
+            model.dof_armature[dof] = 0.0
             model.dof_frictionloss[dof] = jv.friction  # updated every step by the drive
             model.dof_damping[dof] = jv.damping
             # Coulomb friction is hard: MuJoCo's default friction constraint (time constant
@@ -531,7 +554,7 @@ class Engine:
             d.th_r = q
             for _ in range(4):
                 mujoco.mj_forward(model, data)
-                load = -float(data.qfrc_bias[d.dadr])  # torque the load exerts on the joint
+                load = joint_load(data, d.dadr)  # torque the load exerts on the joint
                 s = -load / d.k
                 gap = s + math.copysign(d.half, s) if s != 0.0 else 0.0
                 data.qpos[d.qadr] = d.th_r + d.te(d.th_r) + d.jv.zero_offset - gap
@@ -605,6 +628,8 @@ class Engine:
                     loss = d.fs + mesh
                     loss_k = d.kinetic_friction(w_o) + mesh
                 net = tau_c - float(bias[d.dadr])
+                if d.sprung:  # a counterbalance spring carries part of the load
+                    net += float(data.qfrc_spring[d.dadr])
                 if d.stuck and abs(net) > loss:
                     d.stuck = False
                     lim, rng, sref, simp = d.free_limit

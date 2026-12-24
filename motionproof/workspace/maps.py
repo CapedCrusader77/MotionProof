@@ -2,8 +2,8 @@
 
 Each grid pose is evaluated for every manufactured variant with the Level 1 quasi-static model
 (kinematics, gravity load, backlash and windup), which costs milliseconds; selected poses can
-be checked against Level 2 dynamics with ``verify_pose``. Collision is not evaluated (the
-models carry no collision geometry) and is reported as such.
+be checked against Level 2 dynamics with ``verify_pose``. Collision between parts is not evaluated
+and is reported as such.
 """
 
 from __future__ import annotations
@@ -95,7 +95,7 @@ def reliability_map(model: MechanicalModel, grid: dict[str, list[float]],
             "position_tolerance": position_tolerance, "payload_mass": payload_mass,
             "interval_method": "Wilson score, 95 %" if independent_draws else
             "none: the variant rows are not independent draws",
-            "collision": "not evaluated: the model has no collision geometry",
+            "collision": "not evaluated: parts pass through each other",
             "cells": cells,
             "note": "Level 1 quasi-static errors; use verify_pose for a Level 2 check"}
 

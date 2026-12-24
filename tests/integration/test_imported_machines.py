@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
 from motionproof import services
 from motionproof.api.app import create_app
+from motionproof.fidelity.static import static_pose
 from motionproof.model import MechanicalModel
-from motionproof.simulation.tasks import StaticHold
+from motionproof.simulation.tasks import PointToPoint, StaticHold
 from tests.conftest import signed_in
 from tests.physics.test_linear_axis import drive as slide_drive
 
@@ -60,8 +63,80 @@ def test_the_base_of_a_robot_is_drawn(machine: MechanicalModel) -> None:
         ("z", "prismatic"), ("swing", "revolute")]
 
 
+def test_overlapping_collision_shapes_do_not_push_the_links_apart(machine: MechanicalModel
+                                                                  ) -> None:
+    """The boxes and the cylinder of this robot overlap at its zero pose, as they do in most URDF
+    files. The screw carries 1.5 kg: M g p / 2 pi at the motor, M g / k of sag. With contacts the
+    motor sat at its limit and the tool was 69 mm away."""
+    r = configured(machine).simulate(StaticHold(pose={"z": 0.0}, duration=0.3)).metrics
+    load = 1.5 * 9.81
+    assert r["torque_utilisation_peak"] == pytest.approx(load * 5e-3 / (2 * math.pi) / 2.0, rel=0.02)
+    assert r["travel_error_final"] == pytest.approx(load / 2e7, rel=0.02)
+
+
+@pytest.mark.parametrize("joint,body,extra,said", [
+    ("", "", '<actuator><position joint="j" kp="500"/></actuator>', "1 actuator"),
+    ("", 'gravcomp="1"', "", "gravity compensation"),
+    ('armature="0.1"', "", "", "armature of driven joints"),
+    ("", "", '<option integrator="RK4"><flag limit="disable" frictionloss="disable" '
+     'gravity="disable"/></option>', "")])
+def test_what_a_file_says_about_actuation_does_not_act(tmp_path: Path, joint: str, body: str,
+                                                       extra: str, said: str) -> None:
+    """A 1 kg arm at 0.8 rad: the motor carries m g L cos(q) / N and the gearbox winds up by
+    m g L cos(q) / k, whatever actuator, compensation or armature the file brings. The move after
+    it takes the torque of the same file without them."""
+    def arm(joint: str, body: str, extra: str) -> MechanicalModel:
+        (tmp_path / "m.xml").write_text(
+            '<mujoco><compiler angle="radian"/><worldbody>'
+            f'<body name="arm" {body}><joint name="j" type="hinge" axis="0 -1 0" {joint}/>'
+            '<inertial pos="0.3 0 0" mass="1" diaginertia="1e-4 1e-4 1e-4"/></body></worldbody>'
+            f'{extra}</mujoco>', encoding="utf-8")
+        turning = slide_drive(gearbox={"travel_per_rev": None, "ratio": 20.0, "stiffness": 2000.0})
+        return MechanicalModel.from_dict({
+            "schema": "motionproof.model/1", "name": "m", "synthetic": True,
+            "source": {"kind": "mjcf", "file": "m.xml"}, "drives": {"j": turning},
+            "end_effector": {"body": "arm", "offset": [0.3, 0, 0]}}, tmp_path)
+
+    model = arm(joint, body, extra)
+    r = model.simulate(StaticHold(pose={"j": 0.8}, duration=0.4)).metrics
+    load = 9.81 * 0.3 * math.cos(0.8)
+    assert r["torque_utilisation_peak"] == pytest.approx(load / 20 / 2, rel=0.01)
+    assert r["angle_error_final"] == pytest.approx(load / 2000, rel=0.01)
+    assert not said or any(s == "info" and said in m for s, m in dynamics(model))
+    move = PointToPoint(start={"j": 0.0}, target={"j": 1.0}, duration=0.3)
+    plain = arm("", "", '<option integrator="implicitfast"/>') if "option" in extra else \
+        arm("", "", "")
+    assert model.simulate(move).metrics == plain.simulate(move).metrics
+
+
+def test_a_counterbalance_spring_carries_its_share(tmp_path: Path) -> None:
+    """Spring at rest at 1.2 rad with 4 N m/rad: at 0.8 rad it lifts with 1.6 N m of the
+    2.05 N m. The run starts in equilibrium, both levels agree, and friction holds what is left."""
+    (tmp_path / "m.xml").write_text(
+        '<mujoco><compiler angle="radian"/><worldbody><body name="arm">'
+        '<joint name="j" type="hinge" axis="0 -1 0" stiffness="4" springref="1.2"/>'
+        '<inertial pos="0.3 0 0" mass="1" diaginertia="1e-4 1e-4 1e-4"/></body></worldbody>'
+        '</mujoco>', encoding="utf-8")
+    model = MechanicalModel.from_dict({
+        "schema": "motionproof.model/1", "name": "m", "synthetic": True,
+        "source": {"kind": "mjcf", "file": "m.xml"}, "end_effector": {"body": "arm",
+                                                                      "offset": [0.3, 0, 0]},
+        "drives": {"j": slide_drive(friction=0.2, gearbox={"travel_per_rev": None, "ratio": 20.0,
+                                                          "stiffness": 2000.0})}}, tmp_path)
+    left = 9.81 * 0.3 * math.cos(0.8) - 4 * (1.2 - 0.8)
+    r = model.simulate(StaticHold(pose={"j": 0.8}, duration=0.3))
+    assert r.trace["q_out"][0] == pytest.approx(0.8 - left / 2000, abs=1e-6)
+    assert np.ptp(r.trace["q_out"]) < 1e-6
+    low = static_pose(model, model.nominal_variant(), {"j": 0.8})["metrics"]
+    for metrics in (r.metrics, low):
+        assert metrics["angle_error_final"] == pytest.approx(left / 2000, rel=0.01)
+        assert metrics["torque_utilisation_peak"] == pytest.approx(left / 20 / 2, rel=0.01)
+
+
 def test_a_complete_machine_has_no_findings(machine: MechanicalModel) -> None:
-    assert [s for s, _ in dynamics(configured(machine))] == ["ok"]
+    found = dynamics(configured(machine))
+    assert [s for s, _ in found] == ["ok", "info"]
+    assert "contacts between parts are not simulated" in found[1][1]
 
 
 def test_a_joint_that_nobody_holds_is_named(machine: MechanicalModel) -> None:
