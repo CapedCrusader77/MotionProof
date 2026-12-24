@@ -71,6 +71,13 @@ def test_the_motor_carries_the_whole_linkage(tmp_path: Path) -> None:
             assert found["torque_utilisation_peak"] == pytest.approx(load / RATIO / 3.0, rel=2e-3)
             assert found["angle_error_final"] == pytest.approx(load / STIFFNESS, rel=2e-3)
         assert requirements(m, hold)["joints"][0]["load_hold"] == pytest.approx(load, rel=1e-9)
+        moved = m.with_drives(m.spec.model_dump(mode="json", by_alias=True)["drives"])
+        assert moved.spec.end_effector is not None  # on a part that only follows, it still moves
+        moved.spec.end_effector.body = "rocker" if "rocker" in m.body_poses()["bodies"] else "second"
+        assert not any("which no driven joint moves" in c["message"]
+                       for c in services.readiness(moved)["checks"])
+        joints = {j["name"]: j["follows"] for j in m.body_poses()["joints"]}
+        assert joints.pop("j") is False and all(joints.values())
         assert not any("no drive" in c["message"] for c in services.readiness(m)["checks"])
 
 

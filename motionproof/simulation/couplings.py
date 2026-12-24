@@ -197,6 +197,25 @@ def independent_joints(model: mujoco.MjModel, given: Iterable[int]) -> list[int]
     return sorted(out)
 
 
+def moved_by(model: mujoco.MjModel, given: Iterable[int], joint: int) -> set[int]:
+    """The joints that move when ``joint``, one of ``given``, moves and the others stand still."""
+    given = list(given)
+    if not model.neq:
+        return {joint}
+    tied, out = couplings_only(model), {joint}
+    for nudge in (0.0, 0.03):  # at a dead centre a joint may stand still for a moment
+        couplings, data = Couplings(tied, _dofs(model, given)), mujoco.MjData(tied)
+        for at, most in couplings.own:
+            data.qpos[at] += nudge * most / STEP_ANGLE
+        try:
+            couplings.close(data)
+        except CouplingError:
+            continue
+        ride = np.abs(couplings.ride(data, int(model.jnt_dofadr[joint])))
+        out |= {j for j in range(model.njnt) if ride[int(model.jnt_dofadr[j])] > LOOSE}
+    return out
+
+
 def fighting(model: mujoco.MjModel, given: Iterable[int]) -> bool:
     """True when the couplings of the file tie joints of ``given`` to each other."""
     if not model.neq:

@@ -189,14 +189,15 @@ export function WorkbenchScreen() {
                 const slides = j.type === "prismatic";
                 const [k, u] = unitsOf(slides).position;
                 const lo = stops ? stops[0] : j.range ? j.range[0] : slides ? -0.2 : -3.14;
+                const at = (j.follows ? j.value : q[j.name] ?? m.spec.held_joints[j.name]) ?? 0;
                 const hi = stops ? stops[1] : j.range ? j.range[1] : slides ? 0.2 : 3.14;
                 return (
                 <div key={j.name} style={{ padding: "4px 10px" }}>
-                  <div className="row center" style={{ gap: 6 }}><span className="grow">{j.name}</span>{j.driven && <Badge kind="info">driven</Badge>}
+                  <div className="row center" style={{ gap: 6 }}><span className="grow">{j.name}</span>{j.driven && <Badge kind="info">driven</Badge>}{j.follows && <Badge title="The model file ties this joint to others: it moves with them">follows</Badge>}
                     {stops && <Badge kind="plain" title={`End stops ${fmt(stops[0] * k, 3)} to ${fmt(stops[1] * k, 3)} ${u}`}>end stops</Badge>}
-                    <span className="mono faint">{fmt((q[j.name] ?? m.spec.held_joints[j.name] ?? 0) * k, 3)}{slides ? " " : ""}{u}</span></div>
-                  <input type="range" style={{ width: "100%" }} aria-label={`${j.name} ${slides ? "position" : "angle"}`} min={lo} max={hi} step={slides ? (hi - lo) / 200 : 0.01}
-                    value={q[j.name] ?? m.spec.held_joints[j.name] ?? 0} onChange={(e) => setQ({ ...q, [j.name]: Number(e.target.value) })} />
+                    <span className="mono faint">{fmt(at * k, 3)}{slides ? " " : ""}{u}</span></div>
+                  <input type="range" disabled={j.follows} style={{ width: "100%" }} aria-label={`${j.name} ${slides ? "position" : "angle"}`} min={lo} max={hi} step={slides ? (hi - lo) / 200 : 0.01}
+                    value={at} onChange={(e) => setQ({ ...q, [j.name]: Number(e.target.value) })} />
                 </div>); })}
             </Panel>
             <Viewer modelId={m.id} stamp={m.geometry_fingerprint} components={m.components} pose={pose} selected={selected}

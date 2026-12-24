@@ -32,7 +32,7 @@ from motionproof.manufacturing.features import (
 from motionproof.manufacturing.variants import fit_range, nominal_values
 from motionproof.model import MechanicalModel, ModelError
 from motionproof.persistence.store import Store
-from motionproof.simulation.couplings import fighting, loose_joints
+from motionproof.simulation.couplings import fighting, loose_joints, moved_by
 from motionproof.statistics.robustness import summarise
 from motionproof.tolerances import distributions as D
 from motionproof.tolerances.capability import capability, review_tolerances
@@ -392,7 +392,8 @@ def _chain_findings(model: MechanicalModel) -> list[tuple[str, str]]:
             first = int(m.body_jntadr[body])
             chain |= {names[j] for j in range(first, first + int(m.body_jntnum[body]))}
             body = int(m.body_parentid[body])
-        idle = sorted(set(spec.drives) - chain)
+        idle = sorted(j for j in spec.drives if j in names and not chain & {
+            names[i] for i in moved_by(m, given, names.index(j))})
         if len(idle) == len(spec.drives):
             out.append(("error", f"the reported point is on {ee.body!r}, which no driven joint "
                                  "moves: its error would always be zero"))

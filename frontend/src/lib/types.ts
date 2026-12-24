@@ -179,7 +179,7 @@ export interface VariantDetail {
 }
 export interface Pose {
   bodies: Dict<{ pos: number[]; quat: number[] }>;
-  joints?: { name: string; anchor: number[]; axis: number[]; range: number[] | null; driven: boolean; type?: string }[];
+  joints?: { name: string; anchor: number[]; axis: number[]; range: number[] | null; driven: boolean; /** moves with others by a coupling of the file */ follows?: boolean; value?: number; type?: string }[];
 }
 export type Task =
   | { type: "point_to_point"; start: Dict; target: Dict; duration: number; settle?: number; payload_mass?: number }

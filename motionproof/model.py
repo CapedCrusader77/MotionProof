@@ -203,13 +203,14 @@ class MechanicalModel:
             if jid < 0:
                 raise ModelError(f"unknown joint {name!r}")
             data.qpos[model.jnt_qposadr[jid]] = value
+        follow: set[int] = set()
         if model.neq and self.spec.drives:  # the joints of a linkage follow the driven ones
             own = [j for j, name in enumerate(self.joint_names())
                    if name in self.spec.drives or name in self.spec.held_joints]
-            place = np.array(data.qpos)
+            place, loose = np.array(data.qpos), loose_joints(model, own)
+            follow = set(range(model.njnt)) - set(own) - set(loose)
             try:
-                Couplings(model, [int(model.jnt_dofadr[j]) for j in
-                                  [*own, *loose_joints(model, own)]]).close(data)
+                Couplings(model, [int(model.jnt_dofadr[j]) for j in [*own, *loose]]).close(data)
             except CouplingError:  # shown torn apart, as the sliders put it
                 data.qpos[:] = place
         mujoco.mj_kinematics(model, data)
@@ -225,5 +226,6 @@ class MechanicalModel:
                 "anchor": data.xanchor[j].tolist(), "axis": data.xaxis[j].tolist(),
                 "range": model.jnt_range[j].tolist() if model.jnt_limited[j] else None,
                 "driven": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, j)
-                in self.spec.drives})
+                in self.spec.drives, "follows": j in follow,
+                "value": float(data.qpos[model.jnt_qposadr[j]])})
         return {"bodies": bodies, "joints": joints}

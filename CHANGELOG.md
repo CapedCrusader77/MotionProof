@@ -28,7 +28,8 @@
   that nothing drives are placed where the linkage wants them, the drives carry their share of the load,
   and the coupling is as rigid as the links. A linkage keeps to its side when it could fit together in two
   ways, and a pose it does not reach is refused. Before, such a machine started torn apart, and MuJoCo's soft
-  default coupling added more than a millimetre of false error.
+  default coupling added more than a millimetre of false error. The joint table and the workbench mark
+  joints that follow.
 * **Security: update servers that several people use.** An uploaded robot file can no longer refer to
   files outside the upload. A file can be included once, as in MuJoCo, and the server goes on answering
   while it imports.
