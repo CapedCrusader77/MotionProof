@@ -486,6 +486,7 @@ def hardware_run(store: Store, req: HardwareRequest) -> dict[str, Any]:
         SerialDevice,
         SimulatedDevice,
         compare_with_simulation,
+        require_turning,
         run_test,
     )
 
@@ -493,6 +494,7 @@ def hardware_run(store: Store, req: HardwareRequest) -> dict[str, Any]:
     test, limits = HardwareTest.model_validate(req.test), SafetyLimits.model_validate(req.limits)
     if test.joint not in model.spec.drives:
         raise KeyError(f"joint {test.joint!r} has no drive in this model")
+    require_turning(model, test.joint)
     if req.device == "simulated":
         dev: Any = SimulatedDevice(model, req.simulated_truth, noise=req.simulated_noise,
                                    seed=req.seed, faults=req.simulated_faults)

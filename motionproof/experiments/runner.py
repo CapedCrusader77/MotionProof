@@ -46,6 +46,10 @@ FAILURE_CATEGORY = {
     "steps_lost": "step_loss", "stepper_load_angle": "step_loss", "end_stop": "end_stop",
     "current": "thermal", "copper_loss": "thermal", "winding_temperature": "thermal",
     "frf_": "dynamics", "axis_": "alignment", "min_running_gap": "alignment",
+    "travel_error": "positioning", "travel_tracking": "trajectory", "travel_lost": "backlash",
+    "travel_backlash": "backlash", "travel_deflection": "transmission",
+    "travel_speed": "velocity", "travel_acceleration": "acceleration",
+    "travel_settling": "trajectory", "travel_impact": "end_stop",
 }
 
 
@@ -169,6 +173,7 @@ def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
     }
     if keep_trace:
         out["trace"] = result.trace
+        out |= {"trace_joints": result.joints, "trace_focus": result.focus}
         out["measurements"] = result.measurements
         out["variant"] = variant.to_dict()
     return out

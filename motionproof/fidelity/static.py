@@ -58,8 +58,7 @@ def static_pose(model: MechanicalModel, variant: Variant, pose: dict[str, float]
             load = loads[name]
             s = -load / jv.stiffness
             gap = s + math.copysign(jv.backlash / 2, s) if abs(load) > FLANK_TOLERANCE else s
-            te = sum(a * math.sin(c * cmd + ph) for a, c, ph in jv.te) + jv.lead_error * cmd
-            data.qpos[qadr] = cmd + te + jv.zero_offset - gap
+            data.qpos[qadr] = cmd + jv.distortion(cmd) + jv.zero_offset - gap
     util = 0.0
     errors: dict[bool, float] = {}  # largest joint error of those that turn, those that slide
     lower: dict[int, float] = {}  # joints that may rest on either flank

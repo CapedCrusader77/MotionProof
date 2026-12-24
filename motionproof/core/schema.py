@@ -631,6 +631,13 @@ class MechanicalModelSpec(_Model):
                 need(f_id, cylinders, "cylindrical feature", f"joint axis {ja.joint!r}")
         return self
 
+    def slides(self, joint: str) -> bool:
+        """Whether a joint slides: as its drive says, or the mechanism built from STEP parts."""
+        if joint in self.drives:
+            return self.drives[joint].slides
+        bodies = self.mechanism.bodies if self.mechanism else []
+        return any(b.joint == joint and b.motion == "prismatic" for b in bodies)
+
     def tolerance(self, tol_id: str) -> Tolerance:
         for t in self.tolerances:
             if t.id == tol_id:

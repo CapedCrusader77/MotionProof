@@ -91,6 +91,8 @@ def build(experiment: Experiment, sensitivity_metric: str | None = None) -> dict
 def drive_summary(joint: str, d: dict[str, Any]) -> dict[str, Any]:
     """The drive train an experiment ran with, in words, so a report states its physics."""
     motor, gb, ctl = d["motor"], d["gearbox"], d.get("controller", {})
+    travel = gb.get("travel_per_rev")
+    load, pos = ("N", "m") if travel else ("N*m", "rad")
     if ctl.get("kind") == "stepper":
         control = f"open-loop stepper, {ctl.get('pole_pairs', 50)} pole pairs"
         if ctl.get("microsteps"):
@@ -102,13 +104,15 @@ def drive_summary(joint: str, d: dict[str, Any]) -> dict[str, Any]:
                    if ctl.get("feedback") == "output" else "servo, motor encoder")
         control += f", bandwidth {ctl.get('bandwidth', 40.0):g} rad/s"
         if ctl.get("encoder_counts"):
-            control += f", {ctl['encoder_counts']} counts/rev"
-    friction = f"Coulomb {d.get('friction', 0.0):g} N*m"
+            control += (f", {ctl['encoder_counts']} counts/"
+                        + ("m" if travel and ctl.get("feedback") == "output" else "rev"))
+    friction = f"Coulomb {d.get('friction', 0.0):g} {load}"
     if d.get("static_friction") is not None:
-        friction += (f", breakaway {d['static_friction']:g} N*m "
-                     f"(Stribeck {d.get('stribeck_velocity', 0.01):g} rad/s)")
+        friction += (f", breakaway {d['static_friction']:g} {load} "
+                     f"(Stribeck {d.get('stribeck_velocity', 0.01):g} {pos}/s)")
     if d.get("bearing_friction_arm"):
-        friction += f", bearing friction arm {d['bearing_friction_arm'] * 1e3:g} mm"
+        friction += (f", guide friction coefficient {d['bearing_friction_arm']:g}" if travel else
+                     f", bearing friction arm {d['bearing_friction_arm'] * 1e3:g} mm")
     electrical = [f"{label} {motor[k]:g} {unit}" for k, label, unit in (
         ("torque_constant", "kt", "N*m/A"), ("winding_resistance", "R", "ohm"),
         ("winding_inductance", "L", "H"), ("supply_voltage", "V", "V"),
@@ -117,11 +121,12 @@ def drive_summary(joint: str, d: dict[str, Any]) -> dict[str, Any]:
     return {
         "joint": joint, "motor": motor.get("model") or "motor",
         "motor_confidence": motor.get("confidence"),
-        "gearbox": f"{gb['ratio']:g}:1, efficiency {gb['efficiency']:g}, "
-                   f"stiffness {gb['stiffness']:g} N*m/rad",
+        "gearbox": f"{gb['ratio']:g}:1, "
+                   + (f"{travel * 1e3:g} mm of travel per turn, " if travel else "")
+                   + f"efficiency {gb['efficiency']:g}, stiffness {gb['stiffness']:g} {load}/{pos}",
         "gearbox_confidence": gb.get("confidence"),
         "control": control, "friction": friction,
-        "end_stops": (f"{limits[0]:g} to {limits[1]:g} rad" if limits else "none"),
+        "end_stops": (f"{limits[0]:g} to {limits[1]:g} {pos}" if limits else "none"),
         "electrical": ", ".join(electrical) or "not modelled",
     }
 

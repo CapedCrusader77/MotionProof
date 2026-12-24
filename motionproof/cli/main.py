@@ -311,6 +311,15 @@ def reference_hinge(output: Path) -> None:
     console.print(f"synthetic STEP assembly written to {write_hinge_step(output)}")
 
 
+@reference_app.command("slide")
+@guard
+def reference_slide(output: Path) -> None:
+    """Write a small synthetic STEP assembly of a linear axis (a ram in two bushings)."""
+    from motionproof.reference.slide import write_slide_step
+
+    console.print(f"synthetic STEP assembly written to {write_slide_step(output)}")
+
+
 @model_app.command("validate")
 @guard
 def model_validate(model_file: Path,
@@ -1235,12 +1244,14 @@ def hardware_test(config_file: Path,
         SerialDevice,
         SimulatedDevice,
         compare_with_simulation,
+        require_turning,
         run_test,
     )
 
     model, raw = _yaml_with_model(config_file)
     test, limits = HardwareTest.model_validate(raw["test"]), SafetyLimits.model_validate(
         raw["limits"])
+    require_turning(model, test.joint)
     dev: Any = SimulatedDevice(model, raw.get("simulated_truth")) if device == "simulated" \
         else SerialDevice(device)
     s = run_test(dev, test, limits, confirm_actuation=confirm)

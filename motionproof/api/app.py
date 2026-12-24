@@ -286,15 +286,18 @@ def create_app(home: str | Path | None = None) -> FastAPI:
                 saved.append(target)
             return services.import_model(store, project_id, saved, name, mesh_units or None)
 
-    @app.get(f"{API}/reference/hinge.step")
-    def reference_hinge() -> Response:
-        """A small synthetic STEP assembly to try the import with (three parts, one hinge)."""
+    @app.get(f"{API}/reference/{{name}}.step")
+    def reference_step(name: Literal["hinge", "slide"]) -> Response:
+        """A small synthetic STEP assembly to try the import with: an arm on a hinge, or a ram
+        that slides in two bushings (three parts each)."""
         from motionproof.reference.hinge import write_hinge_step
+        from motionproof.reference.slide import write_slide_step
 
-        with tempfile.TemporaryDirectory(prefix="mp_hinge_") as tmp:
-            data = write_hinge_step(Path(tmp) / "hinge.step").read_bytes()
+        write = write_hinge_step if name == "hinge" else write_slide_step
+        with tempfile.TemporaryDirectory(prefix="mp_example_") as tmp:
+            data = write(Path(tmp) / f"{name}.step").read_bytes()
         return Response(data, media_type="application/step", headers={
-            "Content-Disposition": 'attachment; filename="hinge.step"'})
+            "Content-Disposition": f'attachment; filename="{name}.step"'})
 
     @app.post(f"{API}/models/reference", status_code=201)
     def model_reference(body: ModelRef) -> dict[str, Any]:

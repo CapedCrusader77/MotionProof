@@ -403,10 +403,17 @@ def drive_findings(name: str, d: Any) -> list[tuple[str, str]]:
     """Drive settings that are ignored, clamped or idealised: said, not silently applied."""
     out: list[tuple[str, str]] = []
     m, c = d.motor, d.controller
+    load = "N" if d.slides else "N*m"
     stepper = c.kind == "stepper"
     if d.static_friction is not None and d.static_friction < d.friction:
-        out.append(("warning", f"{name}: breakaway friction {d.static_friction:g} N*m is below "
-                               f"Coulomb friction {d.friction:g} N*m and is raised to it"))
+        out.append(("warning", f"{name}: breakaway friction {d.static_friction:g} {load} is below "
+                               f"Coulomb friction {d.friction:g} {load} and is raised to it"))
+    if d.slides and not 1e-4 <= (d.gearbox.travel_per_rev or 0.0) <= 1.0:
+        out.append(("warning", f"{name}: {d.gearbox.travel_per_rev:g} m of travel per turn is "
+                               "unusual; travel_per_rev is in metres (a 5 mm lead is 0.005)"))
+    if d.slides and d.bearing_friction_arm > 1.0:
+        out.append(("warning", f"{name}: a guide friction coefficient of "
+                               f"{d.bearing_friction_arm:g} is unusual"))
     if m.supply_voltage is not None and (m.torque_constant is None
                                          or m.winding_resistance is None):
         out.append(("warning", f"{name}: supply voltage needs the torque constant and the "

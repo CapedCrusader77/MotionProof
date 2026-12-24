@@ -99,8 +99,16 @@ class JointVariant:
     slides: bool = False
     lead_error: float = 0.0  # travel gained per travel, m/m
     periodic_error: float = 0.0  # amplitude, once per turn of the screw or pulley, m
+    pitch: float = 0.0  # turns of the screw or pulley per travel, rad/m
     carriage_tilt: float = 0.0  # the carriage leaning in its play, about the tilt_x direction, rad
 
+    def distortion(self, q: float) -> float:
+        """What the transmission adds at motor position ``q`` (output units) to the ideal motion:
+        transmission error, and for a joint that slides the errors of the screw or belt."""
+        wave = sum(a * math.sin(c * q + ph) for a, c, ph in self.te)
+        if not self.slides:
+            return wave
+        return wave + self.lead_error * q + self.periodic_error * math.sin(self.pitch * q)
 
 @dataclass
 class Variant:
@@ -141,7 +149,7 @@ def _joint_dict(jv: JointVariant) -> dict[str, Any]:
     if d["voltage_scale"] == 1.0:
         del d["voltage_scale"]
     if not d["slides"]:
-        for key in ("slides", "lead_error", "periodic_error", "carriage_tilt"):
+        for key in ("slides", "lead_error", "periodic_error", "pitch", "carriage_tilt"):
             del d[key]
     return d
 
@@ -195,6 +203,7 @@ def resolve_variant(spec: MechanicalModelSpec, values: dict[str, float]) -> Vari
             stiffness=g.stiffness, damping_ratio=g.damping_ratio, friction=drive.friction,
             damping=drive.damping, static_friction=drive.static_friction,
             bearing_friction_arm=drive.bearing_friction_arm, slides=drive.slides,
+            pitch=0.0 if g.travel_per_rev is None else 2.0 * math.pi / g.travel_per_rev,
         )
 
     # --- specification conformance ------------------------------------------------
@@ -287,10 +296,7 @@ def resolve_variant(spec: MechanicalModelSpec, values: dict[str, float]) -> Vari
             jv.tilt_y += play / rs.bearing_span
         levels[f"{rs.joint}.radial_play"] = "C"
 
-    for name, jv in joints.items():
-        if jv.periodic_error != 0.0:
-            per_turn = 2.0 * math.pi / (spec.drives[name].gearbox.travel_per_rev or 1.0)
-            jv.te.append((jv.periodic_error, per_turn, 0.0))
+    for jv in joints.values():
         if not 0 < jv.efficiency <= 1:
             violations.append({"category": "model", "subject": jv.joint,
                                "message": f"efficiency {jv.efficiency:.3f} is outside (0, 1]"})

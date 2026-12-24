@@ -221,7 +221,7 @@ class _Drive:
         self.slides = jv.slides
         self.scale = SLIDES if jv.slides else TURNS
         self.rotor_smooth = MOTOR_SMOOTH / n if jv.slides else ROTOR_SMOOTH
-        self.distorts = bool(jv.te) or jv.lead_error != 0.0
+        self.distorts = bool(jv.te) or jv.lead_error != 0.0 or jv.periodic_error != 0.0
         self.j_rotor = self.motor.rotor_inertia * n * n
         self.k = jv.stiffness
         self.c = 2.0 * jv.damping_ratio * math.sqrt(self.k * self.j_rotor)
@@ -309,9 +309,7 @@ class _Drive:
         return math.ceil(self.mode_step / STEP_TARGET) if self.mode_step > STEP_LIMIT else 1
 
     def te(self, th_r: float) -> float:
-        """What the transmission adds to the ideal motion: transmission and lead error."""
-        wave = sum(a * math.sin(c * th_r + ph) for a, c, ph in self.jv.te)
-        return wave + self.jv.lead_error * th_r if self.slides else wave
+        return self.jv.distortion(th_r)
 
     def sense(self, angle: float) -> float:
         """Position as the encoder reports it (quantised when a resolution is given)."""
@@ -383,6 +381,10 @@ class Engine:
             d.qpos[self.nominal.jnt_qposadr[jid]] = value
         mujoco.mj_kinematics(self.nominal, d)
         return self._ee(d).copy()
+
+    def focus(self, task: _Task) -> str:
+        """The joint a task is about (the one it names, or the first that moves)."""
+        return self.driven[build_plan(task, self.driven).focus]
 
     def build_model(self, variant: Variant, payload_mass: float,
                     refine: int = 1) -> mujoco.MjModel:
