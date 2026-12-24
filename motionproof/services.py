@@ -330,7 +330,7 @@ def readiness(model: MechanicalModel) -> dict[str, Any]:
     else:
         try:
             _ = model.engine
-            add("dynamics", "ok", f"drives on {sorted(spec.drives)}; model compiles")
+            add("dynamics", "ok", f"drives on {', '.join(sorted(spec.drives))}; model compiles")
         except Exception as exc:
             add("dynamics", "error", str(exc))
         for status_, message in _chain_findings(model):

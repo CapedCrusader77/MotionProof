@@ -469,3 +469,14 @@ def test_an_impossible_inertia_in_mjcf(tmp_path: Path) -> None:
         'diaginertia="0.01 0.001 0.001"/></body></worldbody></mujoco>', encoding="utf-8")
     _, inv = services.import_to_directory(tmp_path / "a.xml", tmp_path / "m")
     assert any("evened its moments out" in w for w in inv["warnings"])
+
+
+def test_the_example_arm(tmp_path: Path) -> None:
+    """examples/robot_arm/arm.urdf, stretched out: the shoulder holds every part at its distance."""
+    source = Path(__file__).parents[2] / "examples" / "robot_arm" / "arm.urdf"
+    model, inv = services.import_to_directory(source, tmp_path / "m")
+    assert inv["warnings"] == [] and len(inv["dynamics"]["joints"]) == 6
+    straight = StaticHold(pose={"shoulder_pitch": 0.0}, duration=0.2)
+    row = requirements(model, straight, ["shoulder_pitch"])["joints"][0]
+    held = 4 * 0.18 + 2.2 * (0.4 + 0.14) + 0.8 * 0.75 + 0.6 * 0.815 + 0.2 * 0.86
+    assert row["load_hold"] == pytest.approx(G * held, rel=1e-9)

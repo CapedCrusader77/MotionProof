@@ -22,6 +22,8 @@
   paths, includes, missing or unreadable meshes, floating bases, impossible inertias. Of 16 robot files
   published with robosuite and gymnasium-robotics 2 loaded before and 16 do now, and 108 of 121 of
   PyBullet; the holding torques of 52 machines agree with a separate calculation within 0.5 %.
+* [Worked example](examples/robot_arm/results.md): a six-axis arm from a URDF file. Of its six gearboxes
+  only two have to be precise.
 * **Mimic joints and closed linkages** of a model file (its equality constraints) take part: the joints
   that nothing drives are placed where the linkage wants them, the drives carry their share of the load,
   and the coupling is as rigid as the links. Before, such a machine started torn apart, and MuJoCo's soft

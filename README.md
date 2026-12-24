@@ -11,7 +11,7 @@
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2f6f4f"></a>
   <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3b5b92">
   <img alt="MuJoCo 3.14" src="https://img.shields.io/badge/physics-MuJoCo%203.14-555">
-  <img alt="tests" src="https://img.shields.io/badge/tests-450%20%2B%2016%20e2e-2f6f4f">
+  <img alt="tests" src="https://img.shields.io/badge/tests-573%20%2B%2020%20e2e-2f6f4f">
   <img alt="benchmarks" src="https://img.shields.io/badge/benchmarks-13%2F14%20pass-2f6f4f">
 </p>
 
@@ -61,6 +61,16 @@ seat that is 0.1 mm off tilts the joint in the simulation, and shows when a shaf
 both diameters fit. Any virtual assembly exports as STEP. Joints can turn, or slide like a [linear axis](docs/linear-axes.md).
 [From STEP to motion](docs/step-to-motion.md), with a
 [worked example](examples/step_to_motion/results.md).
+
+## Your robot
+
+<p align="center"><img src="docs/images/robot-loads.png" alt="A six-axis arm imported from a URDF file, and a table of what one move asks of its six drives: peak and RMS load, speed, inertia, the share of the motor's torque and speed that takes, and the gear ratios with which the motor could do it" width="100%"></p>
+
+Drop the folder of a URDF or MJCF robot, as it was published. MotionProof shows what a move asks of
+every joint and how much of it the motors can give, and suggests drives to start with. Give the
+gearboxes backlash, and it tells you which of them have to be precise: in the
+[worked example](examples/robot_arm/results.md), two of six.
+[Import](docs/cad-import.md#robots-urdf-and-mjcf), [drive sizing](docs/drive-sizing.md).
 
 ## How it works
 
@@ -142,6 +152,7 @@ All of them: [engineering limitations](docs/engineering-limitations.md),
 | [Features](docs/features.md) | Everything the tool does, by area |
 | [From STEP to motion](docs/step-to-motion.md) | A moving model from a STEP assembly, and tolerances that change its real parts |
 | [Linear axes](docs/linear-axes.md) | Screws, belts and racks: lead error, nut play, warm screws, linear scales ([worked example](examples/linear_axis/results.md)) |
+| [Loads and drive sizing](docs/drive-sizing.md) | What a task asks of every joint, and whether motor and gear ratio can do it |
 | [Parts choice](docs/parts-choice.md) | Cheapest bearings and gearbox that still meet the motion target |
 | [Drive options](docs/dynamic-simulation.md#optional-drive-physics) | Steppers that lose steps, output encoders, friction, end stops, motor heating, frequency response ([worked example](examples/drive_options/results.md)) |
 | [Python SDK](docs/python-sdk.md) | The same experiment from Python |
