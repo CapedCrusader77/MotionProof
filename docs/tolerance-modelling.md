@@ -33,3 +33,27 @@ arcsec work too.
 
 A tolerance only affects results if it is bound to a fit, a gear stage or an effect; unbound
 tolerances are flagged.
+
+## Out to a spreadsheet and back
+
+*As a table* on the Tolerances screen saves all tolerances as CSV, one row each, and reads such a table
+back (`motionproof/tolerances/table.py`). On the command line:
+
+```bash
+motionproof tolerance export model.yaml -o tolerances.csv
+```
+
+```bash
+motionproof tolerance import model.yaml tolerances.csv --dry-run
+```
+
+* A row whose `id` exists changes that tolerance. An empty cell or a missing column leaves the value
+  alone, so a table with only `id, upper, lower` is enough to change limits. A new `id` adds a tolerance
+  and has to be complete. Nothing is ever deleted.
+* What is simulated is the distribution, not the limits. When a row has new limits and its distribution
+  was not edited, the distribution moves and stretches with the zone, and the preview says so. A tighter
+  tolerance would otherwise change nothing. Distributions that a table cannot hold (discrete values,
+  measured samples, log-normal) stay as they were, which is said too.
+* Every change is shown before it is written, and every problem is named by its line. While there is one,
+  nothing is written.
+* Decimal commas with semicolons between the cells are read, as spreadsheets of many countries write them.

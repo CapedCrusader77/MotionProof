@@ -8,11 +8,15 @@ uncertainty; the next *true* simulation is the population point whose sign is le
 
 The surrogate only chooses where to simulate. Every count of failures is split into
 ``simulated`` (true evaluations) and ``predicted`` (surrogate), and the reported failure
-fraction is labelled a surrogate-based estimate.
+fraction is labelled a surrogate-based estimate. It is the mean over the population of the
+probability that the scenario fails, ``Phi(-mean / spread)``, where the spread also holds what
+the inputs left out of the surrogate do. Counting the points whose mean lies beyond the limit
+instead is only right for a surrogate that explains everything: a poor one predicts values near
+the average for every scenario, and the count goes to zero however many real failures there are.
 
 The Gaussian process is a small NumPy implementation (squared-exponential kernel, one length
-scale per run chosen by marginal likelihood) because no machine-learning library is installed;
-it is tested against known functions.
+scale per run chosen by marginal likelihood, process variance estimated) because no
+machine-learning library is installed; it is tested against known functions.
 """
 
 from __future__ import annotations
@@ -24,22 +28,25 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 from scipy.linalg import cho_factor, cho_solve
-from scipy.stats import qmc
+from scipy.stats import norm, qmc
 
 Arr = NDArray[np.float64]
 LENGTH_SCALES = (0.1, 0.2, 0.35, 0.6, 1.0, 1.7, 3.0)
 
 
-NUGGETS = (1e-8, 1e-4, 1e-2, 0.05, 0.2)
+# variance of what the surrogate cannot explain, as a multiple of what it explains
+NUGGETS = (1e-8, 1e-4, 1e-2, 0.05, 0.2, 0.5, 1.0, 2.0, 5.0)
 MIN_Q2 = 0.5
 
 
 class GaussianProcess:
     """Zero-mean GP on standardised data, squared-exponential kernel.
 
-    Length scale and nugget are chosen together by marginal likelihood. The nugget absorbs
-    variation from inputs left out of the surrogate and solver noise; predictions are of the
-    latent function (the nugget is not added to the predictive variance).
+    Length scale and nugget are chosen together by marginal likelihood, with the process
+    variance that is most likely for each pair (its closed form is put into the likelihood).
+    The nugget absorbs variation from inputs left out of the surrogate and solver noise;
+    ``predict`` gives the latent function, ``failure_probability`` the scenario itself, for
+    which the nugget counts too.
     """
 
     def _k(self, a: Arr, b: Arr, length: float) -> Arr:
@@ -64,12 +71,13 @@ class GaussianProcess:
                 except np.linalg.LinAlgError:
                     continue
                 alpha = cho_solve(c, ys)
-                logml = -0.5 * float(ys @ alpha) - float(np.log(np.diag(c[0])).sum())
+                process = max(float(ys @ alpha) / n, 1e-300)
+                logml = -0.5 * n * float(np.log(process)) - float(np.log(np.diag(c[0])).sum())
                 if best is None or logml > best[0]:
-                    best = (logml, length, nugget, c, alpha)
+                    best = (logml, length, nugget, c, alpha, process)
         if best is None:
             raise ValueError("Gaussian-process fit failed (singular kernel matrix)")
-        _, self.length, self.nugget, self.chol, self.alpha = best
+        _, self.length, self.nugget, self.chol, self.alpha, self.process = best
         return self
 
     def predict(self, x: Arr) -> tuple[Arr, Arr]:
@@ -77,8 +85,13 @@ class GaussianProcess:
         ks = self._k(xs, self.x, self.length)
         mean = ks @ self.alpha
         v = cho_solve(self.chol, ks.T)
-        var = np.clip(1.0 - np.einsum("ij,ji->i", ks, v), 1e-12, None)
+        var = self.process * np.clip(1.0 - np.einsum("ij,ji->i", ks, v), 1e-12, None)
         return mean * self.y_std + self.y_mean, np.sqrt(var) * self.y_std
+
+    def failure_probability(self, mean: Arr, std: Arr) -> Arr:
+        """Probability that each scenario lies below zero, from what ``predict`` gave for it."""
+        left_out = self.process * self.nugget * self.y_std**2
+        return np.asarray(norm.cdf(-mean / np.sqrt(std**2 + left_out)), dtype=np.float64)
 
     def leave_one_out_q2(self, y: Arr) -> float:
         """Predictive coefficient of determination from closed-form leave-one-out residuals."""
@@ -157,7 +170,8 @@ def run_adaptive(
         mean, std = gp.predict(pool[:, cols])
         q2 = gp.leave_one_out_q2(y)
         u = np.abs(mean) / std
-        pf = float(np.mean(mean < 0))
+        failing = gp.failure_probability(mean, std)
+        pf = float(np.mean(failing))
         estimates.append(pf)
         uncertain = int(np.sum(u < u_target))
         history.append({"simulations": len(y), "predicted_failure_fraction": pf,
@@ -194,6 +208,7 @@ def run_adaptive(
         y = np.append(y, limit_state(pool[pick]))
         kind.append("adaptive")
         pool = np.delete(pool, pick, axis=0)
+    beyond = int(np.sum(mean < 0))
     warnings = []
     if q2 < 0.5:
         warnings.append(f"surrogate leave-one-out Q2 = {q2:.2f}: the surrogate predicts the "
@@ -209,8 +224,8 @@ def run_adaptive(
                         "adaptive": int(len(y) - initial),
                         "failures_simulated": int(np.sum(y < 0))},
         "surrogate": {"kind": "prediction, not simulation", "population": int(len(pool)),
-                      "predicted_failure_fraction": float(np.mean(mean < 0)),
-                      "predicted_failures": int(np.sum(mean < 0)),
+                      "predicted_failure_fraction": pf,
+                      "predicted_failures": beyond,
                       "uncertain_points": int(np.sum(np.abs(mean) / std < u_target)),
                       "length_scale": float(gp.length), "nugget": float(gp.nugget),
                       "leave_one_out_q2": q2},

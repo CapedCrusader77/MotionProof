@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { adv, type AnyJson } from "../lib/api";
+import { adv, api, type AnyJson } from "../lib/api";
 import type { Job } from "../lib/types";
 import { useApp } from "../stores/app";
 import { isActive, useJob } from "./useAsync";
@@ -31,5 +31,6 @@ export function useArtifactJob<R = AnyJson>(part: string, onLoaded?: (r: R, id: 
     adv.artifact<R>(id, part).then((r) => { setResult(r); setArtifactId(id); },
       (e: Error) => notify("error", e.message));
   }, [part, notify]);
-  return { start, job, busy: isActive(job), result, artifactId, load, setResult };
+  const cancel = useCallback(() => { if (jobId) void api.cancelJob(jobId); }, [jobId]);
+  return { start, cancel, job, busy: isActive(job), result, artifactId, load, setResult };
 }

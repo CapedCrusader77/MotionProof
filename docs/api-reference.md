@@ -15,16 +15,17 @@ account works in its own workspace and sees only its own jobs.
 | Projects | `POST /projects`, `GET /projects`, `GET /projects/{id}`, `DELETE /projects/{id}?confirm={id}` |
 | Models | `POST /models/import` (multipart), `POST /models/reference`, `GET /models`, `GET /models/{id}`, `PUT /models/{id}/spec`, `POST /models/{id}/validate`, `GET /models/{id}/components`, `GET /models/{id}/meshes/{component}`, `POST /models/{id}/pose`, `GET /models/{id}/shaft-bore-pairs`, `POST /models/{id}/mechanism`, `GET /models/{id}/as-made/{key}/{file}`, `GET /reference/hinge.step`, `GET /reference/arm.urdf` |
 | Features | `GET`/`POST /models/{id}/features`, `DELETE /models/{id}/features/{feature}`, `GET /models/{id}/feature-suggestions` |
-| Tolerances | `GET`/`POST /tolerances?model_id=`, `PUT`/`DELETE /tolerances/{id}?model_id=`, `POST /tolerances/joints?model_id=` (the same tolerance for the drives of several joints) |
+| Tolerances | `GET`/`POST /tolerances?model_id=`, `GET`/`POST /tolerances/table?model_id=` (all of them as CSV, and reading such a table back: `{text, apply}`; without `apply` it only says what would change), `PUT`/`DELETE /tolerances/{id}?model_id=`, `POST /tolerances/joints?model_id=` (the same tolerance for the drives of several joints) |
 | Assemblies | `POST /assemblies/generate-variants`, `POST /assemblies/validate`, `POST /assemblies/as-made` (the changed solids of one variant of a STEP import: `values`, `magnify`, `step`) |
-| Mechanics | `POST /mechanics/configure`, `POST /tasks` (one synchronous run; optional `drives` runs other drive trains without saving them, a what-if), `POST /tasks/loads` (same body: what the task asks of every joint), `POST /mechanics/suggest` (drives to start with; nothing is saved) |
-| Experiments | `POST /experiments`, `GET /experiments`, `GET /experiments/{id}`, `POST .../run`, `GET .../progress`, `POST .../cancel`, `GET .../results`, `GET .../analysis?metric=`, `POST .../replay`, `POST .../optimise`, `GET .../analyses/{name}` |
+| Mechanics | `POST /mechanics/configure`, `POST /tasks` (one synchronous run; optional `drives` runs other drive trains without saving them, a what-if), `POST /tasks/loads` (same body: what the task asks of every joint), `POST /tasks/budget` (same body, as a job: the result without each mechanism, [error budget](error-budget.md)), `POST /mechanics/suggest` (drives to start with; nothing is saved) |
+| Experiments | `POST /experiments`, `GET /experiments`, `GET /experiments/{id}`, `POST .../run`, `GET .../progress`, `POST .../cancel`, `GET .../results`, `GET .../analysis?metric=`, `GET .../population?metric=&values=` (results and dimensions of all assemblies as columns), `POST .../gates` (the pass rate behind inspection gates), `GET .../gates/suggest`, `GET .../versus/{before}` (this experiment against an earlier one), `POST .../replay`, `POST .../optimise`, `GET .../analyses/{name}` |
 | Calibration | `POST /measurements/import`, `GET /measurements?project_id=`, `POST /calibration`, `GET /calibration/{model_id}` |
-| Reports | `GET /reports/{experiment_id}?format=json|markdown|csv|pdf` |
+| Reports | `GET /reports/{experiment_id}?format=json|markdown|csv|pdf`, `GET /reports/{experiment_id}/sheets` (key and number of the sheets), `GET /reports/{experiment_id}/sheets/{key}/{number}` (one sheet as PNG) |
 | Optional AI | `POST /ai/explain` |
 
 `POST .../optimise` takes `kind`: `worst_case`, `minimise`, `allocation`, `sobol`,
-`one_at_a_time`, `comparison` or `procurement` (parts choice: `procurement` holds the options
-configuration of [parts choice](parts-choice.md), `batches` maps `"slot/option"` to batch CSV
-text). Long work runs as a background job on one worker; poll
+`one_at_a_time`, `comparison`, `budget` (every mechanism taken out in turn), `gates` (fresh
+assemblies made of accepted parts: `gates` is a list of `{tolerance, low, high}`) or `procurement`
+(parts choice: `procurement` holds the options configuration of [parts choice](parts-choice.md),
+`batches` maps `"slot/option"` to batch CSV text). Long work runs as a background job on one worker; poll
 `/jobs/{id}` or the experiment's `/progress`.

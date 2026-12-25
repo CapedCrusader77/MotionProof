@@ -2,6 +2,55 @@
 
 ## Unreleased
 
+* **The web app is redesigned.** It now looks and works like a set of engineering drawings. Six stages of
+  work run across the top, each with the figure that says where the study stands. The headline of a
+  screen is its finding ("Without backlash the direction error would be 0.03 mm instead of 1.93 mm"),
+  not its name. Values are set on grey at the side, results are read on white, limits are drawn as lines
+  that are hatched on the side that is not allowed. Blue conforms, red does not. Names are written out
+  ("stage 2 backlash, planet to ring" instead of `s2_backlash_pr`). Every text was measured for contrast
+  in both themes.
+* **Error budget by mechanism** ([docs](docs/error-budget.md)). Which physics makes the error: backlash,
+  windup, friction, the position of the axis, the transmission or the zero point. Each is taken out in
+  turn, for one machine or for the assemblies of an experiment. New screen, a tab under Sensitivity,
+  `motionproof model budget` and `motionproof experiment budget`. One machine is run at five paces and
+  the range is shown, because where gravity does not hold the gears on one side a single run is chance.
+* **Inspection gates** ([docs](docs/inspection-gates.md)). What the pass rate would be if a dimension
+  were inspected and only a narrower band accepted, from the assemblies that are already simulated, with
+  the share of parts that are sorted out. It finds the gate that helps most and checks it with fresh
+  assemblies. New screen and `motionproof experiment gates`.
+* **Before and after** ([docs](docs/comparing-experiments.md)). One experiment against another: which
+  passes more, how sure that is, and what was changed between them. With the same seed every assembly is
+  compared with itself. New screen and `motionproof experiment versus`.
+* **Tolerances from a spreadsheet** ([docs](docs/tolerance-modelling.md#out-to-a-spreadsheet-and-back)).
+  All tolerances can be saved as a table, edited and read back. Every change is shown before it is
+  written, problems are named by line, and a distribution follows its limits. On the Tolerances screen and
+  as `motionproof tolerance export` and `import`.
+* **An assembly in motion next to the nominal one.** Robustness replays a stored assembly in 3D with its
+  deviation from the nominal machine drawn larger, in step with the charts of the run.
+* **The PDF report is typeset.** It used to be the Markdown text line by line: tables showed their pipes
+  and long lines were cut at the edge of the page. Now it is a set of A4 sheets with the finding first,
+  histograms against their limits, what moves the result, every analysis that was run, all inputs with
+  how well they are known, and a title block on every sheet. The Reports screen shows the sheets before
+  they are saved.
+* **The report draws the machine.** A line drawing from the side and from above, made from the CAD parts
+  with hidden lines removed, shows the joint axes and the point whose error is reported.
+* **Easier with a keyboard and a screen reader.** Content and tables can be scrolled from the keyboard,
+  files are chosen with a real button, and columns without a heading have a name.
+* **Fixed: adaptive experiments promised too few failures.** The share of failures was counted from the
+  surrogate's best guess at each point, which is too smooth: 0.2 % for a true 6.7 % in the test. It now
+  weighs how sure the surrogate is of every point (5.7 % in the same test) and says how much of the
+  answer is still open.
+* **Fixed: scans of round parts did not align.** A shaft can be turned about its axis without any change
+  in the points, and the alignment wandered along that direction until it ran out of steps. Directions
+  that the points cannot fix are now found, left alone and named.
+* **Fixed: runs that came loose near the limit of the time step.** Under a heavy held load the solution
+  could gain energy half-way, and the run was rejected. It is now done again with a step five times
+  finer, and says so. Runs that did not come loose are bit-identical.
+* The only project of a workspace opens by itself, and a running experiment is followed on the Projects
+  screen. After the first start the app used to look empty.
+* Parts are read from a cache in the 3D views, so that a model opens at once the second time.
+* The homepage and the sign-in page show the numbers of the run in the README instead of numbers of
+  their own.
 * **Security: update servers that several people use.** An uploaded robot file can no longer refer to
   files outside the upload. A file can be included once, as in MuJoCo, and the server goes on answering
   while it imports.

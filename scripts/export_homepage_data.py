@@ -1,11 +1,12 @@
-"""Export real MotionProof results for the public homepage. Nothing here is invented.
+"""Export real MotionProof geometry for the Blender pipeline of the homepage. Nothing here is
+invented. (The run that the homepage shows comes from export_homepage_run.py.)
 
 Reads the reference design (examples/nema17_planetary_joint) and one finished experiment
 (workspace, EXP_001), selects three real scenarios, regenerates their geometry with the
 engine (CadQuery, same call as the application) and writes:
 
-  frontend/public/assets/motionproof/data.json
-  assets/blender/homepage/build/variants/<id>/meshes/*.stl   (input for the Blender pipeline)
+  assets/blender/homepage/build/data.json
+  assets/blender/homepage/build/variants/<id>/meshes/*.stl
 
     uv run python scripts/export_homepage_data.py
 """
@@ -27,8 +28,8 @@ from motionproof.sensitivity.analysis import analyse
 
 EXP = ROOT / "workspace/projects/PRJ_001/experiments/EXP_001"
 MODEL = ROOT / "examples/nema17_planetary_joint"
-OUT = ROOT / "frontend/public/assets/motionproof"
 BUILD = ROOT / "assets/blender/homepage/build"
+OUT = BUILD
 
 rows = [json.loads(l) for l in (EXP / "results.jsonl").read_text().splitlines() if l.strip()]
 manifest = json.loads((EXP / "manifest.json").read_text())

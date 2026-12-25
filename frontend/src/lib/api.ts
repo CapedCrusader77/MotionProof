@@ -116,6 +116,8 @@ export const api = {
   configureMechanics: (body: { model_id: string } & Record<string, unknown>) =>
     request<T.ModelDetail>("/mechanics/configure", json("POST", body)),
 
+  toleranceTableUrl: (modelId: string) => `${BASE}/tolerances/table${qs({ model_id: modelId })}`,
+  toleranceTable: (modelId: string, text: string, apply: boolean) => request<T.TablePlan>(`/tolerances/table${qs({ model_id: modelId })}`, json("POST", { text, apply })),
   tolerances: (modelId: string) => request<T.ToleranceList>(`/tolerances${qs({ model_id: modelId })}`),
   createTolerance: (modelId: string, t: T.Tolerance) => request<T.ToleranceList>(`/tolerances${qs({ model_id: modelId })}`, json("POST", t)),
   /** The same tolerance on a drive parameter of several joints, with its effects: all of them or none. */
@@ -131,9 +133,11 @@ export const api = {
   variantDetail: (modelId: string, values: T.Dict) =>
     request<T.VariantDetail>("/assemblies/validate", json("POST", { model_id: modelId, values })),
   /** One task on one variant. ``drives`` runs other drive trains without saving them (what-if). */
-  runTask: (modelId: string, task: T.Task, values: T.Dict = {}, drives?: Record<string, T.Drive>) =>
-    request<T.SimResult>("/tasks", json("POST", { model_id: modelId, task, values, ...(drives ? { drives } : {}) })),
+  runTask: (modelId: string, task: T.Task, values: T.Dict = {}, drives?: Record<string, T.Drive>, motion = false) =>
+    request<T.SimResult>("/tasks", json("POST", { model_id: modelId, task, values, ...(drives ? { drives } : {}), ...(motion ? { motion } : {}) })),
 
+  /** A job whose result is the error budget itself. */
+  budget: (modelId: string, task: T.Task, values: T.Dict = {}) => request<T.Job>("/tasks/budget", json("POST", { model_id: modelId, task, values })),
   taskLoads: (modelId: string, task: T.Task, drives?: Record<string, T.Drive>) =>
     request<{ joints: T.JointLoad[]; payload_mass: number; assumptions: string[] }>("/tasks/loads", json("POST", { model_id: modelId, task, ...(drives ? { drives } : {}) })),
   suggestDrives: (modelId: string, joints: string[]) =>
@@ -149,9 +153,14 @@ export const api = {
   results: (id: string, status = "all", category?: string, limit = 200) =>
     request<{ total: number; results: T.Scenario[] }>(`/experiments/${id}/results${qs({ status, category, limit })}`),
   analysis: (id: string, metric?: string) => request<T.Analysis>(`/experiments/${id}/analysis${qs({ metric })}`),
-  replay: (id: string, scenario: string) =>
-    request<{ reproduced: boolean; differences: T.Dict<unknown>; stored: T.Scenario; replayed: T.Scenario; model_fingerprint_matches: boolean }>(
-      `/experiments/${id}/replay`, json("POST", { scenario })),
+  /** One stored assembly simulated again: its traces, its dimensions and, if asked, where every body is along the run. */
+  replay: (id: string, scenario: string, motion = false) =>
+    request<T.Replay>(`/experiments/${id}/replay`, json("POST", { scenario, motion })),
+  /** Every assembly of an experiment as columns; `values` adds its dimensions. */
+  versus: (id: string, before: string) => request<T.Versus>(`/experiments/${id}/versus/${before}`),
+  population: (id: string, values = false) => request<T.PopulationColumns>(`/experiments/${id}/population${values ? "?values=true" : ""}`),
+  gates: (id: string, gates: T.Gate[]) => request<T.GateResult>(`/experiments/${id}/gates`, json("POST", { gates })),
+  suggestGates: (id: string, accept: number) => request<T.GateSuggestions>(`/experiments/${id}/gates/suggest?accept=${accept}`),
   optimise: (id: string, body: Record<string, unknown>) => request<T.Job>(`/experiments/${id}/optimise`, json("POST", body)),
   analysisFile: <R,>(id: string, name: string) => request<T.AnalysisFile<R>>(`/experiments/${id}/analyses/${name}`),
 
@@ -166,6 +175,8 @@ export const api = {
   calibration: (modelId: string) => request<T.AnalysisFile<T.CalibrationResult>>(`/calibration/${modelId}`),
 
   report: (id: string) => request<T.Report>(`/reports/${id}`),
+  reportSheets: (id: string) => request<{ key: string; sheets: number }>(`/reports/${id}/sheets`),
+  reportSheet: (id: string, key: string, n: number) => `${BASE}/reports/${id}/sheets/${key}/${n}`,
   reportUrl: (id: string, format: "json" | "markdown" | "csv" | "pdf") => `${BASE}/reports/${id}?format=${format}`,
   explain: (experimentId: string, question: string) =>
     request<{ available: boolean; reason?: string; answer?: string; model?: string; disclaimer?: string }>(

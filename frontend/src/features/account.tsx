@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, auth, type User } from "../lib/api";
 import { useAsync } from "../hooks/useAsync";
 import { useApp } from "../stores/app";
-import { Alert, Load } from "../components/ui";
+import { Alert, Load, Screen } from "../components/ui";
 
 const MIN = 8;
 
@@ -100,7 +100,7 @@ function Accounts({ me }: { me: User }) {
     <AddAccount onAdded={list.reload} />
     <Load state={list}>{(users) => (
       <table className="grid">
-        <thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Created</th><th /></tr></thead>
+        <thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Created</th><th><span className="sr-only">Details</span></th></tr></thead>
         <tbody>{users.map((u) => (
           <tr key={u.id}>
             <td>{u.email}</td><td>{u.name}</td><td>{u.admin ? "Administrator" : "Member"}</td>
@@ -117,7 +117,7 @@ function Accounts({ me }: { me: User }) {
 
 const SECTIONS = [
   ["account", "Account"], ["security", "Security"], ["appearance", "Appearance"], ["workspace", "Workspace"],
-  ["system", "System"], ["admin", "Administration"], ["danger", "Danger zone"],
+  ["system", "System"], ["admin", "Accounts"], ["danger", "Delete account"],
 ] as const;
 
 function Row(props: { label: string; hint?: string; children: React.ReactNode }) {
@@ -153,9 +153,12 @@ function NameEditor({ name, onSaved }: { name: string; onSaved: () => void }) {
 export function SettingsPage() {
   const s = useApp();
   const acct = useAsync(() => auth.account(), []);
+  const user = acct.data;
   const sys = useAsync(() => api.health(), []);
   const projects = useAsync(() => api.projects(), []);
+  const local = !!useAsync(() => auth.config(), []).data?.local;  // no sign-in: nothing about passwords and accounts
   const [active, setActive] = useState("account");
+  const sections = SECTIONS.filter(([id]) => (id !== "admin" || user?.admin) && !(local && ["security", "admin", "danger"].includes(id)));
   const count = (k: "models" | "experiments") => (projects.data ?? []).reduce((n, p) => n + (typeof p[k] === "number" ? (p[k] as number) : Array.isArray(p[k]) ? (p[k] as unknown[]).length : 0), 0);
 
   useEffect(() => {
@@ -166,7 +169,6 @@ export function SettingsPage() {
     return () => io.disconnect();
   }, [acct.data]);
 
-  const user = acct.data;
   const jump = (id: string) => document.getElementById(`st-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   async function endOthers() {
@@ -175,51 +177,36 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="page st">
-      <div className="page-head"><h1>Settings</h1>{user && <span className="sub">{user.email}</span>}</div>
-      <div className="st-layout">
-        <nav className="st-index" aria-label="Settings sections">
-          {SECTIONS.filter(([id]) => id !== "admin" || user?.admin).map(([id, label], n) => (
-            <button key={id} className={active === id ? "on" : ""} onClick={() => jump(id)} aria-current={active === id}>
-              <i>{String(n + 1).padStart(2, "0")}</i>{label}</button>))}
-        </nav>
-        <div className="st-body">
+    <Screen title="Settings" about={local ? "This server runs on your own computer and asks nobody to sign in." : user ? `Signed in as ${user.email}` : undefined} leftLabel="Sections" leftWidth={220} leftFlush
+      left={<nav className="list" style={{ paddingTop: 10 }} aria-label="Settings sections">{sections.map(([id, label]) => (
+        <button key={id} className={`list-item ${active === id ? "selected" : ""}`} onClick={() => jump(id)} aria-current={active === id}><span className="name">{label}</span></button>))}</nav>}>
+      <div className="st-body">
           <Section id="account" title="Account">
             {!user ? <p className="muted small">Loading…</p> : <>
-              <Row label="Email"><span className="mono">{user.email}</span></Row>
+              {!local && <Row label="Email"><span className="mono">{user.email}</span></Row>}
               <Row label="Name" hint="Shown in the top bar and in the account list."><NameEditor name={user.name} onSaved={acct.reload} /></Row>
-              <Row label="Role"><span>{user.admin ? "Administrator" : "Member"}</span></Row>
+              {!local && <Row label="Role"><span>{user.admin ? "Administrator" : "Member"}</span></Row>}
             </>}
           </Section>
 
-          <Section id="security" title="Security">
+          {!local && <Section id="security" title="Security">
             <Row label="Password" hint="Changing it signs out your other sessions."><ChangePassword /></Row>
             <Row label="Sessions" hint="Each browser that is signed in. Sessions last 14 days.">
               <div className="st-inline"><span>{user ? `${user.sessions} active` : "…"}</span>
                 <button className="btn" onClick={endOthers} disabled={!user || user.sessions < 2}>Sign out other sessions</button></div>
             </Row>
-          </Section>
+          </Section>}
 
           <Section id="appearance" title="Appearance">
-            <Row label="Theme" hint="The sign-in page is always dark.">
-              <div className="st-seg" role="radiogroup" aria-label="Theme">
-                {(["dark", "light"] as const).map((t) => <button key={t} role="radio" aria-checked={s.theme === t} className={s.theme === t ? "on" : ""} onClick={() => s.theme !== t && s.toggleTheme()}>{t === "dark" ? "Dark" : "Light"}</button>)}
-              </div>
-            </Row>
-            <Row label="Navigation" hint="Collapse the side navigation to icons.">
-              <div className="st-seg" role="radiogroup" aria-label="Navigation width">
-                {([false, true] as const).map((c) => <button key={String(c)} role="radio" aria-checked={s.navCollapsed === c} className={s.navCollapsed === c ? "on" : ""} onClick={() => s.navCollapsed !== c && s.toggleNav()}>{c ? "Icons" : "Full"}</button>)}
+            <Row label="Theme" hint="Figures are always saved in light colours.">
+              <div className="seg" role="radiogroup" aria-label="Theme">
+                {(["light", "dark", "system"] as const).map((t) => { const on = t === "system" ? !s.themeChosen : s.themeChosen && s.theme === t; return <button key={t} role="radio" aria-checked={on} className={on ? "on" : ""} onClick={() => s.setTheme(t)}>{{ light: "Light", dark: "Dark", system: "As the computer" }[t]}</button>; })}
               </div>
             </Row>
           </Section>
 
           <Section id="workspace" title="Workspace">
-            <div className="st-stats">
-              <div><b>{projects.data ? projects.data.length : "…"}</b><span>projects</span></div>
-              <div><b>{projects.data ? count("models") : "…"}</b><span>models</span></div>
-              <div><b>{projects.data ? count("experiments") : "…"}</b><span>experiments</span></div>
-              <div><b>{sys.data ? sys.data.active_jobs : "…"}</b><span>jobs running</span></div>
-            </div>
+            <Row label="Contents"><span>{projects.data ? [[projects.data.length, "project"], [count("models"), "model"], [count("experiments"), "experiment"]].map(([n, w]) => `${n} ${w}${n === 1 ? "" : "s"}`).join(", ") : "…"}{sys.data && sys.data.active_jobs > 0 ? `, ${sys.data.active_jobs} running now` : ""}</span></Row>
             <Row label="Folder" hint="Only your account can see this workspace."><span className="mono st-path">{sys.data?.workspace ?? "…"}</span></Row>
           </Section>
 
@@ -235,13 +222,11 @@ export function SettingsPage() {
             <Row label="Scope of results"><span className="muted">Model predictions conditional on the supplied geometry, tolerances and drive-train values. Not a certification of strength, fatigue life, thermal behaviour or real-world reliability.</span></Row>
           </Section>
 
-          {user?.admin && <Section id="admin" title="Administration"><Accounts me={user} /></Section>}
+          {user?.admin && !local && <Section id="admin" title="Accounts"><Accounts me={user} /></Section>}
 
-          <Section id="danger" title="Danger zone" tone="danger">
-            {user && <Row label="Delete account" hint="Your projects stay on disk, but no account can open them."><DeleteAccount user={user} /></Row>}
-          </Section>
-        </div>
+          {user && !local && <Section id="danger" title="Delete account" tone="danger">
+            <Row label="This account" hint="Your projects stay on disk, but no account can open them."><DeleteAccount user={user} /></Row></Section>}
       </div>
-    </div>
+    </Screen>
   );
 }

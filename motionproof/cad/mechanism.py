@@ -381,8 +381,9 @@ def build(model: MechanicalModel, features: list[Feature], mechanism: Mechanism,
     assumed = sorted({mechanism.materials[c].confidence.value for c in masses}
                      - {"specified", "measured"})
     assumptions.append(
-        f"Mechanism: moving mass {total:.4g} kg from the volumes of {len(masses)} solids and the "
-        "stated densities" + (f" ({', '.join(assumed)})" if assumed else "")
+        f"Mechanism: moving mass {total:.4g} kg from the volume of {len(masses)} "
+        f"{'solid' if len(masses) == 1 else 'solids'} and the stated densities"
+        + (f" ({', '.join(assumed)})" if assumed else "")
         + "; every part not listed as moving is fixed.")
 
     owner = {c: b.id for b in bodies for c in b.components}

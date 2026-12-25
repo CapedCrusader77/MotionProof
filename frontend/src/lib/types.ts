@@ -191,6 +191,7 @@ export type Task =
 export type Trace = Dict<number[]>;
 export interface SimResult {
   valid: boolean; metrics: Dict; message: string; trace: Trace; fidelity?: string;
+  motion?: Motion;
   /** driven joints (revolute | prismatic) and the one the trace shows first */
   joints?: Dict<string>; focus?: string;
   measurements: { label: string; time: number; ee_error: number; angle_error: Dict }[];
@@ -245,7 +246,54 @@ export interface Scenario {
   id: string; index: number; replicate: number; valid: boolean; passed: boolean; message: string;
   values: Dict; operating: Dict; metrics: Dict; failures: Failure[]; out_of_spec: string[];
   constraints: Dict<{ value: number; passed: boolean; margin: number }>;
-  trace?: Trace; trace_joints?: Dict<string>; trace_focus?: string; variant?: Variant;
+  trace?: Trace; trace_joints?: Dict<string>; trace_focus?: string; variant?: Variant; motion?: Motion;
+}
+/** Where every body is along a run: of the nominal machine on the command, and of the assembly. */
+export interface Motion { t: number[]; nominal: MotionTrack; actual: MotionTrack }
+export interface MotionTrack { bodies: Dict<{ pos: number[][]; quat: number[][] }>; tool: number[][] }
+export interface Replay {
+  scenario: string; reproduced: boolean; differences: Dict<unknown>; model_fingerprint_matches: boolean;
+  stored: Scenario; replayed: Scenario; deviations: Deviation[];
+}
+export interface PopulationColumns {
+  ids: string[]; valid: boolean[]; passed: boolean[]; assembles: boolean[]; categories: string[][]; constraints: Constraint[];
+  metrics: Dict<(number | null)[]>; values?: Dict<(number | null)[]>; independent: boolean; sampling: string; total: number;
+}
+interface Share { passed: number; n: number; pass_fraction: number | null; interval: [number, number] | null }
+/** A pass rate before and after, and how sure the change is; the counts only when both have the same assemblies. */
+export interface VersusPart { before: Share; after: Share; difference: number | null; interval: [number, number] | null; now_pass?: number; now_fail?: number; p_value?: number }
+export interface SetupChange { kind: string; name: string; field: string; before: unknown; after: unknown }
+interface VersusSide { id: string; name: string; created: string; scenarios: number; model: string; seed: number }
+export interface Versus {
+  before: VersusSide; after: VersusSide; paired: boolean; pairs: number; confidence: number; all: VersusPart; requirements: (Constraint & VersusPart)[];
+  metrics: Dict<{ median: number; p05: number; p95: number }[]>; changes: SetupChange[]; notes: string[]; method: string;
+}
+export interface TableRow { line: number; id: string; status: "new" | "changed" | "same"; changes: { field: string; before: unknown; after: unknown }[]; notes: string[] }
+/** What reading a table of tolerances back would do. */
+export interface TablePlan { rows: TableRow[]; errors: { line: number; id: string; message: string }[]; ignored_columns: string[]; untouched: string[]; applied: boolean }
+export interface Gate { tolerance: string; low: number | null; high: number | null }
+export interface GateResult {
+  gates: (Gate & { accepted: number; unit: string })[]; scenarios: number; of: number; passed: number; pass_fraction: number | null;
+  interval: [number, number] | null; without: { scenarios: number; passed: number; pass_fraction: number; interval: [number, number] };
+  confidence: number; notes: string[]; method: string;
+}
+export interface GateSuggestions {
+  accept: number; without: number; judged_on: number; method: string; confidence: number;
+  gates: (Gate & { unit: string; accepted: number; scenarios: number; passed: number; pass_fraction: number; interval: [number, number]; gain: number })[];
+}
+export interface GateCheck { status: string; gates: Gate[]; scenarios: number; passed: number; invalid: number; pass_fraction: number | null; interval: [number, number] | null; seed: number; notes: string[]; method: string }
+/** What the error of a task is made of: the results without each mechanism, and with each alone. */
+export interface BudgetRow { key: string; title: string; cure: string; joints: Dict<{ name: string; value: number; unit: string }[]>; without: Dict | null; alone: Dict | null; range: BudgetRange }
+/** The smallest and the greatest result over all paces of the move. */
+export interface BudgetRange { without: Dict<[number, number]> | null; alone: Dict<[number, number]> | null }
+export interface Budget {
+  status: string; metrics?: Dict; ideal?: Dict | null; range?: { metrics: Dict<[number, number]> | null; ideal: Dict<[number, number]> | null }; /** how many paces */ runs?: number;
+  mechanisms?: BudgetRow[]; joints?: { joint: string; without: Dict | null; alone: Dict | null; range: BudgetRange }[]; notes: string[]; note?: string; values?: Dict; task?: Task;
+}
+/** How many assemblies of an experiment would pass without each mechanism. */
+export interface PopulationBudget {
+  status: string; scenarios: number; passed: number; pass_fraction: number | null; interval: [number, number] | null; note: string;
+  mechanisms: { key: string; title: string; cure: string; scenarios: number; passed: number; pass_fraction: number | null; interval: [number, number] | null; fixed: number; broken: number; p_value: number; invalid: number }[];
 }
 export interface Hist { x: number[]; count: number[]; width?: number }
 export interface RankRow { parameter: string; rho: number; interval: [number, number]; p_value: number; direction: string; note?: string }

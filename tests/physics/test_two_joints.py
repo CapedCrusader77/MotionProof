@@ -17,6 +17,7 @@ from motionproof.calibration.fit import CalibrationConfig, CalibrationError, _si
 from motionproof.fidelity.static import static_pose
 from motionproof.hardware.device import HardwareTest, SimulatedDevice
 from motionproof.model import MechanicalModel
+from motionproof.simulation import engine
 from motionproof.simulation.engine import Engine
 from motionproof.simulation.tasks import (
     FrequencyResponse,
@@ -186,19 +187,30 @@ def test_the_time_step_follows_the_whole_path(tmp_path: Path) -> None:
 def test_a_solution_that_gains_energy_is_not_valid(tmp_path: Path,
                                                    monkeypatch: pytest.MonkeyPatch) -> None:
     """Without the check of the coupled modes these runs come loose; MuJoCo notices some of them
-    itself, the energy balance the others."""
-    monkeypatch.setattr(Engine, "_couple", lambda *_: None)
+    itself, the energy balance the others. Done again with a finer step, they give what the engine
+    gives with the check, or stay invalid: never something else."""
     move = PointToPoint(start={"j1": -0.3, "j2": 0.4}, target={"j1": 0.9, "j2": -0.8}, duration=0.6,
                         settle=0.3, payload_mass=0.3)
-    said = []
+    models = []
     for stiffness, bandwidth, damping, friction in ((1e3, 80.0, 0.3, 1.5), (5e3, 20.0, 0.05, 5.0),
                                                     (5e3, 150.0, 0.05, 0.0)):
         d = _drive(stiffness=stiffness, damping_ratio=damping) | {
             "friction": friction, "controller": {"bandwidth": bandwidth}}
-        r = _arm(tmp_path, d, d).simulate(move)
-        assert not r.valid
-        said.append(r.message)
-    assert any("gained energy that no motor supplied" in s for s in said)
+        models.append(_arm(tmp_path, d, d))
+    right = [m.simulate(move) for m in models]
+    assert all(r.valid for r in right)
+    monkeypatch.setattr(Engine, "_couple", lambda *_: None)
+    again = [m.simulate(move) for m in models]
+    assert any(r.valid for r in again)
+    for r, want in zip(again, right, strict=True):
+        if r.valid:
+            assert "came loose" in r.message
+            for name in ("ee_error_final", "ee_error_max", "torque_utilisation_peak"):
+                assert r.metrics[name] == pytest.approx(want.metrics[name], rel=0.03), name
+    monkeypatch.setattr(engine, "SECOND_TRY", 1)  # the same step again: nothing is repaired
+    said = [m.simulate(move) for m in models]
+    assert not any(r.valid for r in said)
+    assert any("gained energy that no motor supplied" in r.message for r in said)
 
 
 def test_the_direction_of_the_tool(tmp_path: Path) -> None:

@@ -63,6 +63,40 @@ def test_shaft_diameter_deviation_is_recovered_and_used_downstream(shaft: R.Nomi
     assert any(v["subject"] == "shaft_in_bearing" for v in variant.violations)
 
 
+def test_a_round_part_aligns_without_a_datum_for_its_free_turn(shaft: R.Nominal) -> None:
+    """A shaft may turn about its axis without any effect on the fit. The noise of the scan keeps
+    turning it a little in every round; that is no reason to refuse the alignment. The report
+    names the open direction, and the diameter comes out as with the turn held."""
+    pts = S.cylinder_scan(8.024, LENGTH, 20_000, noise=0.004, seed=11)
+    moved, _ = S.rigid(pts, (0.1, 1.0, 0.1), 0.01, (0.05, -0.03, 0.02))
+    free = R.icp(moved, shaft, init=R.coarse_align(moved, shaft), accept_rms=0.05)
+    assert free.converged and free.valid_for_inspection, free.diagnostics
+    assert free.iterations < 40
+    said = [d for d in free.diagnostics if "turned about" in d]
+    assert len(said) == 1 and "(0.00, 0.00, 1.00)" in said[0]
+    aligned = free.apply(moved)
+    mask = I.select_near_cylinder(aligned, np.zeros(3), np.array([0, 0, 1.0]), NOMINAL_D / 2,
+                                  band=0.2, start=1.0, length=LENGTH - 2.0)
+    assert I.fit_cylinder(aligned[mask], np.array([0, 0, 1.0])).diameter == pytest.approx(
+        8.024, abs=0.002)
+
+
+def test_open_motions_of_a_scan_are_named() -> None:
+    rng = np.random.default_rng(0)
+    flat = np.column_stack([rng.uniform(-5, 5, (4000, 2)), np.zeros(4000)])
+    up = np.tile([0.0, 0.0, 1.0], (4000, 1))
+    said = R.undetermined(flat, up)  # a plane: two shifts within it and the turn about its normal
+    assert len(said) == 3
+    assert sum("turned about (0.00, 0.00, 1.00)" in d for d in said) == 1
+    assert sum("lies along" in d for d in said) == 2
+    ball = rng.normal(size=(4000, 3))
+    ball /= np.linalg.norm(ball, axis=1)[:, None]
+    assert sum("turned about" in d for d in R.undetermined(3.0 * ball, ball)) == 3
+    box = np.vstack([flat, flat[:, [2, 0, 1]], flat[:, [1, 2, 0]]])
+    sides = np.vstack([up, np.roll(up, 1, axis=1), np.roll(up, 2, axis=1)])
+    assert R.undetermined(box + 5.0 * sides, sides) == []
+
+
 def test_known_pose_is_recovered_on_an_asymmetric_part() -> None:
     part = (cq.Workplane("XY").box(60, 40, 10)
             .union(cq.Workplane("XY").box(10, 40, 30).translate((25, 0, 20)))

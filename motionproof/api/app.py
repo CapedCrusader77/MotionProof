@@ -8,10 +8,11 @@ import logging
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Path as PathParam
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
@@ -40,7 +41,7 @@ from motionproof.calibration.fit import (
     read_csv,
 )
 from motionproof.core.files import write_atomic
-from motionproof.core.schema import Feature, Tolerance
+from motionproof.core.schema import Feature, MechanicalModelSpec, Tolerance
 from motionproof.experiments.runner import (
     Experiment,
     ExperimentConfig,
@@ -56,9 +57,12 @@ from motionproof.optimisation import worst_case
 from motionproof.persistence.store import NotFound, Store, default_home
 from motionproof.reporting import report as reporting
 from motionproof.sensitivity import analysis as sens
+from motionproof.sensitivity import mechanisms
 from motionproof.simulation.engine import SimulationError
 from motionproof.simulation.tasks import Task
+from motionproof.statistics import population, versus
 from motionproof.statistics.robustness import histogram, summarise
+from motionproof.tolerances import table as tolerance_tables
 from motionproof.tolerances.sampling import SamplingError, SamplingMethod, VariableSpace
 
 log = logging.getLogger("motionproof.api")
@@ -122,6 +126,7 @@ class TaskRun(_Body):
     values: dict[str, float] = Field(default_factory=dict)
     # what-if: run with these drive trains instead of the saved ones (nothing is saved)
     drives: dict[str, Any] | None = None
+    motion: bool = Field(False, description="also say where every body is along the run")
 
 
 class DrivesIn(_Body):
@@ -136,11 +141,12 @@ class ExperimentIn(_Body):
 
 class ReplayIn(_Body):
     scenario: str
+    motion: bool = Field(False, description="also say where every body is along the run")
 
 
 class OptimiseIn(_Body):
     kind: Literal["worst_case", "minimise", "allocation", "sobol", "one_at_a_time", "comparison",
-                  "procurement"]
+                  "procurement", "gates", "budget"]
     metric: str | None = None
     direction: Literal["maximise", "minimise"] = "maximise"
     algorithm: worst_case.Algorithm = "differential_evolution"
@@ -155,6 +161,17 @@ class OptimiseIn(_Body):
     procurement: proc.ProcurementConfig | None = None
     batches: dict[str, str] | None = Field(
         None, description="'slot/option' -> CSV text of a measured batch for that option")
+    gates: list[population.Gate] | None = Field(
+        None, max_length=40, description="bands of the parts that a verification run accepts")
+
+
+class GatesIn(_Body):
+    gates: list[population.Gate] = Field(max_length=40)
+
+
+class TableIn(_Body):
+    text: str = Field(max_length=2_000_000, description="the table, comma or semicolon separated")
+    apply: bool = Field(False, description="write it; otherwise only say what would happen")
 
 
 class CalibrationIn(_Body):
@@ -360,16 +377,23 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         return comps
 
     @app.get(f"{API}/models/{{model_id}}/meshes/{{component_id}}")
-    def model_mesh(model_id: str, component_id: str) -> FileResponse:
-        model = services.load_model(store, model_id)
-        comp = next((c for c in model.inventory.get("components", [])
-                     if c["id"] == component_id), None)
+    def model_mesh(model_id: str, component_id: str, v: str | None = None) -> FileResponse:
+        # a view asks for dozens of these at once: the inventory says which file, without
+        # compiling the machine for each of them
+        geometry = (Path(store.model(model_id)["directory"]) / "geometry").resolve()
+        if not (geometry / "inventory.json").is_file():
+            services.load_model(store, model_id)  # the reference design makes its geometry here
+        inventory = json.loads((geometry / "inventory.json").read_text(encoding="utf-8")) \
+            if (geometry / "inventory.json").is_file() else {}
+        comp = next((c for c in inventory.get("components", []) if c["id"] == component_id), None)
         if comp is None or not comp.get("mesh"):
             raise NotFound(f"component {component_id!r} has no mesh")
-        path = (model.geometry_dir / comp["mesh"]).resolve()
-        if model.geometry_dir.resolve() not in path.parents:
+        path = (geometry / comp["mesh"]).resolve()
+        if geometry not in path.parents:
             raise HTTPException(400, "invalid mesh path")
-        return FileResponse(path, media_type="model/stl")
+        # the address holds the fingerprint of the geometry: under it, the file never changes
+        return FileResponse(path, media_type="model/stl", headers={
+            "Cache-Control": "private, max-age=31536000, immutable"} if v else None)
 
     @app.post(f"{API}/models/{{model_id}}/pose")
     def model_pose(model_id: str, body: PoseRequest) -> dict[str, Any]:
@@ -445,6 +469,32 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         services.edit_spec(store, model_id, mutate)
         return tolerance_list(model_id)
 
+    @app.get(f"{API}/tolerances/table")
+    def tolerance_table(model_id: str) -> Response:
+        """The tolerances as a table for a spreadsheet (CSV)."""
+        text = tolerance_tables.to_csv(services.load_model(store, model_id).spec)
+        return Response(text.encode("utf-8"), media_type="text/csv; charset=utf-8", headers={
+            "Content-Disposition": f'attachment; filename="{model_id}_tolerances.csv"'})
+
+    @app.post(f"{API}/tolerances/table")
+    def tolerance_table_read(model_id: str, body: TableIn) -> dict[str, Any]:
+        """What reading a table back would change, and with ``apply`` the change itself."""
+        if not body.apply:
+            out = tolerance_tables.plan(services.load_model(store, model_id).spec, body.text)
+            return out | {"tolerances": None, "applied": False}
+        done: dict[str, Any] = {}
+
+        def mutate(raw: dict[str, Any]) -> None:
+            # planned again on the model as it is at this moment, under its lock
+            done.update(tolerance_tables.plan(MechanicalModelSpec.model_validate(raw), body.text))
+            if done["errors"]:
+                e = done["errors"][0]
+                raise ValueError(f"line {e['line']}{' (' + e['id'] + ')' if e['id'] else ''}: "
+                                 f"{e['message']}")
+            raw["tolerances"] = done["tolerances"]
+        services.edit_spec(store, model_id, mutate)
+        return done | {"tolerances": None, "applied": True}
+
     @app.post(f"{API}/tolerances/joints", status_code=201)
     def tolerance_create_joints(model_id: str, body: services.JointTolerances) -> dict[str, Any]:
         """The same tolerance on a drive parameter of several joints, with its effects."""
@@ -512,8 +562,21 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             model = model.with_drives(body.drives)
         variant = model.variant(body.values)
         res = model.engine.run(variant, body.task, keep_trace=True)
-        return res.to_dict() | {"variant": variant.to_dict(),
-                                "fidelity": model.spec.fidelity.value}
+        out = res.to_dict() | {"variant": variant.to_dict(), "fidelity": model.spec.fidelity.value}
+        if body.motion and res.valid:
+            out["motion"] = model.engine.motion(variant, res.trace)
+        return out
+
+    @app.post(f"{API}/tasks/budget", status_code=202)
+    def task_budget(body: TaskRun) -> dict[str, Any]:
+        """Error budget by mechanism of one machine, as a job whose result is the budget."""
+        model = services.load_model(store, body.model_id)
+        if body.drives is not None:
+            model = model.with_drives(body.drives)
+        if not model.spec.drives:
+            raise ValueError("no joint of this model is driven")
+        return jobs.submit("budget", body.model_id, lambda progress, cancel:
+                           mechanisms.error_budget(model, body.task, body.values, progress, cancel))
 
     @app.post(f"{API}/tasks/loads")
     def task_loads(body: TaskRun) -> dict[str, Any]:
@@ -606,6 +669,27 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             rows = [r for r in rows if any(f["category"] == category for f in r["failures"])]
         return {"total": len(rows), "offset": offset, "results": rows[offset:offset + limit]}
 
+    @app.get(f"{API}/experiments/{{experiment_id}}/population")
+    def experiment_population(experiment_id: str, metric: list[str] | None = Query(None),
+                              values: bool = False) -> dict[str, Any]:
+        """Every scenario as one entry per column: verdicts, metrics and, if asked, dimensions."""
+        return population.columns(experiment(experiment_id), metric, values)
+
+    @app.post(f"{API}/experiments/{{experiment_id}}/gates")
+    def experiment_gates(experiment_id: str, body: GatesIn) -> dict[str, Any]:
+        """Pass rate behind inspection gates, from the scenarios that are already simulated."""
+        return population.behind_gates(experiment(experiment_id), body.gates)
+
+    @app.get(f"{API}/experiments/{{experiment_id}}/gates/suggest")
+    def experiment_gates_suggest(experiment_id: str,
+                                 accept: float = Query(0.8, gt=0, lt=1)) -> dict[str, Any]:
+        return population.suggest(experiment(experiment_id), accept)
+
+    @app.get(f"{API}/experiments/{{experiment_id}}/versus/{{before}}")
+    def experiment_versus(experiment_id: str, before: str) -> dict[str, Any]:
+        """This experiment against an earlier one, judged by the requirements of this one."""
+        return versus.compare(experiment(before), experiment(experiment_id))
+
     @app.get(f"{API}/experiments/{{experiment_id}}/analysis")
     def experiment_analysis(experiment_id: str, metric: str | None = None) -> dict[str, Any]:
         exp = experiment(experiment_id)
@@ -629,7 +713,10 @@ def create_app(home: str | Path | None = None) -> FastAPI:
 
     @app.post(f"{API}/experiments/{{experiment_id}}/replay")
     def experiment_replay(experiment_id: str, body: ReplayIn) -> dict[str, Any]:
-        return experiment(experiment_id).replay(body.scenario)
+        exp = experiment(experiment_id)
+        model = exp.model()
+        out = exp.replay(body.scenario, model, body.motion)
+        return out | {"deviations": services.deviations(model, out["stored"]["values"])}
 
     @app.post(f"{API}/experiments/{{experiment_id}}/optimise", status_code=202)
     def experiment_optimise(experiment_id: str, body: OptimiseIn) -> dict[str, Any]:
@@ -644,6 +731,8 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             raise ValueError("allocation needs an allocation configuration")
         if body.kind == "comparison" and not body.variants:
             raise ValueError("comparison needs at least one variant")
+        if body.kind == "gates" and not body.gates:
+            raise ValueError("a verification needs at least one gate")
         if body.kind == "procurement":
             if body.procurement is None:
                 raise ValueError("procurement needs an options configuration")
@@ -710,6 +799,11 @@ def create_app(home: str | Path | None = None) -> FastAPI:
                 progress({"done": 0, "total": total})
                 out = proc.run(pcfg, model, cfg, exp.directory / "procurement_batches",
                                workers=default_workers(), progress=step, cancel=cancel)
+            elif body.kind == "budget":
+                out = mechanisms.over_population(exp, body.samples, progress, cancel)
+            elif body.kind == "gates":
+                out = population.verify(exp, body.gates or [], body.samples, body.seed,
+                                        progress=progress, cancel=cancel)
             else:
                 out = alloc.compare_specs(model, cfg, body.variants or {}, body.samples,
                                                body.seed)
@@ -720,7 +814,7 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     @app.get(f"{API}/experiments/{{experiment_id}}/analyses/{{name}}")
     def experiment_analysis_file(experiment_id: str, name: str) -> Any:
         if name not in ("worst_case", "minimise", "allocation", "sobol", "one_at_a_time",
-                        "comparison", "procurement"):
+                        "comparison", "procurement", "gates", "budget"):
             raise NotFound(f"unknown analysis {name!r}")
         path = experiment(experiment_id).directory / f"{name}.json"
         job_state = jobs.latest(experiment_id, name)
@@ -800,6 +894,23 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         pdf = reporting.to_pdf(rep, exp, out / "report.pdf")
         return FileResponse(pdf, media_type="application/pdf",
                             filename=f"{experiment_id}_report.pdf")
+
+    @app.get(f"{API}/reports/{{experiment_id}}/sheets")
+    def report_sheets(experiment_id: str) -> dict[str, Any]:
+        exp = experiment(experiment_id)
+        if not exp.results():
+            raise HTTPException(409, "the experiment has no results to report")
+        key, count = reporting.sheets(reporting.build(exp), exp)
+        return {"key": key, "sheets": count}
+
+    @app.get(f"{API}/reports/{{experiment_id}}/sheets/{{key}}/{{number}}")
+    def report_sheet(experiment_id: str, key: Annotated[str, PathParam(pattern="^[0-9a-f]{16}$")],
+                     number: Annotated[int, PathParam(ge=1, le=500)]) -> FileResponse:
+        path = experiment(experiment_id).directory / "report" / "sheets" / key / f"{number}.png"
+        if not path.is_file():
+            raise HTTPException(404, "no such sheet; ask for the sheets of this report again")
+        return FileResponse(path, media_type="image/png", headers={
+            "Cache-Control": "private, max-age=31536000, immutable"})
 
     @app.post(f"{API}/ai/explain")
     def ai(body: AiIn, request: Request) -> dict[str, Any]:

@@ -7,9 +7,9 @@ import { expect, test, type Page } from "@playwright/test";
 // that falls into its error boundary.
 
 const ROUTES = ["projects", "import", "workbench", "features", "tolerances", "process", "virtual",
-  "mechanics", "asbuilt", "hardware", "calibration", "builder", "monitor", "adaptive", "robustness",
+  "mechanics", "budget", "asbuilt", "hardware", "calibration", "builder", "monitor", "adaptive", "robustness",
   "sensitivity", "investigate", "worstcase", "workspace", "degradation", "fidelity", "challenge",
-  "optimisation", "parts", "comparison", "trust", "reports", "benchmarks", "external", "settings"];
+  "gates", "optimisation", "parts", "comparison", "versus", "trust", "reports", "benchmarks", "external", "settings"];
 
 function watchErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -53,9 +53,34 @@ test("shell loads and reports the backend healthy", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/");
   await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Projects", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Benchmarks" })).toBeVisible();
+  // the stages of the work, and the screens of the one that is open
+  for (const stage of ["Projects", "Model", "Tolerances", "Experiment", "Results", "Improve", "Evidence"])
+    await expect(page.locator(".stage", { hasText: new RegExp(`^${stage}`) })).toBeVisible();
+  await page.getByRole("button", { name: /^Evidence/ }).click();
+  await page.getByRole("button", { name: "Benchmarks", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(/reference problems/i);
   expect(errors).toEqual([]);
+});
+
+test("the public page counts a real run and lets the limit be moved", async ({ browser }) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const errors = watchErrors(page);
+  await page.goto("/");
+  const data = await (await page.request.get("/assets/motionproof/data.json")).json();
+  const { passed, valid } = data.provenance.experiment;
+  await expect(page.getByRole("heading", { name: `${passed} of ${valid.toLocaleString("en-GB")} assemblies meet every requirement` })).toBeAttached();
+  const limit = page.getByRole("slider", { name: "Limit for Direction error at the tool" });
+  await limit.focus();
+  await page.keyboard.press("PageDown");
+  const mm = Number(await limit.getAttribute("aria-valuenow"));
+  expect(mm).toBeLessThan(2);
+  const under = data.population.direction_error_ee.filter((v: number) => v * 1000 <= mm).length;
+  await expect(page.getByText(`allowed, ${under} of ${valid.toLocaleString("en-GB")} assemblies stay within it`)).toBeVisible();
+  await page.getByRole("tab", { name: "Improve" }).click();
+  await expect(page.getByText("Spend where it counts.")).toBeVisible();
+  expect(errors).toEqual([]);
+  await context.close();
 });
 
 test("create a project and add the reference design through the UI", async ({ page }) => {
@@ -68,8 +93,37 @@ test("create a project and add the reference design through the UI", async ({ pa
   await page.getByRole("button", { name: "Add reference design" }).click();
   // geometry generation with the CAD kernel can take a while
   await expect(page.getByText("synthetic").first()).toBeVisible({ timeout: 90_000 });
+  // someone who comes back without a selection finds the only project open
+  if ((await (await page.request.get("/api/v1/projects")).json()).length === 1) {
+    await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("motionproof.ui") ?? "{}"); localStorage.setItem("motionproof.ui", JSON.stringify({ ...s, projectId: null, modelId: null })); });
+    await page.goto("/?again#/projects");
+    await expect(page.getByRole("heading", { level: 1, name: "E2E project" })).toBeVisible();
+  }
   expect(errors).toEqual([]);
 });
+
+/** A screen loaded from nothing: a change of the hash alone would leave the one before in place. */
+async function open(page: Page, route: string) {
+  await page.goto(`/?${route}#/${route}`);
+  await expect(page.getByRole("heading", { level: 1 }).first(), `screen ${route}`).toBeVisible();
+  await page.waitForLoadState("networkidle");
+}
+
+/** Every screen from nothing, four at a time, each without an uncaught error. */
+async function everyScreen(page: Page, check: (tab: Page, route: string) => Promise<void>) {
+  const queue = [...ROUTES];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    const tab = await page.context().newPage();
+    if (page.viewportSize()) await tab.setViewportSize(page.viewportSize()!);
+    const errors = watchErrors(tab);
+    for (let route = queue.shift(); route; route = queue.shift()) {
+      await open(tab, route);
+      await check(tab, route);
+      expect(errors, `screen ${route}`).toEqual([]);
+    }
+    await tab.close();
+  }));
+}
 
 test("every screen renders with a project and model selected", async ({ page }) => {
   const request = page.request;
@@ -78,31 +132,26 @@ test("every screen renders with a project and model selected", async ({ page }) 
   expect(project, "project created by the previous test").toBeTruthy();
   const detail = await (await request.get(`/api/v1/projects/${project.id}`)).json();
   const modelId = detail.models.find((m: { kind: string }) => m.kind === "reference_design").id;
-  await page.addInitScript(([p, m]) => {
+  await page.context().addInitScript(([p, m]) => {
     localStorage.setItem("motionproof.ui", JSON.stringify({ projectId: p, modelId: m, theme: "light", user: "e2e@lab.org" }));
   }, [project.id, modelId]);
-  const errors = watchErrors(page);
-  for (const route of ROUTES) {
-    await page.goto(`/#/${route}`);
-    await page.waitForLoadState("networkidle");
-    await expect(page.locator("main.main")).not.toBeEmpty();
-    await expect(page.getByText("This screen failed to render"), `screen ${route}`).toHaveCount(0);
-  }
-  expect(errors).toEqual([]);
+  await everyScreen(page, async (tab, route) => {
+    await expect(tab.getByText("This screen failed to render"), `screen ${route}`).toHaveCount(0);
+  });
 });
 
 test("a screen that needs a model offers the workspace's models and opens on a pick", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/tolerances");
-  await expect(page.getByText("Tolerances works on a model. Choose one to continue.")).toBeVisible();
-  const pick = page.locator(".pick-list button").filter({ hasText: "synthetic reference" }).first();
+  await expect(page.getByRole("heading", { name: "Tolerances needs a model" })).toBeVisible();
+  const pick = page.locator(".choices button").filter({ hasText: "synthetic reference" }).first();
   await expect(pick).toBeVisible();
   await pick.click();
-  await expect(page.getByText("Choose one to continue.")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Manufacturing tolerances" })).toBeVisible();
+  await expect(page.getByText("Choose one to go on.")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Tolerances", exact: true })).toBeVisible();
   // the selection persists
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Manufacturing tolerances" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Tolerances", exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -110,7 +159,7 @@ async function selectReferenceModel(page: Page) {
   const projects = await (await page.request.get("/api/v1/projects")).json();
   const project = projects.find((p: { name: string }) => p.name === "E2E project");
   const detail = await (await page.request.get(`/api/v1/projects/${project.id}`)).json();
-  await page.addInitScript(([p, m]) => {
+  await page.context().addInitScript(([p, m]) => {
     localStorage.setItem("motionproof.ui", JSON.stringify({ projectId: p, modelId: m, theme: "dark", user: "e2e@lab.org" }));
   }, [project.id, detail.models.find((m: { kind: string }) => m.kind === "reference_design").id]);
 }
@@ -122,10 +171,11 @@ test("process batch runs from the UI", async ({ page }) => {
   await page.goto("/#/process");
   const add = page.getByLabel("Add feature");
   await add.selectOption({ index: 1 });
-  await page.getByPlaceholder("e.g. CNC turning").fill("CNC turning");
+  await page.getByLabel("Process", { exact: true }).fill("CNC turning");
   await page.getByLabel("Standard deviation").fill("0.003");
   await page.getByRole("button", { name: "Generate" }).click();
-  await expect(page.getByText(/variance|Cpk|batch/i).last()).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(/of the parts miss|parts are within their limits/, { timeout: 120_000 });
+  await expect(page.getByText("Where the scatter comes from")).toBeVisible();
   await expect(page.locator(".toast.error, .toasts .error")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -188,7 +238,7 @@ test("a STEP file becomes a moving joint whose real parts can vary", async ({ pa
   await page.goto("/#/virtual");
   await page.getByRole("button", { name: "Generate" }).click();
   await page.locator("tr.click").first().click();
-  await expect(page.getByText("Real solids of this variant (Level B, measured)")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("Measured on the real solids")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("cell", { name: /^\+(8|9)\d(\.\d)?, 0$/ })).toBeVisible();
   await page.getByRole("button", { name: "Real solids" }).click();
   await expect(page.getByText(/the real parts of this variant, deviations drawn 50 times larger/)).toBeVisible();
@@ -236,21 +286,24 @@ test("a linear axis goes from STEP to a pass rate in millimetres", async ({ page
   // 0.2 mm/m over at most 90 mm of travel is up to 18 um: a limit of 9 um splits the scenarios
   await page.goto("/#/builder");
   await page.getByLabel("Experiment name").fill("Lead error");
-  await page.getByRole("tab", { name: /Sampling/ }).click();
   await page.getByLabel("Samples").fill("30");
-  await page.getByRole("tab", { name: /Task/ }).click();
   await field(page, "Task").selectOption("workspace_sweep");
-  await page.getByRole("tab", { name: /Constraints/ }).click();
-  await page.getByRole("button", { name: /end-effector error max/ }).click({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Launch experiment" })).toBeDisabled(); // no requirement yet
+  await page.getByRole("button", { name: /End-effector error max/ }).click({ timeout: 30_000 });
   await page.getByLabel("Limit", { exact: true }).fill("0.009");
-  await page.getByRole("tab", { name: /Launch/ }).click();
   await page.getByRole("button", { name: "Launch experiment" }).click();
   await expect(page.getByText("Completed").first()).toBeVisible({ timeout: 90_000 });
   await page.goto("/#/robustness");
-  await expect(page.getByText("end-effector error max <= 0.009 mm")).toBeVisible();
-  const failed = Number(await page.locator(".stat", { hasText: "Failed scenarios" }).locator(".v").textContent());
-  expect(failed).toBeGreaterThan(3);
-  expect(failed).toBeLessThan(27);
+  await expect(page.getByText("End-effector error max ≤ 9 µm")).toBeVisible();
+  const found = (await page.getByRole("heading", { level: 1 }).textContent())!.match(/^(\d+) of 30 assemblies meet every requirement$/);
+  expect(found, "the heading states how many pass").toBeTruthy();
+  expect(Number(found![1])).toBeGreaterThan(3);
+  expect(Number(found![1])).toBeLessThan(27);
+  // one assembly, simulated again and played back beside the nominal machine
+  await page.locator("tr.click", { hasText: /^S\d{6}/ }).first().click();
+  await expect(page.getByRole("slider", { name: "Moment of the run" })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Pause" }).click();
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
   await expect(page.locator(".toast.error, .toasts .error")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -270,8 +323,25 @@ test("every analysis of an experiment is launched from its screen", async ({ pag
   await expect(page.locator("tr.click")).toHaveCount(20);
   await page.goto("/#/investigate");
   await page.getByRole("button", { name: /^Investigate S/ }).click();
-  await expect(page.getByText(/^Scenario S\d+ violates/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(/S\d{6}/);
+  await expect(page.getByText(/with one dimension as designed$/)).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("Joint position (mm)")).toBeVisible(); // the axis slides: no degrees
+  await page.goto("/#/gates");
+  await page.getByRole("combobox", { name: "Gate on another dimension" }).selectOption({ index: 1 });
+  await page.getByRole("slider", { name: /^Upper end of the band/ }).focus();
+  for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowLeft");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Behind this gate");
+  await page.getByLabel("Assemblies to simulate").fill("10");
+  await page.getByRole("button", { name: "Check with fresh assemblies" }).click();
+  await expect(page.getByText(/from 10 new assemblies/)).toBeVisible({ timeout: 60_000 });
+  await page.goto("/#/sensitivity");
+  await page.getByRole("tab", { name: "By mechanism" }).click();
+  await page.getByLabel("Assemblies to simulate again").fill("10");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("row", { name: /^Error of the transmission/ })).toBeVisible({ timeout: 60_000 });
+  await page.goto("/#/budget");
+  await page.getByRole("button", { name: "Split up the error" }).click();
+  await expect(page.getByText("How much of each there is")).toBeVisible({ timeout: 60_000 });
   await page.goto("/#/worstcase");
   await field(page, "Evaluation budget").fill("12");
   await page.getByRole("button", { name: "Search", exact: true }).click();
@@ -282,15 +352,33 @@ test("every analysis of an experiment is launched from its screen", async ({ pag
   await expect(page.getByText("L1 versus L2 on 10 variants")).toBeVisible({ timeout: 60_000 });
   await page.goto("/#/workspace");
   await expect(field(page, "Positions · x \\(mm\\)")).toHaveValue("0, 25, 50, 75, 100");
-  await field(page, "Variants").fill("5");
+  await field(page, "Assemblies").fill("5");
   await page.getByRole("button", { name: "Compute" }).click();
   await expect(page.getByText("Level 2 check of the worst poses")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText("x 100 mm")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "x 100 mm" })).toBeVisible();
   await page.goto("/#/comparison");
-  await page.locator("select[multiple]").selectOption({ index: 0 });
-  await field(page, "Scenarios each").fill("20");
+  await page.getByRole("group", { name: "Tolerances to scale" }).locator(".picks-list input").first().check();
+  await page.getByLabel("Assemblies each").fill("20");
   await page.getByRole("button", { name: "Compare", exact: true }).click();
-  await expect(page.getByText("All constraints satisfied")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("All requirements met")).toBeVisible({ timeout: 60_000 });
+  // the same experiment once more: every assembly is compared with itself, and nothing changed
+  const { manifest } = await get(`/experiments/${state.experimentId}`);
+  const again = await (await page.request.post("/api/v1/experiments", { data: { model_id: state.modelId, config: { ...manifest.config, name: "Lead error again" } } })).json();
+  const job = await (await page.request.post(`/api/v1/experiments/${again.id}/run`, { data: {} })).json();
+  await expect.poll(async () => (await get(`/jobs/${job.id}`)).status, { timeout: 60_000 }).toBe("completed");
+  await page.goto("/#/versus");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("As many pass as before");
+  await expect(page.getByText("Nothing. It is the same experiment twice.")).toBeVisible();
+  // the report can be read sheet by sheet before it is saved
+  await page.goto("/#/reports");
+  await page.getByRole("button", { name: /^Sheet 1 of/ }).click({ timeout: 60_000 });
+  const sheet = page.getByRole("dialog", { name: /^Sheet/ });
+  await expect(sheet.getByRole("img", { name: "Sheet 1 of the report" })).toBeVisible();
+  await expect.poll(() => sheet.getByRole("img").evaluate((i) => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(900);
+  await page.keyboard.press("ArrowRight");
+  await expect(sheet.getByRole("img", { name: "Sheet 2 of the report" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
   await expect(page.locator(".toast.error, .toasts .error")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -330,8 +418,8 @@ test("a robot is imported from the folder it was published in", async ({ page },
   // a first drive is sized for the joint: the loads are shown at once, and the first run holds
   await page.goto("/#/mechanics");
   await page.getByRole("button", { name: "Add drive to shoulder" }).click();
-  const loads = page.locator("tr", { has: page.getByText("any", { exact: true }).or(page.getByText(/…/)) }).filter({ hasText: "N·m" }).filter({ hasText: "shoulder" });
-  await expect(loads.getByText(/^\d+%$/)).toHaveCount(3);
+  const loads = page.locator("tbody tr").filter({ hasText: /^shoulder/ }).filter({ hasText: "N·m" });
+  await expect(loads.getByText(/^\d+\s?%$/)).toHaveCount(3);
   await page.getByRole("button", { name: "Run task" }).click();
   await expect(page.getByText("Torque utilisation peak")).toBeVisible();
   expect(errors).toEqual([]);
@@ -381,10 +469,10 @@ test("adaptive experiment runs from the UI", async ({ page }) => {
   await page.getByLabel("Limit (mm)").fill("5");
   await page.getByLabel("Initial simulations").fill("6");
   await page.getByLabel("Simulation budget").fill("8");
-  await page.getByLabel("Population").fill("200");
+  await page.getByLabel("Assemblies predicted").fill("200");
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText(/^Result /)).toBeVisible({ timeout: 90_000 });
-  await expect(page.getByText("Surrogate PREDICTION").first()).toBeVisible();
+  await expect(page.getByText("Surrogate PREDICTION")).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText("8", { exact: true }).first()).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -397,7 +485,8 @@ test("degradation projection runs from the UI", async ({ page }) => {
   await page.getByLabel("≤ limit (mm)").fill("10");
   await page.getByLabel("Cycles", { exact: true }).fill("0, 500000, 1000000");
   await page.getByRole("button", { name: "Project", exact: true }).click();
-  await expect(page.getByText(/MODEL-BASED PROJECTION/).first()).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(/stays within its limit up to 1,000,000 cycles/, { timeout: 90_000 });
+  await expect(page.getByText(/MODEL-BASED PROJECTION/)).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -427,7 +516,7 @@ test("a screen whose file vanished after a rebuild reloads and opens", async ({ 
   let blocked = 0;
   await page.route(/manufacturing-[^/]*\.js$/, (route) => (blocked++ === 0 ? route.fulfill({ status: 404, body: "" }) : route.continue()));
   await page.goto("/#/tolerances");
-  await expect(page.getByRole("heading", { name: "Manufacturing tolerances" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { level: 1, name: "Tolerances", exact: true })).toBeVisible({ timeout: 30_000 });
   expect(blocked).toBeGreaterThanOrEqual(2);
 });
 
@@ -436,7 +525,7 @@ test("command palette navigates", async ({ page }) => {
   // the shell (and its shortcut) mounts once the server has confirmed the session
   await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
   await page.keyboard.press("Control+k");
-  const box = page.getByRole("dialog").getByRole("textbox").first();
+  const box = page.getByRole("dialog").getByRole("combobox").first();
   await expect(box).toBeVisible();
   await box.fill("Benchmarks");
   await page.keyboard.press("Enter");
@@ -459,9 +548,35 @@ test("invalid tolerance input is reported, not accepted", async ({ page }) => {
   expect(r.status()).toBeLessThan(500);
 });
 
-test("layout has no horizontal overflow at phone width", async ({ page }) => {
+test("tolerances are read back from a spreadsheet after a look at the changes", async ({ page }) => {
+  const errors = watchErrors(page);
+  await selectReferenceModel(page);
+  await page.goto("/#/tolerances");
+  await page.getByRole("button", { name: "As a table" }).click();
+  const dialog = page.getByRole("dialog", { name: "Tolerances as a table" });
+  const file = (text: string) => ({ name: "tolerances.csv", mimeType: "text/csv", buffer: Buffer.from(text) });
+  await dialog.locator("input[type=file]").setInputFiles(file("id;upper;lower\ns1_pin_radial_0;thin;\n"));
+  await expect(dialog.getByText("Line 2, s1_pin_radial_0: upper: 'thin' is not a number")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Write the changes" })).toBeDisabled();
+  await dialog.locator("input[type=file]").setInputFiles(file("id;upper;lower\ns1_pin_radial_0;0,01;-0,01\n"));
+  await expect(dialog.getByText("The distribution follows the new limits")).toBeVisible();
+  await expect(dialog.getByText("26 tolerances are not in the table and stay as they are.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Write 1 change" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("tr.click", { hasText: "s1_pin_radial_0" })).toContainText("±0.01");
+  expect(errors).toEqual([]);
+});
+
+test("no screen overflows sideways on a phone", async ({ page }) => {
+  await selectReferenceModel(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/#/projects");
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-  expect(overflow).toBeLessThanOrEqual(1);
+  await everyScreen(page, async (tab, route) => {
+    const over = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(over, `screen ${route}`).toBeLessThanOrEqual(1);
+  });
+  // every screen can still be reached: the stages move into one sheet
+  await open(page, "projects");
+  await page.getByRole("button", { name: "All screens" }).click();
+  await page.getByRole("dialog", { name: "All screens" }).getByRole("button", { name: /^Reports/ }).click();
+  await expect(page).toHaveURL(/#\/reports/);
 });

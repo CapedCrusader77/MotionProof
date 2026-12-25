@@ -101,7 +101,7 @@ def search(
 
     if best["row"] is None:
         return {"status": "no_valid_evaluation", "history": history}
-    confirmation = evaluate_scenario(model, config, best["row"], keep_trace=True)
+    confirmation = evaluate_scenario(model, config, best["row"], keep_trace=True, motion=True)
     nominal_run = evaluate_scenario(model, config,
                                     dict(zip(space.names, nominal.tolist(), strict=True)))
     confirmed_value = confirmation["metrics"].get(metric)

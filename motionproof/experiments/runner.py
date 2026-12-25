@@ -141,14 +141,21 @@ def apply_conditions(spec: MechanicalModelSpec, variant: Variant, operating: dic
 
 
 def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
-                      row: dict[str, float], keep_trace: bool = False) -> dict[str, Any]:
-    """Build the variant for one design row, simulate the task and judge the constraints."""
+                      row: dict[str, float], keep_trace: bool = False,
+                      motion: bool = False,
+                      adjust: Callable[[Variant], Variant] | None = None) -> dict[str, Any]:
+    """Build the variant for one design row, simulate the task and judge the constraints.
+    ``motion`` adds where every body is along the run (see ``Engine.motion``); ``adjust`` changes
+    the finished variant before it is simulated (see ``sensitivity.mechanisms``)."""
     values = {k: v for k, v in row.items() if not k.startswith("op.")}
     values.update(config.fixed)
     operating = {k[3:]: v for k, v in row.items() if k.startswith("op.")}
     variant = model.variant(values)
     apply_conditions(model.spec, variant, operating)
-    result = model.engine.run(variant, apply_operating(config.task, operating), keep_trace)
+    if adjust is not None:
+        variant = adjust(variant)
+    result = model.engine.run(variant, apply_operating(config.task, operating),
+                              keep_trace or motion)
     checks: dict[str, dict[str, Any]] = {}
     failures: list[dict[str, Any]] = []
     if result.valid:
@@ -184,6 +191,8 @@ def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
         out |= {"trace_joints": result.joints, "trace_focus": result.focus}
         out["measurements"] = result.measurements
         out["variant"] = variant.to_dict()
+    if motion and result.valid:
+        out["motion"] = model.engine.motion(variant, result.trace)
     return out
 
 
@@ -393,13 +402,15 @@ class Experiment:
                                       strict=True):
                     yield index, res
 
-    def replay(self, scenario_id: str, model: MechanicalModel | None = None) -> dict[str, Any]:
+    def replay(self, scenario_id: str, model: MechanicalModel | None = None,
+               motion: bool = False) -> dict[str, Any]:
         """Re-run one stored scenario with traces and compare against the stored metrics."""
         stored = next((r for r in self.results() if r["id"] == scenario_id), None)
         if stored is None:
             raise ExperimentError(f"scenario {scenario_id!r} has no stored result")
         model = model or self.model()
-        fresh = evaluate_scenario(model, self.config, self.row(stored["index"]), keep_trace=True)
+        fresh = evaluate_scenario(model, self.config, self.row(stored["index"]), keep_trace=True,
+                                  motion=motion)
         diffs = {}
         for k, v in stored["metrics"].items():
             new = fresh["metrics"].get(k)

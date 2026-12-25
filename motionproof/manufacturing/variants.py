@@ -250,7 +250,7 @@ def resolve_variant(spec: MechanicalModelSpec, values: dict[str, float]) -> Vari
             if r.binding:
                 violations.append({
                     "category": "mesh_interference", "subject": st.id,
-                    "message": f"mesh backlash reaches {r.min_mesh_backlash_mm * 1000:.1f} um "
+                    "message": f"mesh backlash reaches {r.min_mesh_backlash_mm * 1000:.1f} µm "
                                "(negative: teeth bind) during a revolution",
                 })
 
@@ -322,9 +322,9 @@ def resolve_variant(spec: MechanicalModelSpec, values: dict[str, float]) -> Vari
             if room.clearance >= 0 and room.gap < 0:
                 violations.append({
                     "category": "alignment", "subject": room.fit,
-                    "message": f"the journal binds: its seat is {room.misalignment * 1e3:.1f} um "
+                    "message": f"the journal binds: its seat is {room.misalignment * 1e3:.1f} µm "
                                f"off the joint axis, more than the {room.clearance / 2 * 1e3:.1f} "
-                               "um of radial clearance"})
+                               "µm of radial clearance"})
 
     return Variant({k: float(v) for k, v in values.items()}, joints, fits, stages,
                    out_of_spec, violations, levels, axes, gaps)

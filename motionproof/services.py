@@ -538,20 +538,26 @@ def generate_variants(model: MechanicalModel, method: SamplingMethod, samples: i
             "variants": out}
 
 
-def variant_detail(model: MechanicalModel, values: dict[str, float]) -> dict[str, Any]:
-    """One manufactured variant: derived quantities plus its real geometry where available."""
-    variant = model.variant(values)
-    nominal = model.nominal_variant()
-    deviations = []
+def deviations(model: MechanicalModel, values: dict[str, float]) -> list[dict[str, Any]]:
+    """Every dimension of one assembly that is not at its design value, the furthest out first."""
+    actuals, nominal = model.variant(values).values, model.nominal_variant().values
+    out = []
     for t in model.spec.tolerances:
-        actual, base = variant.values[t.id], nominal.values[t.id]
+        actual, base = actuals[t.id], nominal[t.id]
         if abs(actual - base) > 0:
             span = (t.upper - t.lower) or 1.0
-            deviations.append({
+            out.append({
                 "tolerance": t.id, "component": t.component, "feature": t.feature,
                 "parameter": t.parameter, "unit": t.unit, "nominal": base, "actual": actual,
                 "deviation": actual - base, "zone_fraction": (actual - t.lower_limit) / span,
                 "in_spec": t.lower_limit - 1e-12 <= actual <= t.upper_limit + 1e-12})
+    return sorted(out, key=lambda d: -abs(d["zone_fraction"] - 0.5))
+
+
+def variant_detail(model: MechanicalModel, values: dict[str, float]) -> dict[str, Any]:
+    """One manufactured variant: derived quantities plus its real geometry where available."""
+    variant = model.variant(values)
+    nominal = model.nominal_variant()
     geometry = None
     if model.spec.source.kind == "reference_design":
         from motionproof.reference.nema17_arm import measure_variant_geometry
@@ -563,7 +569,7 @@ def variant_detail(model: MechanicalModel, values: dict[str, float]) -> dict[str
     elif model.inventory.get("format") == "step" and geometry_effects(model.spec):
         geometry = as_made(model, values)
     return {"variant": variant.to_dict(), "nominal": nominal.to_dict(),
-            "deviations": sorted(deviations, key=lambda d: -abs(d["zone_fraction"] - 0.5)),
+            "deviations": deviations(model, values),
             "geometry": geometry,
             "levels_note": "A = regenerated parametric geometry measured with OpenCascade; "
                            "B = real features of the imported solids, changed and measured; "

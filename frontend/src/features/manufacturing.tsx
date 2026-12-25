@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { useAsync } from "../hooks/useAsync";
 import { useModel, usePose } from "../hooks/useModel";
 import { useApp } from "../stores/app";
-import type { AsMade, Distribution, Effect, Feature, GeometryEffect, GeometryParameter, ModelDetail, Tolerance, ToleranceReviewRow, Variant } from "../lib/types";
-import { Alert, Badge, Empty, Field, Load, Modal, NeedSelection, Num, Panel, cap, fmt, pct, signed } from "../components/ui";
+import type { AsMade, Distribution, Effect, Feature, GeometryEffect, GeometryParameter, ModelDetail, Tolerance, Variant } from "../lib/types";
+import { Alert, Badge, Basis, Empty, Field, Load, Modal, NeedSelection, Num, Panel, Screen, Spinner, cap, fmt, pct, signed } from "../components/ui";
+import { Density, Zone } from "../components/charts";
+import { ToleranceTable } from "../components/ToleranceTable";
+import { nameOf, plainName, unitText, words } from "../lib/names";
 import { Viewer, type Marker } from "../components/Viewer";
 import { drivenJoints, effectTargets, unitsOf } from "../lib/joints";
 
@@ -14,7 +16,6 @@ const CHARACTERISTICS = ["length", "diameter", "thickness", "centre_distance", "
   "radial_position", "runout", "concentricity", "phase", "parallelism", "perpendicularity", "angularity", "flatness",
   "circularity", "offset", "angular_misalignment", "radial_clearance", "axial_clearance", "backlash", "efficiency",
   "friction", "stiffness", "torque_scale", "lead", "other"];
-const confKind = { specified: "ok", measured: "ok", estimated: "info", assumed: "warn" } as const;
 
 function defaultDistribution(type: Distribution["type"], t: Tolerance): Distribution {
   const lo = t.nominal + t.lower, hi = t.nominal + t.upper, mid = (lo + hi) / 2, sd = Math.max((hi - lo) / 6, 1e-9);
@@ -42,24 +43,6 @@ function DistributionEditor({ d, onChange }: { d: Distribution; onChange: (d: Di
     case "discrete": return list("Values", "values");
     case "empirical": return list("Measured samples", "samples");
   }
-}
-
-function DensityChart({ row, t }: { row: ToleranceReviewRow; t: Tolerance }) {
-  const data = row.curve.x.map((x, i) => ({ x, density: row.curve.density[i] }));
-  return (
-    <ResponsiveContainer width="100%" height={150}>
-      <AreaChart data={data} margin={{ top: 14, right: 12, bottom: 12, left: 0 }}>
-        <CartesianGrid vertical={false} />
-        <XAxis dataKey="x" type="number" domain={["dataMin", "dataMax"]} tickFormatter={(v: number) => fmt(v, 6)} label={{ value: t.unit, position: "insideBottom", offset: -6 }} />
-        <YAxis width={10} tick={false} />
-        <Tooltip formatter={(v) => fmt(Number(v))} labelFormatter={(v) => `${fmt(Number(v), 7)} ${t.unit}`} contentStyle={{ background: "var(--surface)", border: "1px solid var(--border-strong)", fontSize: 12 }} />
-        <Area dataKey="density" stroke="var(--accent)" fill="var(--accent-weak)" isAnimationActive={false} />
-        <ReferenceLine x={row.lower_limit} stroke="var(--bad)" strokeDasharray="4 3" label={{ value: "LSL", fontSize: 10, fill: "var(--bad)", position: "top" }} />
-        <ReferenceLine x={row.upper_limit} stroke="var(--bad)" strokeDasharray="4 3" label={{ value: "USL", fontSize: 10, fill: "var(--bad)", position: "top" }} />
-        <ReferenceLine x={row.design_value} stroke="var(--ok)" label={{ value: "design", fontSize: 10, fill: "var(--ok)", position: "top" }} />
-      </AreaChart>
-    </ResponsiveContainer>
-  );
 }
 
 // ---------------------------------------------------------------- real features (Level B)
@@ -107,7 +90,7 @@ function GeometryField({ model, feature, tolerance, value, onChange }: { model: 
 
 /** What a target usually means: the drive takes the actual value, or its deviation is added. */
 const ADDED = ["tilt_x", "tilt_y", "offset_x", "offset_y", "offset_z", "zero_offset", "radial_play"];
-const spelled: Record<string, string> = { "N*m": "N·m", "N*m/rad": "N·m/rad", "N*m*s/rad": "N·m·s/rad", "N*s/m": "N·s/m", um: "µm", "um/m": "µm/m", "um/mm": "µm/mm", "-": "no unit" };
+const spelled = (u: string) => unitText(u) || "no unit";
 
 /** One size of tolerance for the drives of several joints: a robot has six gearboxes, not one. */
 function SeveralJoints({ model, onClose, onDone }: { model: ModelDetail; onClose: () => void; onDone: (n: number) => void }) {
@@ -133,7 +116,7 @@ function SeveralJoints({ model, onClose, onDone }: { model: ModelDetail; onClose
         <Field label="Acts on" wide><select value={f.target} onChange={(e) => { const t = targets.find((x) => x.key === e.target.value)!; setF({ ...f, target: t.key, unit: t.units.includes(f.unit) ? f.unit : t.units[0] }); }}>
           {targets.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}</select></Field>
         <Field label="Nominal value"><Num value={f.nominal} onChange={(v) => setF({ ...f, nominal: v })} /></Field>
-        <Field label="Unit"><select value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })}>{target.units.map((u) => <option key={u} value={u}>{spelled[u] ?? u}</option>)}</select></Field>
+        <Field label="Unit"><select value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })}>{target.units.map((u) => <option key={u} value={u}>{spelled(u)}</option>)}</select></Field>
         <Field label="Lower deviation"><Num value={f.lower} onChange={(v) => setF({ ...f, lower: v })} /></Field>
         <Field label="Upper deviation"><Num value={f.upper} onChange={(v) => setF({ ...f, upper: v })} /></Field>
         <Field label="Distribution"><select value={f.distribution} onChange={(e) => setF({ ...f, distribution: e.target.value })}><option value="uniform">uniform between the limits</option><option value="normal">normal, limits at 3 sigma</option></select></Field>
@@ -170,10 +153,10 @@ function EffectsEditor({ model, tolerance, effects, onChange, onUnit }: { model:
               <button className="btn ghost small" aria-label={`Remove the effect on ${what}`} onClick={() => onChange(effects.filter((_, j) => j !== i))}><Trash2 /></button></div></Field>
             <p className="small muted wide">{e.mode === "set" ? `In every simulated assembly the ${what} of ${e.joint} is this tolerance's actual value${["lead_error", "periodic_error"].includes(e.target) ? "" : ", in place of the one in the drive"}.`
               : e.mode === "add" ? `The deviation from nominal is added to the ${what} of ${e.joint}.` : `The ${what} of ${e.joint} is multiplied by 1 + the deviation from nominal.`}</p>
-            {!fits && target && <div className="wide"><Alert kind="warn">The {what} of {e.joint} is given in {target.units.map((u) => spelled[u] ?? u).join(", ")}, this tolerance in {tolerance.unit || "nothing"}.{" "}
-              <button className="btn small" onClick={() => onUnit(target.units[0])}>Use {spelled[target.units[0]] ?? target.units[0]}</button></Alert></div>}
+            {!fits && target && <div className="wide"><Alert kind="warn">The {what} of {e.joint} is given in {target.units.map(spelled).join(", ")}, this tolerance in {tolerance.unit || "nothing"}.{" "}
+              <button className="btn small" onClick={() => onUnit(target.units[0])}>Use {spelled(target.units[0])}</button></Alert></div>}
           </div>); })}
-      <div><button className="btn small" onClick={() => onChange([...effects, { tolerance: tolerance.id, joint: joints[0].name, target: "backlash", mode: "set", gain: 1 }])}><Plus />{effects.length ? "Another effect" : "Act on a drive parameter"}</button></div>
+      <div><button className="btn small" onClick={() => onChange([...effects, { tolerance: tolerance.id, joint: joints[0].name, target: "backlash", mode: "set", gain: 1 }])}>{effects.length ? "Another effect" : "Act on a drive parameter"}</button></div>
     </div>);
 }
 
@@ -188,7 +171,7 @@ function missingFits(m: ModelDetail, tolerances: Tolerance[]) {
 // ---------------------------------------------------------------- tolerances
 
 export function TolerancesScreen() {
-  const { modelId, go, notify } = useApp();
+  const { modelId, notify } = useApp();
   const model = useModel();
   const list = useAsync(modelId ? () => api.tolerances(modelId) : null, [modelId]);
   const pose = usePose(modelId, {});
@@ -196,6 +179,7 @@ export function TolerancesScreen() {
   const [draft, setDraft] = useState<Tolerance | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [several, setSeveral] = useState(false);
+  const [asTable, setAsTable] = useState(false);
   const made = useRef<string | null>(null);  // a new tolerance that is stored although saving it all failed
   // a form that was filled in for one model is not saved into another
   useEffect(() => { made.current = null; setIsNew(false); setSelected(null); setDraft(null); setSeveral(false); }, [modelId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -214,7 +198,7 @@ export function TolerancesScreen() {
     const f = model.data?.spec.features.find((x) => x.id === draft?.feature);
     return f && f.geometry.kind !== "none" ? [{ component: f.component, geometry: f.geometry }] : [];
   }, [model.data, draft?.feature]);
-  if (!modelId) return <NeedSelection what="model" action={<button className="btn primary" onClick={() => go("projects")}>Open projects</button>} />;
+  if (!modelId) return <NeedSelection what="model" />;
 
   const save = async () => {
     if (!draft) return;
@@ -264,124 +248,130 @@ export function TolerancesScreen() {
   const draftValid = draft !== null && draft.id.trim() !== "" && draft.parameter.trim() !== "" && draft.source.trim() !== ""
     && [draft.nominal, draft.upper, draft.lower].every(Number.isFinite) && draft.upper >= draft.lower;
 
-  return (
-    <div className="page">
-      <div className="page-head"><h1>Manufacturing tolerances</h1><span className="sub">{model.data?.name}</span><span className="spacer" />
-        <input className="input" style={{ width: 200 }} placeholder="Filter by id or component" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter tolerances" />
-        {model.data && drivenJoints(model.data).length > 1 && <button className="btn" onClick={() => setSeveral(true)}><Plus />For several joints</button>}
-        <button className="btn primary" onClick={create}><Plus />Add tolerance</button></div>
-      {several && model.data && <SeveralJoints model={model.data} onClose={() => setSeveral(false)}
-        onDone={(n) => { setSeveral(false); notify("ok", `${n} tolerances added, each acting on its own joint`); list.reload(); model.reload(); }} />}
-      <Load state={list}>{(data) => {
-        const rows = data.tolerances.filter((t) => `${t.id} ${t.component} ${t.parameter}`.toLowerCase().includes(filter.toLowerCase()));
-        const review = Object.fromEntries(data.review.map((r) => [r.id, r]));
-        const rev = draft ? review[draft.id] : undefined;
-        const mine = data.findings.filter((f) => f.tolerance === draft?.id);
-        return (
-          <div className="split two" style={{ gridTemplateColumns: "minmax(0, 1fr) 400px" }}>
-            <div className="col">
-              <Panel title={`Tolerance table (${rows.length} of ${data.tolerances.length})`} flush style={{ maxHeight: 430 }}>
-                {data.tolerances.length === 0 ? <Empty title="No tolerances defined" action={<button className="btn primary" onClick={create}>Add the first tolerance</button>}>
-                  MotionProof never invents tolerances: enter them from your drawings or process data.</Empty> : (
-                  <div className="table-wrap"><table className="grid"><thead><tr><th>Id</th><th>Component</th><th>Parameter</th><th className="num">Nominal</th><th className="num">Lower</th><th className="num">Upper</th><th>Unit</th><th>Datum</th><th>Distribution</th><th className="num">Out of spec</th><th>Confidence</th></tr></thead><tbody>
-                    {rows.map((t) => (
-                      <tr key={t.id} className={`click ${selected === t.id ? "selected" : ""}`} onClick={() => { setIsNew(false); setSelected(t.id); }}>
-                        <td>{t.id}</td><td className="muted">{t.component}</td><td>{t.parameter}</td><td className="num">{fmt(t.nominal, 6)}</td>
-                        <td className="num">{signed(t.lower)}</td><td className="num">{signed(t.upper)}</td><td>{t.unit}</td><td>{t.datum ?? "–"}</td>
-                        <td>{t.distribution.type.replace("_", " ")}</td><td className="num">{pct(review[t.id]?.fraction_out_of_spec, 2)}</td>
-                        <td><Badge kind={confKind[t.confidence]}>{t.confidence}</Badge></td></tr>))}
-                  </tbody></table></div>)}
+  const m = model.data;
+  const readable = (id: string) => (m?.spec.synthetic ? nameOf(id) : id);
+  return (<>
+    {asTable && modelId && <ToleranceTable modelId={modelId} onClose={() => setAsTable(false)} onDone={() => { made.current = null; setIsNew(false); setSelected(null); setDraft(null); list.reload(); model.reload(); }} />}
+    {several && m && <SeveralJoints model={m} onClose={() => setSeveral(false)}
+      onDone={(n) => { setSeveral(false); notify("ok", `${n} tolerances added, each acting on its own joint`); list.reload(); model.reload(); }} />}
+    <Load state={list}>{(data) => {
+      const rows = data.tolerances.filter((t) => `${t.id} ${t.component} ${t.parameter} ${nameOf(t.id)}`.toLowerCase().includes(filter.toLowerCase()));
+      const review = Object.fromEntries(data.review.map((r) => [r.id, r]));
+      const rev = draft ? review[draft.id] : undefined;
+      const mine = data.findings.filter((f) => f.tolerance === draft?.id);
+      const basis = (["measured", "specified", "estimated", "assumed"] as const).map((k) => [k, data.tolerances.filter((t) => t.confidence === k).length] as const).filter(([, n]) => n > 0);
+      // the same remark on many dimensions is one remark
+      const remarks = Object.values(data.findings.reduce((all, f) => { const k = `${f.severity}|${f.message}`; (all[k] ??= { ...f, on: [] }).on.push(f.tolerance); return all; }, {} as Record<string, { severity: string; message: string; on: (string | null)[] }>))
+        .sort((x, y) => Number(y.severity === "error") - Number(x.severity === "error") || x.on.length - y.on.length);
+      const open = (id: string) => { setIsNew(false); setSelected(id); };
+      return (
+        <Screen title="Tolerances" about={data.tolerances.length === 0 ? "How far every dimension of a part may be from the drawing, and how it is spread." : <>
+          {data.tolerances.length} {data.tolerances.length === 1 ? "dimension varies" : "dimensions vary"} from part to part. <span style={{ display: "inline-flex", gap: 14, marginLeft: 6, flexWrap: "wrap" }}>{basis.map(([k, n]) => <span key={k} className="row center" style={{ gap: 5, display: "inline-flex" }}><Basis value={k} /> {n}</span>)}</span></>}
+          actions={<>
+            {data.tolerances.length > 8 && <input className="input" style={{ width: 180 }} placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter tolerances" />}
+            {m && drivenJoints(m).length > 1 && <button className="btn" onClick={() => setSeveral(true)}>For several joints</button>}
+            <button className="btn" onClick={() => setAsTable(true)}>As a table</button>
+            <button className="btn" onClick={create}>Add tolerance</button></>}
+          rightLabel="Tolerance" rightWidth={392}
+          rightFoot={draft && <button className="btn primary" disabled={!draftValid || busy} onClick={save}>Save</button>}
+          right={!draft ? <><h2>No dimension chosen</h2><p className="muted">Choose a row to see and change its limits, its distribution and what it acts on.</p>
+            {remarks.length > 0 && <Panel title="What to know about these values"><ul className="checks">{remarks.map((r, i) => <li key={i}><Badge kind={r.severity === "error" ? "bad" : r.severity === "warning" ? "warn" : "info"}><span className="sr-only">{r.severity}</span></Badge>
+              <div><p style={{ color: "var(--text)" }}>{cap(r.message)}.</p><p>{r.on.length > 3 ? `${r.on.length} dimensions` : r.on.map((t, k) => <span key={k}>{k > 0 && ", "}{t ? <button className="linkish" onClick={() => open(t)}>{readable(t)}</button> : "The model"}</span>)}</p></div></li>)}</ul></Panel>}</>
+            : <>
+              <div className="row center"><h2 className="grow">{isNew ? "New tolerance" : readable(draft.id)}</h2>
+                {!isNew && <button className="btn ghost small danger" onClick={remove} aria-label="Delete tolerance" title="Delete"><Trash2 /></button>}
+                <button className="btn ghost small" onClick={() => { setIsNew(false); setSelected(null); setDraft(null); }}>Close</button></div>
+              {mine.map((f, i) => <Alert key={i} kind={f.severity === "error" ? "bad" : f.severity === "warning" ? "warn" : "info"}>{cap(f.message)}.</Alert>)}
+              <Panel>
+                <div className="form three">
+                  <Field label="Nominal"><Num value={draft.nominal} onChange={(v) => patch({ nominal: v })} /></Field>
+                  <Field label="Lower deviation"><Num value={draft.lower} onChange={(v) => patch({ lower: v })} /></Field>
+                  <Field label="Upper deviation"><Num value={draft.upper} onChange={(v) => patch({ upper: v })} /></Field>
+                  <Field label="Unit"><input className="input" value={draft.unit} onChange={(e) => patch({ unit: e.target.value })} /></Field>
+                  <Field label="Datum"><select value={draft.datum ?? ""} onChange={(e) => patch({ datum: e.target.value || null })}><option value="">None</option>
+                    {m?.spec.datums.map((d) => <option key={d.id}>{d.id}</option>)}</select></Field>
+                  <Field label="Zone group"><input className="input" value={draft.zone_group ?? ""} onChange={(e) => patch({ zone_group: e.target.value || null })} /></Field>
+                </div>
+                {Number.isFinite(draft.nominal) && Number.isFinite(draft.lower) && Number.isFinite(draft.upper) && <p className="small muted" style={{ marginTop: 8 }}>From {fmt(draft.nominal + draft.lower, 7)} to {fmt(draft.nominal + draft.upper, 7)} {unitText(draft.unit)}.</p>}
               </Panel>
-              <div className="grid2">
-                <Panel title="Validation" flush style={{ maxHeight: 260 }}>
-                  {data.findings.length === 0 ? <Empty title="No findings" /> : (
-                    <table className="grid"><tbody>{data.findings.map((f, i) => (
-                      <tr key={i} className={f.tolerance ? "click" : ""} onClick={() => { if (f.tolerance) { setIsNew(false); setSelected(f.tolerance); } }}>
-                        <td><Badge kind={f.severity === "error" ? "bad" : f.severity === "warning" ? "warn" : "info"}>{f.severity}</Badge></td>
-                        <td className="mono">{f.tolerance ?? "model"}</td><td className="wrap">{f.message}</td></tr>))}</tbody></table>)}
-                </Panel>
-                <Panel title="Fits and correlations" flush style={{ maxHeight: 260 }}>
-                  <table className="grid"><thead><tr><th>Fit</th><th>Class</th><th className="num">Min clearance</th><th className="num">Max clearance</th></tr></thead><tbody>
-                    {data.fits.length === 0 && <tr><td colSpan={4} className="muted">No fits defined. Two mating features with diameter tolerances can be compared as a fit.</td></tr>}
-                    {model.data && missingFits(model.data, data.tolerances).map((p) => <tr key={`${p.bore}|${p.shaft}`}><td colSpan={4}>
-                      <button className="btn small" onClick={() => void setFits([...model.data!.spec.fits, { id: `${p.shaft}_in_${p.bore}`, shaft: p.shaft, bore: p.bore, role: "generic" }], "Fit added")}><Plus />Add fit: {p.shaft} in {p.bore}</button></td></tr>)}
-                    {data.fits.map((f) => <tr key={f.fit}><td>{f.fit}</td><td><Badge kind={f.class === "clearance" ? "ok" : f.class === "transition" ? "warn" : "info"}>{f.class}</Badge></td>
-                      <td className="num">{signed(f.min_clearance * 1000)} µm</td><td className="num">{signed(f.max_clearance * 1000)} µm</td></tr>)}
-                  </tbody></table>
-                  <table className="grid"><thead><tr><th>Correlated pair</th><th className="num">Coefficient</th><th>Basis</th></tr></thead><tbody>
-                    {data.correlations.length === 0 && <tr><td colSpan={3} className="muted">No correlations: variables are sampled independently.</td></tr>}
-                    {data.correlations.map((c, i) => <tr key={i}><td>{c.parameters.join(" ~ ")}</td><td className="num">{c.coefficient}</td><td><Badge kind={c.basis === "measured" ? "ok" : "warn"}>{c.basis}</Badge></td></tr>)}
-                  </tbody></table>
-                </Panel>
-              </div>
-            </div>
-            <div className="col">
-              <Panel title={isNew ? "New tolerance" : draft ? draft.id : "Tolerance editor"} actions={draft && <>
-                {!isNew && <button className="btn small danger" onClick={remove} aria-label="Delete tolerance"><Trash2 /></button>}
-                <button className="btn primary small" disabled={!draftValid || busy} onClick={save}>Save</button></>}>
-                {!draft ? <Empty title="No tolerance selected">Select a row to edit its specification and distribution.</Empty> : (
-                  <div className="col">
-                    <div className="form">
-                      <Field label="Id"><input className="input" value={draft.id} disabled={!isNew} onChange={(e) => patch({ id: e.target.value })} /></Field>
-                      <Field label="Parameter"><input className="input" value={draft.parameter} onChange={(e) => patch({ parameter: e.target.value })} /></Field>
-                      <Field label="Component"><select value={draft.component} onChange={(e) => patch({ component: e.target.value })}>
-                        {[...new Set([draft.component, ...(model.data?.components.map((c) => c.id) ?? [])])].filter(Boolean).map((c) => <option key={c}>{c}</option>)}</select></Field>
-                      <Field label="Feature"><select value={draft.feature ?? ""} onChange={(e) => {
-                        // the feature says which part it is on and, for a cylinder, how large it is drawn
-                        const f = model.data?.spec.features.find((q) => q.id === e.target.value);
-                        patch({ feature: e.target.value || null, ...(f ? { component: f.component } : {}) });
-                        if (isNew) setGeo(USUAL[draft.characteristic] ?? "");
-                      }}><option value="">None</option>
-                        {model.data?.spec.features.map((f) => <option key={f.id}>{f.id}</option>)}</select></Field>
-                      <Field label="Category"><select value={draft.category} onChange={(e) => patch({ category: e.target.value as Tolerance["category"] })}>
-                        {["dimensional", "geometric", "assembly", "mechanical"].map((c) => <option key={c}>{c}</option>)}</select></Field>
-                      <Field label="Characteristic"><select value={draft.characteristic} onChange={(e) => { patch({ characteristic: e.target.value }); if (isNew) setGeo(USUAL[e.target.value] ?? ""); }}>
-                        {CHARACTERISTICS.map((c) => <option key={c} value={c}>{c.replace(/_/g, " ")}</option>)}</select></Field>
-                      {model.data && feature && onSolid(model.data, feature) && <GeometryField model={model.data} feature={feature} tolerance={draft} value={geo} onChange={setGeo} />}
-                    </div>
-                    <div className="form three">
-                      <Field label="Nominal"><Num value={draft.nominal} onChange={(v) => patch({ nominal: v })} /></Field>
-                      <Field label="Lower deviation"><Num value={draft.lower} onChange={(v) => patch({ lower: v })} /></Field>
-                      <Field label="Upper deviation"><Num value={draft.upper} onChange={(v) => patch({ upper: v })} /></Field>
-                      <Field label="Unit"><input className="input" value={draft.unit} onChange={(e) => patch({ unit: e.target.value })} /></Field>
-                      <Field label="Datum"><select value={draft.datum ?? ""} onChange={(e) => patch({ datum: e.target.value || null })}><option value="">None</option>
-                        {model.data?.spec.datums.map((d) => <option key={d.id}>{d.id}</option>)}</select></Field>
-                      <Field label="Zone group"><input className="input" value={draft.zone_group ?? ""} onChange={(e) => patch({ zone_group: e.target.value || null })} /></Field>
-                    </div>
-                    {Number.isFinite(draft.nominal) && <p className="small muted">Limits: {fmt(draft.nominal + draft.lower, 7)} … {fmt(draft.nominal + draft.upper, 7)} {draft.unit}</p>}
-                    {model.data && Object.keys(model.data.spec.drives).length > 0 && <><h3>Effect on the drive train</h3>
-                      <EffectsEditor model={model.data} tolerance={draft} effects={acts} onChange={setActs} onUnit={(unit) => patch({ unit })} /></>}
-                    <h3>Distribution</h3>
-                    <div className="form">
-                      <Field label="Type" wide><select value={draft.distribution.type} onChange={(e) => patch({ distribution: defaultDistribution(e.target.value as Distribution["type"], draft) })}>
-                        {["uniform", "normal", "truncated_normal", "lognormal", "discrete", "empirical"].map((t) => <option key={t} value={t}>{t.replace("_", " ")}</option>)}</select></Field>
-                      <DistributionEditor d={draft.distribution} onChange={(d) => patch({ distribution: d })} />
-                    </div>
-                    {rev && !isNew && <><DensityChart row={rev} t={draft} />
-                      <dl className="kv"><dt>Mean</dt><dd>{fmt(rev.mean, 7)}</dd><dt>Standard deviation</dt><dd>{fmt(rev.std)}</dd>
-                        <dt>Outside limits</dt><dd>{pct(rev.fraction_out_of_spec, 3)}</dd>
-                        {rev.capability && <><dt>Cp / Cpk ({rev.capability.basis})</dt><dd>{fmt(rev.capability.cp, 3)} / {fmt(rev.capability.cpk, 3)}</dd></>}</dl>
-                      <p className="small faint">Chart reflects the saved definition; save to refresh.</p></>}
-                    <h3>Provenance</h3>
-                    <div className="form">
-                      <Field label="Source" wide><input className="input" value={draft.source} placeholder="Drawing number, standard, measurement report…" onChange={(e) => patch({ source: e.target.value })} /></Field>
-                      <Field label="Confidence"><select value={draft.confidence} onChange={(e) => patch({ confidence: e.target.value as Tolerance["confidence"] })}>
-                        {["specified", "measured", "estimated", "assumed"].map((c) => <option key={c}>{c}</option>)}</select></Field>
-                      <Field label="Verification"><select value={draft.verification} onChange={(e) => patch({ verification: e.target.value as Tolerance["verification"] })}>
-                        {["unverified", "measured", "inspected"].map((c) => <option key={c}>{c}</option>)}</select></Field>
-                      <Field label="Correlation group" wide><input className="input" value={draft.correlation_group ?? ""} onChange={(e) => patch({ correlation_group: e.target.value || null })} /></Field>
-                    </div>
-                    {mine.map((f, i) => <Alert key={i} kind={f.severity === "error" ? "bad" : f.severity === "warning" ? "warn" : "info"}>{f.message}</Alert>)}
-                  </div>)}
+              <Panel title="Distribution">
+                <div className="form">
+                  <Field label="Type" wide><select value={draft.distribution.type} onChange={(e) => patch({ distribution: defaultDistribution(e.target.value as Distribution["type"], draft) })}>
+                    {["uniform", "normal", "truncated_normal", "lognormal", "discrete", "empirical"].map((t) => <option key={t} value={t}>{words(t)}</option>)}</select></Field>
+                  <DistributionEditor d={draft.distribution} onChange={(d) => patch({ distribution: d })} />
+                </div>
+                {rev && !isNew && <div style={{ marginTop: 10 }}><Density x={rev.curve.x} y={rev.curve.density} lower={rev.lower_limit} upper={rev.upper_limit} design={rev.design_value} unit={unitText(draft.unit)} name={draft.id} />
+                  <dl className="kv"><dt>Outside the limits</dt><dd>{pct(rev.fraction_out_of_spec, 2)}</dd><dt>Mean, standard deviation</dt><dd>{fmt(rev.mean, 6)}, {fmt(rev.std, 3)}</dd>
+                    {rev.capability && <><dt>Cp, Cpk <span className="faint">({rev.capability.basis})</span></dt><dd>{fmt(rev.capability.cp, 3)}, {fmt(rev.capability.cpk, 3)}</dd></>}</dl>
+                  <p className="small faint" style={{ marginTop: 4 }}>As saved. Dash-dot: the design value.</p></div>}
               </Panel>
-              {model.data && markers.length > 0 && <Viewer modelId={model.data.id} stamp={model.data.geometry_fingerprint} components={model.data.components}
-                pose={pose} markers={markers} selected={markers[0].component} height={230} legend="Mapped feature" />}
-            </div>
-          </div>);
-      }}</Load>
-    </div>
+              {m && Object.keys(m.spec.drives).length > 0 && <Panel title="Effect on the drive train">
+                <EffectsEditor model={m} tolerance={draft} effects={acts} onChange={setActs} onUnit={(unit) => patch({ unit })} /></Panel>}
+              <Panel title="What it is">
+                <div className="form">
+                  <Field label="Id"><input className="input" value={draft.id} disabled={!isNew} onChange={(e) => patch({ id: e.target.value })} /></Field>
+                  <Field label="Parameter"><input className="input" value={draft.parameter} onChange={(e) => patch({ parameter: e.target.value })} /></Field>
+                  <Field label="Component"><select value={draft.component} onChange={(e) => patch({ component: e.target.value })}>
+                    {[...new Set([draft.component, ...(m?.components.map((c) => c.id) ?? [])])].filter(Boolean).map((c) => <option key={c}>{c}</option>)}</select></Field>
+                  <Field label="Feature"><select value={draft.feature ?? ""} onChange={(e) => {
+                    // the feature says which part it is on and, for a cylinder, how large it is drawn
+                    const f = m?.spec.features.find((q) => q.id === e.target.value);
+                    patch({ feature: e.target.value || null, ...(f ? { component: f.component } : {}) });
+                    if (isNew) setGeo(USUAL[draft.characteristic] ?? "");
+                  }}><option value="">None</option>
+                    {m?.spec.features.map((f) => <option key={f.id}>{f.id}</option>)}</select></Field>
+                  <Field label="Category"><select value={draft.category} onChange={(e) => patch({ category: e.target.value as Tolerance["category"] })}>
+                    {["dimensional", "geometric", "assembly", "mechanical"].map((c) => <option key={c}>{c}</option>)}</select></Field>
+                  <Field label="Characteristic"><select value={draft.characteristic} onChange={(e) => { patch({ characteristic: e.target.value }); if (isNew) setGeo(USUAL[e.target.value] ?? ""); }}>
+                    {CHARACTERISTICS.map((c) => <option key={c} value={c}>{words(c)}</option>)}</select></Field>
+                  {m && feature && onSolid(m, feature) && <GeometryField model={m} feature={feature} tolerance={draft} value={geo} onChange={setGeo} />}
+                </div>
+                {m && markers.length > 0 && <div style={{ marginTop: 12 }}><Viewer modelId={m.id} stamp={m.geometry_fingerprint} components={m.components} pose={pose} markers={markers} selected={markers[0].component} height={230} plain /></div>}
+              </Panel>
+              <Panel title="Where the values come from">
+                <div className="form">
+                  <Field label="Source" wide><input className="input" value={draft.source} placeholder="Drawing number, standard, measurement report" onChange={(e) => patch({ source: e.target.value })} /></Field>
+                  <Field label="Confidence"><select value={draft.confidence} onChange={(e) => patch({ confidence: e.target.value as Tolerance["confidence"] })}>
+                    {["specified", "measured", "estimated", "assumed"].map((c) => <option key={c}>{c}</option>)}</select></Field>
+                  <Field label="Verification"><select value={draft.verification} onChange={(e) => patch({ verification: e.target.value as Tolerance["verification"] })}>
+                    {["unverified", "measured", "inspected"].map((c) => <option key={c}>{c}</option>)}</select></Field>
+                  <Field label="Correlation group" wide><input className="input" value={draft.correlation_group ?? ""} onChange={(e) => patch({ correlation_group: e.target.value || null })} /></Field>
+                </div></Panel>
+            </>}>
+          {data.tolerances.length === 0 ? <Empty title="No tolerance yet" action={<button className="btn primary" onClick={create}>Add the first tolerance</button>}>
+            Enter them from your drawings or from process data. None is ever made up for you.</Empty> : (
+            <div className="table-wrap" style={{ flexShrink: 0 }}><table className="grid"><thead><tr><th>Dimension</th><th>Part</th><th className="num">Size</th><th><span className="sr-only">Details</span></th><th>Zone and spread</th><th className="num">Outside limits</th><th>Datum</th><th>Values are</th></tr></thead><tbody>
+              {rows.map((t) => (
+                <tr key={t.id} className={`click ${selected === t.id ? "selected" : ""}`} tabIndex={0} onClick={() => open(t.id)} onKeyDown={(e) => { if (e.key === "Enter") open(t.id); }}>
+                  <td><b style={{ fontWeight: 600 }}>{cap(t.parameter)}</b><small>{t.id}</small></td><td className="muted">{m?.spec.synthetic ? nameOf(t.component) : t.component}</td>
+                  <td className="num"><Limits t={t} /></td><td className="muted">{unitText(t.unit)}</td>
+                  <td className="mid" title={words(t.distribution.type)}><Zone nominal={t.nominal} lower={t.lower} upper={t.upper} curve={review[t.id]?.curve} /><span className="sr-only">{words(t.distribution.type)}</span></td>
+                  <td className="num">{review[t.id]?.fraction_out_of_spec ? pct(review[t.id].fraction_out_of_spec, 2) : <span className="faint">none</span>}</td><td>{t.datum && <span className="datum">{t.datum}</span>}</td>
+                  <td className="muted"><Basis value={t.confidence} /></td></tr>))}
+              {rows.length === 0 && <tr><td colSpan={8} className="muted">Nothing matches “{filter}”.</td></tr>}
+            </tbody></table></div>)}
+          {data.tolerances.length > 0 && <div className="grid2">
+            <Panel title="Fits" flush>
+              <table className="grid"><thead><tr><th>Fit</th><th>Kind</th><th className="num">Clearance</th></tr></thead><tbody>
+                {data.fits.map((f) => <tr key={f.fit}><td>{readable(f.fit)}</td><td>{words(f.class)}</td><td className="num">{signed(f.min_clearance * 1000, 3)} to {signed(f.max_clearance * 1000, 3)} µm</td></tr>)}
+                {m && missingFits(m, data.tolerances).map((p) => <tr key={`${p.bore}|${p.shaft}`}><td colSpan={3}>
+                  <button className="btn small" onClick={() => void setFits([...m.spec.fits, { id: `${p.shaft}_in_${p.bore}`, shaft: p.shaft, bore: p.bore, role: "generic" }], "Fit added")}>Add fit: {p.shaft} in {p.bore}</button></td></tr>)}
+                {data.fits.length === 0 && (!m || missingFits(m, data.tolerances).length === 0) && <tr><td colSpan={3} className="muted">None. Two mating features with diameter tolerances can be compared as a fit.</td></tr>}
+              </tbody></table></Panel>
+            <Panel title="Dimensions that vary together" flush>
+              <table className="grid"><thead><tr><th>Pair</th><th className="num">Correlation</th><th>Value is</th></tr></thead><tbody>
+                {data.correlations.length === 0 && <tr><td colSpan={3} className="muted">None: every dimension varies on its own.</td></tr>}
+                {data.correlations.map((c, i) => <tr key={i}><td>{c.parameters.map(readable).join(" and ")}</td><td className="num">{c.coefficient}</td><td className="muted"><Basis value={c.basis} /></td></tr>)}
+              </tbody></table></Panel>
+          </div>}
+        </Screen>);
+    }}</Load></>
   );
 }
+
+/** A size with its limits stacked behind it, as on a drawing. */
+const Limits = ({ t }: { t: Tolerance }) => { const same = Math.abs(t.upper + t.lower) < 1e-12; return (
+  <span className="dim">{t.characteristic === "diameter" && "Ø"}{fmt(t.nominal, 7)}{same ? ` ±${fmt(t.upper)}` : <span><span>{t.upper === 0 ? "\u20070" : signed(t.upper).replace("-", "−")}</span><span>{t.lower === 0 ? "\u20070" : signed(t.lower).replace("-", "−")}</span></span>}</span>); };
 
 // ---------------------------------------------------------------- virtual assembly
 
@@ -416,7 +406,7 @@ export function VirtualAssemblyScreen() {
   const nominalPose = usePose(modelId, {});
   const variantPose = usePose(picked ? modelId : null, {}, picked?.values);
   useEffect(() => { if (set.error) notify("error", set.error); }, [set.error, notify]);
-  if (!modelId) return <NeedSelection what="model" action={<button className="btn primary" onClick={() => go("projects")}>Open projects</button>} />;
+  if (!modelId) return <NeedSelection what="model" />;
   const hasTol = (model.data?.spec.tolerances.length ?? 0) > 0;
   const joint = (v: Variant) => Object.values(v.joints)[0];
 
@@ -435,87 +425,80 @@ export function VirtualAssemblyScreen() {
     ...(detail.data?.deviations.slice(0, 8).map((d) => d.component) ?? [])]);
   const hasPlay = (set.data?.variants ?? []).some((v) => (joint(v)?.radial_play ?? 0) !== 0);
   const tint: Record<string, string> = {};
-  if (mode !== "nominal") changed.forEach((c) => { tint[c] = "#d9773a"; });
+  if (mode !== "nominal") changed.forEach((c) => { tint[c] = "fail"; });
 
+  const m = model.data;
+  const readable = (id: string) => (m?.spec.synthetic ? nameOf(id) : id);
+  const d = detail.data;
+  const small = unitsOf(!!slides).small[1];
   return (
-    <div className="page">
-      <div className="page-head"><h1>Virtual as-manufactured assemblies</h1><span className="sub">{model.data?.name}</span><span className="spacer" />
-        <Field label="Sampling"><select value={method} onChange={(e) => setMethod(e.target.value)} style={{ width: 150 }}>
-          <option value="monte_carlo">Monte Carlo</option><option value="latin_hypercube">Latin hypercube</option><option value="boundary">Boundary values</option><option value="corners">Worst-case corners</option></select></Field>
-        <Field label="Variants"><div style={{ width: 80 }}><Num value={samples} min={1} max={500} step={1} onChange={setSamples} /></div></Field>
-        <Field label="Seed"><div style={{ width: 80 }}><Num value={seed} step={1} onChange={setSeed} /></div></Field>
-        <button className="btn primary" disabled={!hasTol || set.loading || !(samples >= 1 && samples <= 500)} onClick={() => { setPicked(null); setRequest((r) => r + 1); }}><RefreshCw />Generate</button>
-      </div>
-      {!hasTol && <Alert kind="warn">This model has no tolerances. Define them in Manufacturing before generating variants.</Alert>}
-      <div className="split" style={{ gridTemplateColumns: `${hasAxes ? 372 : 330}px minmax(0, 1fr) 340px` }}>
-        <Panel title="Variants" flush foot={set.data ? `${set.data.method}, seed ${set.data.seed}${set.data.note ? " · " + set.data.note : ""}` : undefined}>
-          {request === 0 ? <Empty title="No variants generated">Choose a sampling method and generate virtual manufactured assemblies from the tolerance distributions.</Empty> : (
-            <Load state={set} label="Generating variants">{(d) => (
-              <table className="grid"><thead><tr><th>Variant</th>{hasAxes ? <><th className="num" title="Tilt of the joint axis from the real position of its seats">Axis tilt mrad</th>{hasGaps && <th className="num" title="Smallest radial gap of a journal over a full turn; negative: it binds">Gap µm</th>}</>
-                : <><th className="num">Backlash {unitsOf(!!slides).small[1]}</th>{hasPlay && <th className="num">Play µm</th>}</>}<th>Status</th></tr></thead><tbody>
-                {d.variants.map((v) => { const j = joint(v); return (
-                  <tr key={v.id} className={`click ${picked?.id === v.id ? "selected" : ""}`} onClick={() => setPicked(v)}>
-                    <td>{v.id}{worst?.id === v.id && <> <Badge kind="info" title={worstTitle}>worst</Badge></>}</td>
-                    {hasAxes ? <><td className="num">{fmt(tiltOf(v) * 1e3)}</td>{hasGaps && <td className={`num ${gapOf(v) < 0 ? "neg" : ""}`}>{signed(gapOf(v) * 1e3, 3)}</td>}</>
-                      : <><td className="num">{j ? fmt(j.backlash * unitsOf(!!j.slides).small[0]) : "–"}</td>{hasPlay && <td className="num">{j ? fmt(j.radial_play * 1e6) : "–"}</td>}</>}
-                    <td>{v.violations.length > 0 ? <Badge kind="bad">{v.violations[0].category.replace(/_/g, " ")}</Badge> : v.out_of_spec.length > 0 ? <Badge kind="warn">out of spec</Badge> : <Badge kind="ok">assembles</Badge>}</td></tr>); })}
-              </tbody></table>)}</Load>)}
-        </Panel>
-        <div className="col">
-          <div className="row center wrap">
-            <div className="steps views">{((isStep ? ["overlay", "nominal", "variant", "solids"] : ["overlay", "nominal", "variant"]) as (typeof mode)[]).map((k) => (
-              <button key={k} className={`step ${mode === k ? "active" : ""}`} onClick={() => setMode(k)}>{{ overlay: "Overlay", nominal: "Nominal", variant: "Variant", solids: "Real solids" }[k]}</button>))}</div>
-            {mode === "solids" ? <label className="row center muted small" style={{ gap: 6 }}>Deviations drawn
-              <select value={exaggerate} onChange={(e) => setExaggerate(Number(e.target.value))} style={{ width: 130 }} aria-label="Deviations drawn">
-                {[1, 5, 20, 50, 100].map((k) => <option key={k} value={k}>{k === 1 ? "true size" : `${k} times larger`}</option>)}</select>
-              {solids.loading && "Changing the solids…"}</label>
-              : <label className="row center muted small" style={{ gap: 6 }}>Deviation magnification ×{magnify}
-              <input type="range" min={1} max={1000} step={1} value={magnify} onChange={(e) => setMagnify(Number(e.target.value))} aria-label="Deviation magnification" /></label>}
-          </div>
-          {mode === "solids" && solids.error && <Alert kind="bad">{solids.error}</Alert>}
-          {mode === "solids" && solids.data && solids.data.not_applied.length > 0 && <Alert kind="warn">Drawn nominal, because the change was not possible{exaggerate > 1 ? " at this enlargement" : ""}: {solids.data.not_applied.join(", ")}.</Alert>}
-          {model.data && <Viewer modelId={model.data.id} stamp={model.data.geometry_fingerprint} components={model.data.components}
-            pose={mode === "variant" && variantPose ? variantPose : nominalPose} tint={tint}
-            meshes={mode === "solids" && modelId && solids.data ? Object.fromEntries(solids.data.parts.map((c) => [c, api.asMadeUrl(modelId, solids.data!.key, c, "stl")])) : undefined}
-            overlay={mode === "overlay" && picked && variantPose ? { pose: variantPose, magnify, changed } : null}
-            legend={picked && mode === "solids" ? `Orange: the real parts of this variant${exaggerate > 1 ? `, deviations drawn ${exaggerate} times larger` : ", at true size"}` : picked ? `Orange: components with deviating features · overlay wireframe shows the variant pose magnified ×${magnify} (Level C misalignment)` : "Select a variant to compare it with the nominal assembly"} />}
-        </div>
-        <Panel title={picked ? `Variant ${picked.id}` : "Feature deviations"} flush>
-          {!picked ? <Empty title="No variant selected">Select a variant to see exactly what changed.</Empty> : (
-            <Load state={detail} label="Regenerating geometry">{(d) => (
-              <div>
-                {d.variant.violations.map((v, i) => <div key={i} style={{ padding: 8 }}><Alert kind="bad"><b>{v.subject}</b>: {v.message}</Alert></div>)}
-                <div className="tree-group">Fits</div>
-                <table className="grid"><tbody>{d.variant.fits.map((f) => <tr key={f.fit}><td>{f.fit}</td><td><Badge kind={f.state === "clearance" ? "ok" : "warn"}>{f.state}</Badge></td><td className="num">{signed(f.clearance * 1000)} µm</td></tr>)}</tbody></table>
-                {d.variant.axes && Object.entries(d.variant.axes).map(([j, a]) => <div key={j}><div className="tree-group">Axis of {j}, from its real seats</div>
-                  <table className="grid"><tbody><tr><td>Moved sideways</td><td className="num">{fmt(a.offset * 1e6)} µm</td></tr><tr><td>Tilted</td><td className="num">{fmt(a.tilt * 1e3)} mrad</td></tr>
-                    {(d.variant.running_gaps ?? []).filter((g) => g.joint === j).map((g) => <tr key={g.fit}><td>Smallest gap, {g.fit}</td><td className={`num ${g.gap_mm < 0 ? "neg" : ""}`}>{signed(g.gap_mm * 1e3)} µm</td></tr>)}</tbody></table></div>)}
-                {levelB && <><div className="tree-group">Real solids of this variant (Level B, measured)</div>
-                  <table className="grid"><thead><tr><th>Feature</th><th className="num">⌀ mm</th><th className="num">Axis moved µm</th></tr></thead><tbody>
-                    {levelB.features.map((f) => <tr key={f.feature} title={f.component}><td className="wrap">{f.feature}</td>
-                      {f.measured ? <><td className="num">{f.measured.diameter_mm.toFixed(4)}</td><td className="num">{f.measured.offset_mm.map((v) => signed(Math.abs(v) < 5e-7 ? 0 : v * 1e3, 3)).join(", ")}</td></>
-                        : <td colSpan={2} className="wrap neg">{f.reason}</td>}</tr>)}
-                    {levelB.changed_components.map((c) => <tr key={c.component}><td className="wrap">{c.name}: material</td><td className="num" colSpan={2}>{signed(c.volume_change_mm3, 3)} mm³{c.mass_change_kg != null ? `, ${signed(c.mass_change_kg * 1e6, 3)} mg` : ""}</td></tr>)}
-                  </tbody></table>
-                  <div style={{ padding: 8 }}><button className="btn small" disabled={exporting || levelB.changed_components.length === 0} onClick={() => void download()}><Download />{exporting ? "Writing STEP…" : `Changed parts as STEP (${levelB.changed_components.length})`}</button></div></>}
-                {d.geometry?.level === "A" && <><div className="tree-group">Regenerated geometry (Level A, measured)</div>
-                  <table className="grid"><tbody>
-                    {Object.entries(d.geometry.measured_dimensions_mm).map(([k, v]) => <tr key={k}><td>{k.replace(/_/g, " ")}</td><td className="num">{fmt(v, 8)} mm</td></tr>)}
-                    {Object.entries(d.geometry.interfaces).map(([k, v]) => <tr key={k}><td>{k.replace(/_/g, " ")} radial clearance</td><td className="num">{signed(v.radial_clearance_mm * 1000)} µm</td></tr>)}
-                    {Object.entries(d.geometry.interfaces).filter(([, v]) => v.interference_mm3 > 1e-9).map(([k, v]) => <tr key={`${k}i`}><td>{k.replace(/_/g, " ")} interference volume</td><td className="num neg">{fmt(v.interference_mm3)} mm³</td></tr>)}
-                  </tbody></table></>}
-                {d.variant.stages.length > 0 && <><div className="tree-group">Gear stages (Level C, reduced order)</div>
-                <table className="grid"><tbody>{d.variant.stages.map((s) => <tr key={s.stage}><td>{s.stage}</td><td className="num">{fmt(s.backlash_angle * 1e3)} mrad</td>
-                  <td className="num">{fmt(s.min_mesh_backlash_mm * 1e3)} µm mesh</td><td>{s.binding ? <Badge kind="bad">binds</Badge> : <Badge kind="ok">free</Badge>}</td></tr>)}</tbody></table></>}
-                <div className="tree-group">Dimension deviations</div>
-                <table className="grid"><thead><tr><th>Tolerance</th><th className="num">Nominal</th><th className="num">Actual</th><th className="num">Δ</th><th /></tr></thead><tbody>
-                  {d.deviations.map((x) => <tr key={x.tolerance}><td title={x.component}>{x.tolerance}</td><td className="num">{fmt(x.nominal, 6)}</td><td className="num">{fmt(x.actual, 6)}</td>
-                    <td className="num">{signed(x.deviation, 3)}</td><td>{x.in_spec ? "" : <Badge kind="warn">out</Badge>}</td></tr>)}
-                </tbody></table>
-                <p className="small faint" style={{ padding: 8 }}>{d.levels_note}</p>
-              </div>)}</Load>)}
-        </Panel>
-      </div>
-    </div>
+    <Screen title={picked ? `Assembly ${picked.id}` : "Virtual assemblies"} bleed about={picked ? <>{picked.violations.length > 0 ? <span className="neg">It does not go together: {picked.violations[0].message}.</span> : picked.out_of_spec.length > 0 ? `It goes together, although ${picked.out_of_spec.length === 1 ? "one dimension is" : `${picked.out_of_spec.length} dimensions are`} outside the limits.` : "It goes together, and every dimension is within its limits."}</>
+      : "Single assemblies as they would come off the machines, drawn from the tolerances. Choose one to see where it differs from the drawing."}
+      actions={picked && <><div className="seg views" role="group" aria-label="What is drawn">{((isStep ? ["overlay", "nominal", "variant", "solids"] : ["overlay", "nominal", "variant"]) as (typeof mode)[]).map((k) => (
+          <button key={k} className={mode === k ? "on" : ""} aria-pressed={mode === k} onClick={() => setMode(k)}>{{ overlay: "Against the drawing", nominal: "Drawing", variant: "As made", solids: "Real solids" }[k]}</button>))}</div>
+        {mode === "solids" ? <label className="row center muted" style={{ gap: 7 }}>Deviations
+          <select value={exaggerate} onChange={(e) => setExaggerate(Number(e.target.value))} style={{ width: 120 }} aria-label="Deviations drawn">
+            {[1, 5, 20, 50, 100].map((k) => <option key={k} value={k}>{k === 1 ? "true size" : `${k} × larger`}</option>)}</select>{solids.loading && <Spinner />}</label>
+          : mode === "overlay" && <label className="row center muted" style={{ gap: 7 }}>Deviations {magnify} × larger
+            <input type="range" min={1} max={1000} step={1} value={magnify} onChange={(e) => setMagnify(Number(e.target.value))} aria-label="Deviation magnification" /></label>}</>}
+      leftLabel="Assemblies" leftWidth={hasAxes ? 336 : 304} leftFlush
+      leftFoot={<button className="btn primary" disabled={!hasTol || set.loading || !(samples >= 1 && samples <= 500)} onClick={() => { setPicked(null); setRequest((r) => r + 1); }}>{set.loading ? "Building…" : "Generate"}</button>}
+      left={<>
+        <div className="form" style={{ padding: "16px 18px 12px" }}>
+          <Field label="Sampling" wide><select value={method} onChange={(e) => setMethod(e.target.value)}>
+            <option value="monte_carlo">Monte Carlo</option><option value="latin_hypercube">Latin hypercube</option><option value="boundary">One dimension at its limit</option><option value="corners">Every dimension at a limit</option></select></Field>
+          <Field label="Variants"><Num value={samples} min={1} max={500} step={1} onChange={setSamples} /></Field>
+          <Field label="Seed"><Num value={seed} step={1} onChange={setSeed} /></Field></div>
+        {request === 0 ? null : (
+          <Load state={set} label="Building assemblies">{(q) => (<>
+            <table className="grid"><thead><tr><th style={{ paddingLeft: 18 }}>Assembly</th>{hasAxes ? <><th className="num" title="Tilt of the joint axis from the real position of its seats">Tilt, mrad</th>{hasGaps && <th className="num" title="Smallest radial gap of a journal over a full turn; negative: it binds">Gap, µm</th>}</>
+              : <><th className="num">Backlash, {small}</th>{hasPlay && <th className="num">Play, µm</th>}</>}</tr></thead><tbody>
+              {q.variants.map((v) => { const j = joint(v); const bad = v.violations.length > 0; return (
+                <tr key={v.id} className={`click ${picked?.id === v.id ? "selected" : ""}`} tabIndex={0} onClick={() => setPicked(v)} onKeyDown={(e) => { if (e.key === "Enter") setPicked(v); }}>
+                  <td style={{ paddingLeft: 18 }}><Badge kind={bad ? "bad" : v.out_of_spec.length ? "warn" : "ok"} title={bad ? words(v.violations[0].category) : v.out_of_spec.length ? "a dimension is out of its limits" : "goes together"}>{v.id}</Badge>{worst?.id === v.id && <small title={worstTitle}>furthest out</small>}</td>
+                  {hasAxes ? <><td className="num">{fmt(tiltOf(v) * 1e3)}</td>{hasGaps && <td className={`num ${gapOf(v) < 0 ? "neg" : ""}`}>{signed(gapOf(v) * 1e3, 3)}</td>}</>
+                    : <><td className="num">{j ? fmt(j.backlash * unitsOf(!!j.slides).small[0]) : "–"}</td>{hasPlay && <td className="num">{j ? fmt(j.radial_play * 1e6) : "–"}</td>}</>}</tr>); })}
+            </tbody></table>
+            {q.note && <p className="small faint" style={{ padding: "10px 18px" }}>{cap(q.note)}.</p>}</>)}</Load>)}
+      </>}
+      rightLabel="What differs" rightWidth={352} right={picked && (
+        <Load state={detail} label="Measuring the parts">{(x) => (<>
+          {x.variant.violations.map((v, i) => <Alert key={i} kind="bad"><b>{readable(v.subject)}</b>: {v.message}</Alert>)}
+          {x.variant.fits.length > 0 && <Panel title="Fits"><table className="grid"><tbody>{x.variant.fits.map((f) => <tr key={f.fit}><td>{readable(f.fit)}</td><td className="muted">{words(f.state)}</td><td className="num">{signed(f.clearance * 1000, 3)} µm</td></tr>)}</tbody></table></Panel>}
+          {x.variant.axes && Object.entries(x.variant.axes).map(([j, a]) => <Panel key={j} title={`Axis of ${j}, from its real seats`}>
+            <table className="grid"><tbody><tr><td>Moved sideways</td><td className="num">{fmt(a.offset * 1e6)} µm</td></tr><tr><td>Tilted</td><td className="num">{fmt(a.tilt * 1e3)} mrad</td></tr>
+              {(x.variant.running_gaps ?? []).filter((g) => g.joint === j).map((g) => <tr key={g.fit}><td>Smallest gap, {plainName(g.fit)}</td><td className={`num ${g.gap_mm < 0 ? "neg" : ""}`}>{signed(g.gap_mm * 1e3)} µm</td></tr>)}</tbody></table></Panel>)}
+          {levelB && <Panel title="Measured on the real solids">
+            <table className="grid"><thead><tr><th>Feature</th><th className="num">Ø mm</th><th className="num">Axis moved µm</th></tr></thead><tbody>
+              {levelB.features.map((f) => <tr key={f.feature} title={f.component}><td className="wrap">{nameOf(f.feature)}</td>
+                {f.measured ? <><td className="num">{f.measured.diameter_mm.toFixed(4)}</td><td className="num">{f.measured.offset_mm.map((v) => signed(Math.abs(v) < 5e-7 ? 0 : v * 1e3, 3)).join(", ")}</td></>
+                  : <td colSpan={2} className="wrap neg">{f.reason}</td>}</tr>)}
+              {levelB.changed_components.map((c) => <tr key={c.component}><td className="wrap">{nameOf(c.name)}: material</td><td className="num" colSpan={2}>{signed(c.volume_change_mm3, 3)} mm³{c.mass_change_kg != null ? `, ${signed(c.mass_change_kg * 1e6, 3)} mg` : ""}</td></tr>)}
+            </tbody></table>
+            <button className="btn small" style={{ marginTop: 10 }} disabled={exporting || levelB.changed_components.length === 0} onClick={() => void download()}>{exporting ? "Writing STEP…" : `Changed parts as STEP (${levelB.changed_components.length})`}</button></Panel>}
+          {x.geometry?.level === "A" && <Panel title="Measured on the regenerated parts">
+            <table className="grid"><tbody>
+              {Object.entries(x.geometry.measured_dimensions_mm).map(([k, v]) => <tr key={k}><td>{words(k)}</td><td className="num">{fmt(v, 7)} mm</td></tr>)}
+              {Object.entries(x.geometry.interfaces).map(([k, v]) => <tr key={k}><td>{words(k)}, radial clearance</td><td className="num">{signed(v.radial_clearance_mm * 1000, 3)} µm</td></tr>)}
+              {Object.entries(x.geometry.interfaces).filter(([, v]) => v.interference_mm3 > 1e-9).map(([k, v]) => <tr key={`${k}i`}><td>{words(k)}, overlap</td><td className="num neg">{fmt(v.interference_mm3)} mm³</td></tr>)}
+            </tbody></table></Panel>}
+          {x.variant.stages.length > 0 && <Panel title="Gear stages"><table className="grid"><thead><tr><th>Stage</th><th className="num">Backlash</th><th className="num">Tightest mesh</th></tr></thead>
+            <tbody>{x.variant.stages.map((s) => <tr key={s.stage}><td>{readable(s.stage)}</td><td className="num">{fmt(s.backlash_angle * 1e3)} mrad</td><td className={`num ${s.binding ? "neg" : ""}`}>{fmt(s.min_mesh_backlash_mm * 1e3)} µm{s.binding ? ", binds" : ""}</td></tr>)}</tbody></table></Panel>}
+          <Panel title="Dimensions, furthest from the middle first"><table className="grid"><thead><tr><th>Dimension</th><th className="num">Actual</th><th className="num">Off by</th></tr></thead><tbody>
+            {x.deviations.map((v) => <tr key={v.tolerance} title={`${v.tolerance} on ${v.component}, designed ${fmt(v.nominal, 6)} ${unitText(v.unit)}`}><td>{readable(v.tolerance)}</td><td className="num">{fmt(v.actual, 6)}</td>
+              <td className={`num ${v.in_spec ? "" : "neg"}`}>{signed(v.deviation, 2)} {unitText(v.unit)}</td></tr>)}
+          </tbody></table></Panel>
+          <p className="small faint">{x.levels_note}.</p>
+        </>)}</Load>)}>
+      {!hasTol && m && <div style={{ padding: 28 }}><Empty title="This model has no tolerance" action={<button className="btn primary" onClick={() => go("tolerances")}>Define tolerances</button>}>Without them every assembly is the same.</Empty></div>}
+      {hasTol && m && <div style={{ height: "100%", position: "relative" }}>
+        {mode === "solids" && solids.error && <div className="hud top" style={{ top: 50 }}><Alert kind="bad">{solids.error}</Alert></div>}
+        {mode === "solids" && solids.data && solids.data.not_applied.length > 0 && <div className="hud top" style={{ top: 50 }}><Alert kind="warn">Drawn nominal, because the change was not possible{exaggerate > 1 ? " at this enlargement" : ""}: {solids.data.not_applied.join(", ")}.</Alert></div>}
+        <Viewer modelId={m.id} stamp={m.geometry_fingerprint} components={m.components}
+          pose={mode === "variant" && variantPose ? variantPose : nominalPose} tint={tint}
+          meshes={mode === "solids" && modelId && solids.data ? Object.fromEntries(solids.data.parts.map((c) => [c, api.asMadeUrl(modelId, solids.data!.key, c, "stl")])) : undefined}
+          overlay={mode === "overlay" && picked && variantPose ? { pose: variantPose, magnify, changed } : null}
+          legend={picked && mode === "solids" ? `Red: the real parts of this variant${exaggerate > 1 ? `, deviations drawn ${exaggerate} times larger` : ", at true size"}.` : picked && d ? `Red: parts with the largest deviations.${mode === "overlay" ? ` Blue outline: the drawing. The distance between them is drawn ${magnify} times larger.` : ""}` : "Generate assemblies, then choose one to compare it with the drawing."} /></div>}
+    </Screen>
   );
 }

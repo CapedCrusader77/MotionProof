@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { FileUp, Play, Plus, Sparkles, Star, Trash2, X } from "lucide-react";
+import { FileUp, X } from "lucide-react";
 import { api } from "../lib/api";
 import { useAsync } from "../hooks/useAsync";
 import { useExperiment, useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import type { Procurement, ProcurementRow } from "../lib/types";
-import { Alert, Badge, Empty, Field, Num, Panel, Stat, fmt, pct } from "../components/ui";
-import { HBars, Points } from "../components/charts";
-import { JobLine, NoExperiment, useAnalysis } from "./analysis";
+import { nameOf, plainName, words } from "../lib/names";
+import { Alert, Badge, Empty, Field, Num, Panel, Screen, Stat, cap, fmt, metricFmt, metricLabel, pct } from "../components/ui";
+import { HBars, Points, Rate } from "../components/charts";
+import { NoExperiment, RunFoot, useAnalysis } from "./analysis";
 
 /* Parts choice: which combination of catalogue options is the cheapest that still meets the
    motion target in simulation? Same engine as `motionproof procure`. */
@@ -23,7 +24,7 @@ const DRIVE_PATCH: Record<Exclude<DriveChange, "none" | "custom">, Record<string
   stepper: { controller: { kind: "stepper" } },
 };
 const DRIVE_LABEL: Record<DriveChange, string> = {
-  none: "drive unchanged", output_encoder: "+ output encoder", stepper: "stepper instead", custom: "custom drive change" };
+  none: "Same drive", output_encoder: "With output encoder", stepper: "Stepper instead", custom: "Own drive change" };
 function driveKind(drives?: Record<string, Record<string, unknown>>): DriveChange {
   const first = drives && Object.values(drives)[0];
   if (!first) return "none";
@@ -69,19 +70,7 @@ function toConfig(slots: Slot[], joints: string[]) {
   }))]));
 }
 
-/** Pass-rate interval drawn against the target: the decision rule at a glance. */
-function IntervalBar({ row, target, from }: { row: ProcurementRow; target: number; from: number }) {
-  if (!row.interval) return <span className="muted small">not simulated</span>;
-  const [lo, hi] = row.interval;
-  const x = (v: number) => `${((v - from) / (1 - from)) * 100}%`;
-  return (
-    <div className="ivbar" title={`${pct(lo)} to ${pct(hi)}; target ${pct(target, 0)}`}>
-      <span className={`ivbar-range ${VERDICT[row.verdict]}`} style={{ left: x(lo), width: `calc(${x(hi)} - ${x(lo)} + 2px)` }} />
-      <span className="ivbar-point" style={{ left: x(row.pass_rate ?? 0) }} />
-      <span className="ivbar-target" style={{ left: x(target) }} />
-    </div>);
-}
-/** Left end of the interval bars: a round 5 % below the lowest bound or target, so close calls are visible. */
+/** Left end of the interval marks: a round 5 % below the lowest bound or target, so close calls are visible. */
 const barFrom = (rows: ProcurementRow[], target: number) =>
   Math.max(0, Math.floor(Math.min(target, ...rows.flatMap((r) => (r.interval ? [r.interval[0]] : []))) * 20) / 20 - 0.05);
 
@@ -159,130 +148,84 @@ export function ProcurementScreen() {
   // one axis for every slot, a round 10 % below the lowest mean, so differences are visible
   const effFrom = done ? Math.max(0, Math.floor(Math.min(1, ...Object.values(done.slot_effects).flatMap((e) =>
     Object.values(e.mean_pass_rate).filter((v): v is number => v !== null))) * 10) * 10 - 10) : 0;
-  const unit = done ? `${done.currency}${done.costs_are_synthetic ? " (synthetic)" : ""}` : "";
+  const unit = done ? `${done.currency}${done.costs_are_synthetic && !/synthetic/i.test(done.currency) ? " (synthetic)" : ""}` : "";
 
+  const goal = done ? (done.target.constraint === "all" ? "every requirement" : plainName(done.target.constraint)) : "";
+  const verdict = (x: ProcurementRow) => ({ QUALIFIES: "meets the target", FAILS: "misses it", UNDECIDED: "not decided", "OVER BUDGET": "over budget" })[x.verdict];
   return (
-    <div className="page">
-      <div className="page-head"><h1>Parts choice</h1><span className="sub">{exp.data?.name} · cheapest parts that still meet the motion target, or none</span></div>
-      <div className="split two" style={{ gridTemplateColumns: "minmax(400px, 460px) minmax(0, 1fr)" }}>
-        <div className="col">
-          <Panel title="Target" actions={exampleFits ? <button className="btn small" onClick={loadExample} title="Bearings and gearbox options of docs/parts-choice.md, synthetic costs"><Sparkles />Load elbow example</button> : undefined}>
-            <div className="form">
-              <Field label="Constraint that must pass" wide>
-                <select value={target} onChange={(e) => setConstraint(e.target.value)} aria-label="Target constraint">
-                  {cons.map((c) => <option key={c.name} value={c.name}>{c.name.replace(/_/g, " ")}</option>)}
-                  <option value="all">all constraints</option></select></Field>
-              <Field label="Minimum pass rate"><Num value={minPass} min={0.5} max={0.999} onChange={setMinPass} /></Field>
-              <Field label="Confidence"><Num value={confidence} min={0.51} max={0.999} onChange={setConfidence} /></Field>
-              <Field label="Scenarios per option"><Num value={samples} min={10} max={5000} step={10} onChange={setSamples} /></Field>
-              <Field label="Seed"><Num value={seed} min={0} step={1} onChange={setSeed} /></Field>
-              <Field label="Budget per assembly" hint="blank: no limit"><Num value={budget} min={0} onChange={setBudget} ariaLabel="Budget per assembly" /></Field>
-              <Field label="Currency"><input className="input" value={currency} onChange={(e) => setCurrency(e.target.value)} aria-label="Currency" /></Field>
-              <Field label="Costs are" wide>
-                <div className="seg" role="radiogroup" aria-label="Cost basis">
-                  <button role="radio" aria-checked={synthetic === true} className={synthetic === true ? "on" : ""} onClick={() => setSynthetic(true)}>Synthetic</button>
-                  <button role="radio" aria-checked={synthetic === false} className={synthetic === false ? "on" : ""} onClick={() => setSynthetic(false)}>Real quotes</button>
-                </div></Field>
-            </div>
-          </Panel>
-          <Panel title="Catalogue" actions={<button className="btn small" onClick={() => setSlots([...slots, { name: `slot ${slots.length + 1}`, options: [{ name: "Option 1", cost: 1, changes: [] }] }])}><Plus />Slot</button>}
-            foot={<>Each option replaces a tolerance with a uniform range it delivers, or scales its spread about the centre (below 1 tightens), and can change the drive (an output encoder, or a stepper instead of the servo). A measured batch CSV (<code>part_id,tolerance,value,unit</code>) replaces the assumption for the tolerances it measured.</>}>
-            <datalist id="tol-ids">{ids.map((t) => <option key={t} value={t} />)}</datalist>
-            {slots.map((s, si) => (
-              <div key={si} className="slot">
-                <div className="row center">
-                  <input className="input slot-name" value={s.name} onChange={(e) => edit(si, (x) => ({ ...x, name: e.target.value }))} aria-label={`Slot ${si + 1} name`} />
-                  <span className="spacer" />
-                  <button className="btn ghost small" onClick={() => edit(si, (x) => ({ ...x, options: [...x.options, { name: `Option ${x.options.length + 1}`, cost: 1, changes: [] }] }))}><Plus />Option</button>
-                  {slots.length > 1 && <button className="btn ghost small" onClick={() => setSlots(slots.filter((_, i) => i !== si))} aria-label={`Remove slot ${s.name}`}><Trash2 /></button>}
-                </div>
-                {s.options.map((o, oi) => (
-                  <div key={oi} className="opt">
-                    <div className="row center">
-                      <input className="input" value={o.name} onChange={(e) => editOpt(si, oi, (x) => ({ ...x, name: e.target.value }))} aria-label={`${s.name} option ${oi + 1} name`} />
-                      <div style={{ width: 92 }}><Num value={o.cost} min={0} onChange={(v) => editOpt(si, oi, (x) => ({ ...x, cost: v }))} ariaLabel={`Cost of ${o.name}`} /></div>
-                      {s.options.length > 1 && <button className="btn ghost small" onClick={() => edit(si, (x) => ({ ...x, options: x.options.filter((_, i) => i !== oi) }))} aria-label={`Remove ${o.name}`}><X /></button>}
-                    </div>
-                    {o.changes.map((c, ci) => {
-                      const set = (p: Partial<Change>) => editOpt(si, oi, (x) => ({ ...x, changes: x.changes.map((y, i) => (i === ci ? { ...y, ...p } : y)) }));
-                      return (
-                        <div key={ci} className={`change ${c.mode}`}>
-                          <input className="input" list="tol-ids" value={c.tol} placeholder="tolerance id" onChange={(e) => set({ tol: e.target.value })} aria-label="Tolerance" />
-                          <select value={c.mode} onChange={(e) => set({ mode: e.target.value as Change["mode"] })} aria-label="Change kind">
-                            <option value="uniform">delivers</option><option value="scale">scale ×</option></select>
-                          {c.mode === "scale" ? <Num value={c.scale} min={0.01} onChange={(v) => set({ scale: v })} ariaLabel="Scale" />
-                            : <><Num value={c.low} onChange={(v) => set({ low: v })} ariaLabel="Low" /><Num value={c.high} onChange={(v) => set({ high: v })} ariaLabel="High" /></>}
-                          <button className="btn ghost small" onClick={() => editOpt(si, oi, (x) => ({ ...x, changes: x.changes.filter((_, i) => i !== ci) }))} aria-label="Remove change"><X /></button>
-                        </div>);
-                    })}
-                    <div className="row center small">
-                      <button className="btn ghost small" onClick={() => editOpt(si, oi, (x) => ({ ...x, changes: [...x.changes, uniform("", 0, 0)] }))}><Plus />Tolerance change</button>
-                      <select className="drive-pick" value={o.drive ?? "none"} disabled={joints.length === 0} aria-label={`Drive change of ${o.name}`}
-                        title={`Drive change, applied to ${joints.join(", ") || "no joint"}: an output encoder closes the loop around backlash (dual loop); a stepper runs open loop and can lose steps`}
-                        onChange={(e) => editOpt(si, oi, (x) => ({ ...x, drive: e.target.value as DriveChange }))}>
-                        {(["none", "output_encoder", "stepper", ...(o.drive === "custom" ? ["custom"] : [])] as DriveChange[]).map((k) => <option key={k} value={k}>{DRIVE_LABEL[k]}</option>)}
-                      </select>
-                      {o.batch ? <Badge kind="info" title="Measured batch: replaces the assumed distributions it covers">{o.batch.file}
-                        <button className="chip-x" onClick={() => editOpt(si, oi, (x) => ({ ...x, batch: undefined }))} aria-label="Remove batch"><X /></button></Badge>
-                        : <label className="btn ghost small"><FileUp />Batch CSV<input type="file" accept=".csv,text/csv" hidden onChange={(e) => readBatch(si, oi, e.target.files?.[0])} /></label>}
-                    </div>
-                  </div>))}
-              </div>))}
-            {!touched && lostBatches.length > 0 && <Alert kind="info">The last run used a measured batch for {lostBatches.join(", ")}. Attach the CSV again to rerun it the same way.</Alert>}
-            {problem && <Alert kind="warn">{problem}</Alert>}
-            <div className="row center" style={{ marginTop: 10 }}>
-              <span className="muted small">{combos} combination{combos === 1 ? "" : "s"} × {samples} scenarios</span>
-              <span className="spacer" /><JobLine job={run.job} onCancel={run.cancel} />
-              <button className="btn primary" disabled={run.busy || !!problem} onClick={start}><Play />Run parts choice</button>
-            </div>
-          </Panel>
+    <Screen title={!done ? "The cheapest parts that still meet the target" : rec ? `Buy ${label(rec)}` : "None of these parts meets the target"}
+      about={!done ? "Lists the parts you could buy, with what they cost and what they deliver, builds every combination from the same random assemblies and picks the cheapest one that surely meets the target. Or none."
+        : rec ? <>{fmt(rec.cost)} {unit} per assembly. {pct(rec.pass_rate)} of the assemblies meet {goal}, {pct(rec.interval![0])} to {pct(rec.interval![1])}. A simulation, not a test on hardware.</>
+          : <>{done.decision.replace("No option meets the target in simulation.", "").trim() || "Nothing is recommended in its place."} The target: {goal} in at least {pct(done.target.min_pass, 0)} of the assemblies.</>}
+      actions={exampleFits && !done ? <button className="btn" onClick={loadExample} title="Bearings and gearbox options of docs/parts-choice.md, synthetic costs">Load elbow example</button> : undefined}
+      leftWidth={400} left={<>
+        <Panel title="Target" actions={exampleFits && done ? <button className="btn small" onClick={loadExample} title="Bearings and gearbox options of docs/parts-choice.md, synthetic costs">Load elbow example</button> : undefined}>
+          <div className="form">
+            <Field label="Requirement" wide><select value={target} onChange={(e) => setConstraint(e.target.value)} aria-label="Target constraint">{cons.map((c) => <option key={c.name} value={c.name}>{nameOf(c.name)}</option>)}<option value="all">All requirements</option></select></Field>
+            <Field label="Must pass (%)"><Num value={Number((100 * minPass).toPrecision(6))} min={50} max={99.9} onChange={(v) => setMinPass(v / 100)} ariaLabel="Minimum pass rate" /></Field>
+            <Field label="Confidence (%)"><Num value={Number((100 * confidence).toPrecision(6))} min={51} max={99.9} onChange={(v) => setConfidence(v / 100)} ariaLabel="Confidence" /></Field>
+            <Field label="Budget per assembly"><Num value={budget} min={0} onChange={setBudget} ariaLabel="Budget per assembly" /></Field>
+            <Field label="Currency"><input className="input" value={currency} onChange={(e) => setCurrency(e.target.value)} aria-label="Currency" /></Field>
+            <div className="field wide"><span>The costs are</span><div className="seg" role="radiogroup" aria-label="Cost basis">
+              <button role="radio" aria-checked={synthetic === true} className={synthetic === true ? "on" : ""} onClick={() => setSynthetic(true)}>Synthetic</button><button role="radio" aria-checked={synthetic === false} className={synthetic === false ? "on" : ""} onClick={() => setSynthetic(false)}>Real quotes</button></div></div>
+          </div></Panel>
+        <Panel title="What you could buy" actions={<button className="btn small" onClick={() => { setTouched(true); setSlots([...slots, { name: `slot ${slots.length + 1}`, options: [{ name: "Option 1", cost: 1, changes: [] }] }]); }}>Add a part</button>}>
+          <datalist id="tol-ids">{ids.map((t) => <option key={t} value={t}>{nameOf(t)}</option>)}</datalist>
+          {slots.map((s, si) => (
+            <div key={si} className="slot">
+              <div className="row center"><input className="input slot-name" value={s.name} onChange={(e) => edit(si, (x) => ({ ...x, name: e.target.value }))} aria-label={`Slot ${si + 1} name`} /><span className="spacer" />
+                {slots.length > 1 && <button className="btn ghost small" onClick={() => { setTouched(true); setSlots(slots.filter((_, i) => i !== si)); }} aria-label={`Remove slot ${s.name}`}>Remove</button>}</div>
+              {s.options.map((o, oi) => (
+                <div key={oi} className="opt">
+                  <div className="row center" style={{ gap: 6 }}><input className="input" value={o.name} onChange={(e) => editOpt(si, oi, (x) => ({ ...x, name: e.target.value }))} aria-label={`${s.name} option ${oi + 1} name`} />
+                    <div style={{ width: 84, flex: "none" }}><Num value={o.cost} min={0} onChange={(v) => editOpt(si, oi, (x) => ({ ...x, cost: v }))} ariaLabel={`Cost of ${o.name}`} /></div>
+                    <button className="btn ghost small" disabled={s.options.length === 1} onClick={() => edit(si, (x) => ({ ...x, options: x.options.filter((_, i) => i !== oi) }))} aria-label={`Remove ${o.name}`}><X /></button></div>
+                  {o.changes.map((c, ci) => {
+                    const set = (p: Partial<Change>) => editOpt(si, oi, (x) => ({ ...x, changes: x.changes.map((y, i) => (i === ci ? { ...y, ...p } : y)) }));
+                    return (
+                      <div key={ci} className={`change ${c.mode}`}>
+                        <input className="input" list="tol-ids" value={c.tol} placeholder="tolerance" title={c.tol ? nameOf(c.tol) : undefined} onChange={(e) => set({ tol: e.target.value })} aria-label="Tolerance" />
+                        <select value={c.mode} onChange={(e) => set({ mode: e.target.value as Change["mode"] })} aria-label="Change kind"><option value="uniform">delivers</option><option value="scale">scale ×</option></select>
+                        {c.mode === "scale" ? <Num value={c.scale} min={0.01} onChange={(v) => set({ scale: v })} ariaLabel="Scale" /> : <><Num value={c.low} onChange={(v) => set({ low: v })} ariaLabel="Low" /><Num value={c.high} onChange={(v) => set({ high: v })} ariaLabel="High" /></>}
+                        <button className="btn ghost small" onClick={() => editOpt(si, oi, (x) => ({ ...x, changes: x.changes.filter((_, i) => i !== ci) }))} aria-label="Remove change"><X /></button>
+                      </div>);
+                  })}
+                  <div className="row center" style={{ gap: 6, marginTop: 6 }}><button className="btn ghost small" onClick={() => editOpt(si, oi, (x) => ({ ...x, changes: [...x.changes, uniform("", 0, 0)] }))}>Add what it delivers</button><span className="spacer" />
+                    <select className="drive-pick" value={o.drive ?? "none"} disabled={joints.length === 0} aria-label={`Drive change of ${o.name}`} title={`For ${joints.join(", ") || "no joint"}. An output encoder closes the loop around the backlash; a stepper runs open loop and can lose steps.`}
+                      onChange={(e) => editOpt(si, oi, (x) => ({ ...x, drive: e.target.value as DriveChange }))}>{(["none", "output_encoder", "stepper", ...(o.drive === "custom" ? ["custom"] : [])] as DriveChange[]).map((k) => <option key={k} value={k}>{DRIVE_LABEL[k]}</option>)}</select>
+                    {o.batch ? <span className="row center small" title="Measured batch: replaces the distributions it covers" style={{ gap: 4 }}>{o.batch.file}<button className="chip-x" onClick={() => editOpt(si, oi, (x) => ({ ...x, batch: undefined }))} aria-label="Remove batch"><X /></button></span>
+                      : <label className="btn ghost small" title="Measurements of parts from this supplier: part_id,tolerance,value,unit"><FileUp />Batch CSV<input type="file" accept=".csv,text/csv" hidden onChange={(e) => readBatch(si, oi, e.target.files?.[0])} /></label>}</div>
+                </div>))}
+              <button className="btn ghost small" style={{ marginTop: 6 }} onClick={() => edit(si, (x) => ({ ...x, options: [...x.options, { name: `Option ${x.options.length + 1}`, cost: 1, changes: [] }] }))}>Add an option</button>
+            </div>))}
+          <p className="note">An option can state the range that it delivers for a tolerance, or how much narrower it is, and can change the drive. Measurements of a real batch take the place of both.</p>
+          {!touched && lostBatches.length > 0 && <Alert kind="info">The last run used measurements for {lostBatches.join(", ")}. Attach the files again to run it the same way.</Alert>}</Panel>
+        <Panel title="Effort"><div className="form"><Field label="Assemblies each"><Num value={samples} min={10} max={5000} step={10} onChange={setSamples} ariaLabel="Scenarios per option" /></Field><Field label="Seed"><Num value={seed} min={0} step={1} onChange={setSeed} /></Field></div></Panel></>}
+      leftFoot={<RunFoot a={run} text="Run parts choice" disabled={!!problem} onRun={start}><span className="small muted">{problem ?? `${combos} ${combos === 1 ? "combination" : "combinations"} of ${samples} assemblies`}</span></RunFoot>}>
+      {!done ? !run.busy && <Empty title={r ? "The run was stopped" : "Nothing compared yet"}>{exampleFits ? "The elbow example fills in a catalogue of bearings and gearboxes with made-up costs." : "List the parts you could buy on the left."}</Empty> : (<>
+        <Panel title="Every combination">
+          <div className="table-wrap"><table className="grid"><thead><tr>{Object.keys(rows[0]?.parts ?? {}).map((k) => <th key={k}>{cap(k)}</th>)}<th className="num">Cost</th><th className="num">Pass</th><th className="wide-only" style={{ width: "22%", minWidth: 130 }}>{pct(from, 0)} to 100 %, target dashed</th><th>Result</th></tr></thead><tbody>
+            {rows.map((x) => (<tr key={label(x)} className={`click ${sel && label(sel) === label(x) ? "selected" : ""}`} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") setPick(label(x)); }} onClick={() => setPick(label(x))}>
+              {Object.values(x.parts).map((p, i) => <td key={i}>{rec && label(rec) === label(x) ? <b style={{ fontWeight: 600 }}>{p}</b> : p}</td>)}<td className="num">{fmt(x.cost)}</td><td className="num">{x.pass_rate !== undefined ? pct(x.pass_rate) : "–"}</td>
+              <td className="mid wide-only">{x.interval ? <Rate value={x.pass_rate ?? 0} interval={x.interval} target={done.target.min_pass} from={from} tone={x.verdict === "QUALIFIES" ? "ok" : x.verdict === "FAILS" ? "fails" : "open"} /> : <span className="faint">not simulated</span>}</td>
+              <td className="nowrap"><Badge kind={VERDICT[x.verdict]}>{verdict(x)}</Badge>{rec && label(rec) === label(x) && <span className="muted">, recommended</span>}</td></tr>))}
+          </tbody></table></div>
+          <p className="note">It meets the target when its whole {pct(done.target.confidence, 0)} interval lies beyond it, and misses it when none of it does. Costs in {unit}.</p></Panel>
+        <div className="grid2">
+          <Panel title="What a better pass rate costs">
+            <Points points={rows.filter((x) => x.pass_rate !== undefined).map((x) => ({ x: x.cost, y: x.pass_rate! * 100, ok: x.verdict === "QUALIFIES", label: label(x), mark: !!rec && label(rec) === label(x) }))} picked={sel ? label(sel) : null}
+              xLabel={`Cost, ${done.currency}`} yLabel="Assemblies that pass, %" yLimit={done.target.min_pass * 100} failBelow height={290} onPick={setPick} /></Panel>
+          <Panel title="Which part makes the difference">{Object.entries(done.slot_effects).map(([slot, e]) => (
+            <div key={slot} style={{ marginBottom: 14 }}><h3>{cap(slot)} <span className="muted" style={{ fontWeight: 400 }}>{e.compared_over === 0 ? "no fair comparison" : `up to ${(100 * (e.spread ?? 0)).toFixed(1)} points`}</span></h3>
+              <HBars rows={Object.entries(e.mean_pass_rate).filter(([, v]) => v !== null).map(([name, v]) => ({ name, value: (v as number) * 100 }))} domain={[effFrom, 100]} label="%" /></div>))}
+            <p className="note">Mean pass rate of each option, over the same other parts. The axis starts at {effFrom} %.</p></Panel>
         </div>
-        {!r ? <Panel><Empty title="No parts choice has been run">List the part options you could buy, with a cost each and what each delivers. Every combination is simulated on the same seeded assemblies; the cheapest one whose pass-rate interval clears the target is recommended, or none.</Empty></Panel>
-          : !done ? <Panel><Alert kind="info">The run was cancelled.</Alert></Panel> : (
-          <div className="col">
-            <div className={`verdict-hero ${rec ? "ok" : "bad"}`}>
-              <div className="verdict-kicker">{rec ? "Recommended" : "No option qualifies"}</div>
-              <div className="verdict-title">{rec ? label(rec) : "No option meets the target in simulation"}</div>
-              <div className="verdict-sub">{rec ? <>{fmt(rec.cost)} {unit} per assembly · pass rate {pct(rec.pass_rate)} ({pct(rec.interval![0])} to {pct(rec.interval![1])})</> : done.decision.replace("No option meets the target in simulation.", "").trim() || "Nothing is recommended in its place."}</div>
-              <div className="verdict-foot">Target: {done.target.constraint.replace(/_/g, " ")} passes in at least {pct(done.target.min_pass, 0)} of assemblies, judged on the lower end of a {pct(done.target.confidence, 0)} interval. Simulation result, not a hardware test.</div>
-            </div>
-            <div className="grid4">
-              <Panel><Stat label="Combinations" value={rows.length} sub={`${rows.filter((x) => x.verdict === "OVER BUDGET").length} over budget, not simulated`} /></Panel>
-              <Panel><Stat label="Qualify" value={rows.filter((x) => x.verdict === "QUALIFIES").length} tone="pos" /></Panel>
-              <Panel><Stat label="Undecided" value={rows.filter((x) => x.verdict === "UNDECIDED").length} sub="need more scenarios" /></Panel>
-              <Panel><Stat label="Fail" value={rows.filter((x) => x.verdict === "FAILS").length} tone="neg" /></Panel>
-            </div>
-            <Panel title="Every combination" flush foot={<>Star: recommended. Bar: {pct(done.target.confidence, 0)} interval of the pass rate (dot: observed). Line: target. QUALIFIES when the whole bar is right of the line, FAILS when it is left of it, UNDECIDED otherwise. Costs: {unit}.</>}>
-              <table className="grid"><thead><tr>{Object.keys(rows[0]?.parts ?? {}).map((k) => <th key={k}>{k}</th>)}<th className="num">Cost</th><th className="num">Pass rate</th><th style={{ width: "24%" }}>Interval against target <span className="muted">({pct(from, 0)} to 100%)</span></th><th>Verdict</th></tr></thead><tbody>
-                {rows.map((x) => (<tr key={label(x)} className={`click ${sel && label(sel) === label(x) ? "selected" : ""}`} onClick={() => setPick(label(x))}>
-                  {Object.values(x.parts).map((p, i) => <td key={i}>{p}</td>)}<td className="num">{fmt(x.cost)}</td><td className="num">{x.pass_rate !== undefined ? pct(x.pass_rate) : "–"}</td>
-                  <td><IntervalBar row={x} target={done.target.min_pass} from={from} /></td>
-                  <td className="nowrap"><Badge kind={VERDICT[x.verdict]}>{x.verdict.toLowerCase()}</Badge>{rec && label(rec) === label(x) && <Star className="rec-star" aria-label="recommended" />}</td></tr>))}
-              </tbody></table>
-            </Panel>
-            <div className="grid2">
-              <Panel title="Cost against pass rate" foot="Green diamond: recommended. Red: does not qualify. Dashed line: target.">
-                <Points points={rows.filter((x) => x.pass_rate !== undefined).map((x) => ({ x: x.cost, y: x.pass_rate! * 100, ok: x.verdict === "QUALIFIES", label: label(x), mark: !!rec && label(rec) === label(x) }))}
-                  xLabel={`cost (${done.currency})`} yLabel="pass rate %" yLimit={done.target.min_pass * 100} height={230} onPick={setPick} />
-              </Panel>
-              <Panel title="Which slot moves the result" foot={`Mean pass rate of each option over the partner parts every option of that slot was simulated with (paired). Axis from ${effFrom} %.`}>
-                {Object.entries(done.slot_effects).map(([slot, e]) => (
-                  <div key={slot}><h3 className="small" style={{ margin: "6px 0 0" }}>{slot} <span className="muted">· spread {pct(e.spread)}{e.compared_over === 0 ? " · no paired comparison" : ""}</span></h3>
-                    <HBars rows={Object.entries(e.mean_pass_rate).filter(([, v]) => v !== null).map(([name, v]) => ({ name, value: (v as number) * 100 }))} domain={[effFrom, 100]} label="%" /></div>))}
-              </Panel>
-            </div>
-            {sel && sel.metric && <Panel title={label(sel)}>
-              <div className="grid4">
-                <Stat label="Pass rate" value={pct(sel.pass_rate)} sub={`${sel.passed} of ${sel.scenarios}; ${sel.invalid} incomplete`} />
-                <Stat label={`Mean ${sel.metric.name.replace(/_/g, " ")}`} value={fmt(sel.metric.mean)} />
-                <Stat label="95% quantile" value={fmt(sel.metric.p95)} />
-                <Stat label="Worst" value={fmt(sel.metric.max)} />
-              </div>
-              {sel.constraint_pass_rate && <p className="small muted">Per constraint: {Object.entries(sel.constraint_pass_rate).map(([k, v]) => `${k.replace(/_/g, " ")} ${pct(v)}`).join(" · ")}</p>}
-            </Panel>}
-            <p className="small muted">{done.method}. MotionProof {done.reproduce.motionproof}, seed {done.reproduce.seed}, {done.reproduce.scenarios} scenarios, model SHA-256 {done.reproduce.model_sha256.slice(0, 12)}…</p>
-          </div>)}
-      </div>
-    </div>
+        {sel && sel.metric && <Panel title={label(sel)}>
+          <div className="grid4"><Stat label="Pass" value={pct(sel.pass_rate)} sub={`${sel.passed} of ${sel.scenarios}${sel.invalid ? `; ${sel.invalid} could not be simulated` : ""}`} />
+            <Stat label={`${cap(metricLabel(sel.metric.name)) as string}, mean`} value={metricFmt(sel.metric.name, sel.metric.mean)} /><Stat label="95 % at or below" value={metricFmt(sel.metric.name, sel.metric.p95)} /><Stat label="Worst" value={metricFmt(sel.metric.name, sel.metric.max)} /></div>
+          {sel.constraint_pass_rate && <p className="note">{Object.entries(sel.constraint_pass_rate).map(([k, v]) => `${nameOf(k)} ${pct(v)}`).join(", ")}.</p>}</Panel>}
+        <p className="small faint">{words(done.method)}. MotionProof {done.reproduce.motionproof}, seed {done.reproduce.seed}, {done.reproduce.scenarios} scenarios, model SHA-256 {done.reproduce.model_sha256.slice(0, 12)}.</p>
+      </>)}
+    </Screen>
   );
 }

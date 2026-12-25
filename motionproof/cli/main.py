@@ -410,6 +410,92 @@ def model_simulate(
     raise typer.Exit(0 if res.valid else 1)
 
 
+def _size(joints: dict[str, list[dict[str, object]]]) -> str:
+    """How much of a mechanism the joints have: "6.8 mrad", "1500 N*m/rad, 0.05 N*m"."""
+    small = {"rad": (1e3, "mrad"), "m": (1e6, "um")}
+    parts = []
+    for joint, measures in joints.items():
+        said = []
+        for m in measures:
+            k, unit = small.get(str(m["unit"]), (1.0, str(m["unit"])))
+            said.append(f"{m['name']} {float(str(m['value'])) * k:.4g} {unit}".rstrip())
+        parts.append((f"{joint}: " if len(joints) > 1 else "") + ", ".join(said))
+    return "; ".join(parts)
+
+
+@model_app.command("budget")
+@guard
+def model_budget(
+        model_file: Path,
+        task_file: Annotated[Path, typer.Argument(help="JSON or YAML file with one task")],
+        metric: Annotated[str | None, typer.Option(help="result to split up; default: the one "
+                                                        "the task is about")] = None,
+        as_json: Annotated[bool, typer.Option("--json", help="every metric as JSON")] = False,
+) -> None:
+    """Error budget by mechanism: what the error of a task is made of.
+
+    Runs the task on the nominal design as it is, without each mechanism in turn (backlash,
+    windup, friction, position of the axis, transmission error, zero offset), and with each alone.
+    Windup is cut to a tenth instead, by a gearbox ten times as stiff.
+    """
+    from pydantic import TypeAdapter
+
+    from motionproof.core.display import metric_value
+    from motionproof.sensitivity.mechanisms import error_budget
+    from motionproof.simulation.tasks import Task
+
+    raw = yaml.safe_load(task_file.read_text(encoding="utf-8"))
+    task = TypeAdapter(Task).validate_python(raw.get("task", raw))
+    with console.status("error budget") as status:
+        out = error_budget(_model(model_file), task, progress=lambda p: status.update(
+            f"{p['done']} of {p['total']} runs"))
+    if as_json:
+        console.print_json(json.dumps(out))
+        raise typer.Exit(0 if out["status"] == "completed" else 1)
+    if out["status"] != "completed":
+        console.print(f"[red]no budget:[/red] {'; '.join(out['notes'])}")
+        raise typer.Exit(1)
+    usual = {"reversal": "direction_error_ee", "repeat_cycles": "repeatability",
+             "workspace_sweep": "ee_error_max"}
+    name = metric or usual.get(task.type, "ee_error_final")
+    if name not in out["metrics"]:
+        raise typer.BadParameter(f"the task has no result {name!r}; it has: "
+                                 f"{', '.join(sorted(out['metrics']))}")
+
+    def shown(metrics: dict[str, float] | None,
+              spread: dict[str, list[float]] | None = None) -> str:
+        if metrics is None or name not in metrics:
+            return "-"
+        text = metric_value(name, metrics[name])
+        lo, hi = (spread or {}).get(name, (0.0, 0.0))
+        if hi - lo <= 0.05 * abs(metrics[name]):
+            return text
+        least, most = metric_value(name, lo), metric_value(name, hi)
+        same = least.split()[-1] == most.split()[-1]
+        return f"{text} ({least.split()[0] if same else least} to {most})"
+
+    console.print(f"{name}: {shown(out['metrics'], out['range']['metrics'])}; with an ideal drive "
+                  f"train {shown(out['ideal'], out['range']['ideal'])}")
+    if out["runs"] > 1:
+        console.print(f"[dim]the middle of {out['runs']} runs, the move up to a tenth slower and "
+                      "faster; in brackets their range[/dim]")
+    table = Table("mechanism", "how much there is", "without it", "it alone", "what helps")
+    order = sorted(out["mechanisms"], key=lambda m: (m["without"] or {}).get(name, math.inf))
+    for m in order:
+        table.add_row(m["title"], _size(m["joints"]), shown(m["without"], m["range"]["without"]),
+                      shown(m["alone"], m["range"]["alone"]), m["cure"])
+    console.print(table)
+    if out["joints"]:
+        joints = Table("joint", "with this joint ideal", "only this joint not ideal")
+        for j in sorted(out["joints"], key=lambda j: (j["without"] or {}).get(name, math.inf)):
+            joints.add_row(j["joint"], shown(j["without"], j["range"]["without"]),
+                           shown(j["alone"], j["range"]["alone"]))
+        console.print(joints)
+    for n in out["notes"]:
+        console.print(f"[yellow]{n}[/yellow]")
+    console.print(f"[dim]{out['note']}[/dim]")
+
+
 @model_app.command("loads")
 @guard
 def model_loads(
@@ -589,6 +675,62 @@ def tolerance_inspect(model_file: Path) -> None:
     for f in rev["findings"]:
         colour = {"error": "red", "warning": "yellow"}.get(f["severity"], "cyan")
         console.print(f"[{colour}]{f['severity']}[/] {f['tolerance'] or '-'}: {f['message']}")
+
+
+@tolerance_app.command("export")
+@guard
+def tolerance_export(model_file: Path, output: Annotated[Path | None, typer.Option(
+        "--output", "-o", help="file to write; default: the terminal")] = None) -> None:
+    """The tolerances as a table (CSV) that a spreadsheet opens."""
+    from motionproof.tolerances.table import to_csv
+
+    text = to_csv(_model(model_file).spec)
+    if output is None:
+        typer.echo(text.removeprefix("\ufeff"), nl=False)
+    else:
+        output.write_bytes(text.encode("utf-8"))
+        console.print(f"written to {output}")
+
+
+@tolerance_app.command("import")
+@guard
+def tolerance_import(model_file: Path, table_file: Path, dry_run: Annotated[bool, typer.Option(
+        "--dry-run", help="only say what would change")] = False) -> None:
+    """Read a table of tolerances back: changed rows change, new rows are added, none is deleted.
+
+    When the limits of a row are new and its distribution was not edited, the distribution follows
+    the limits. With any problem in the table nothing is written."""
+    from motionproof.model import MechanicalModel
+    from motionproof.tolerances.table import plan
+
+    model = _model(model_file)
+    out = plan(model.spec, table_file.read_text(encoding="utf-8-sig"))
+    if out["errors"]:
+        for e in out["errors"]:
+            console.print(f"[red]line {e['line']}[/red] {e['id']}: {e['message']}")
+        fail("nothing was written")
+    table = Table("tolerance", "", "before", "after")
+    for r in out["rows"]:
+        if r["status"] == "new":
+            table.add_row(r["id"], "new", "", "")
+        for c in r["changes"]:
+            table.add_row(r["id"], c["field"], *("" if c[k] is None else f"{c[k]:.6g}"
+                                                 if isinstance(c[k], float) else str(c[k])
+                                                 for k in ("before", "after")))
+        for n in r["notes"]:
+            table.add_row(r["id"], n, "", "")
+    touched = [r for r in out["rows"] if r["status"] != "same"]
+    if not touched:
+        console.print("nothing to change")
+        return
+    console.print(table)
+    count = "1 tolerance" if len(touched) == 1 else f"{len(touched)} tolerances"
+    if dry_run:
+        console.print(f"{count} would change")
+        return
+    raw = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+    MechanicalModel.from_dict(raw | {"tolerances": out["tolerances"]}, model.directory).save()
+    console.print(f"{count} written to {model_file}")
 
 
 @assembly_app.command("generate-variants")
@@ -847,6 +989,100 @@ def experiment_analyse(experiment: str, metric: str, home: HomeOpt = None) -> No
         console.print(f"linear regression R² = {r2:.2f}")
 
 
+@experiment_app.command("budget")
+@guard
+def experiment_budget(experiment: str, samples: Annotated[int, typer.Option(
+        min=5, help="assemblies to simulate again without each mechanism")] = 60,
+        home: HomeOpt = None) -> None:
+    """How many assemblies of a finished experiment would pass without each mechanism."""
+    from motionproof.sensitivity.mechanisms import over_population
+
+    exp = _experiment(home, experiment)
+    with console.status("error budget") as status:
+        out = over_population(exp, samples, lambda p: status.update(
+            f"{p['done']} of {p['total']} runs"))
+    (exp.directory / "budget.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+    console.print(f"{out['passed']} of {out['scenarios']} assemblies pass as they are")
+    table = Table("without", "pass", "95% interval", "now pass", "now fail", "sign test p",
+                  "what helps")
+    for m in sorted(out["mechanisms"], key=lambda m: -(m["pass_fraction"] or 0.0)):
+        table.add_row(m["title"], f"{100 * (m['pass_fraction'] or 0.0):.1f} %",
+                      "-" if m["interval"] is None else
+                      f"{100 * m['interval'][0]:.1f} .. {100 * m['interval'][1]:.1f}",
+                      str(m["fixed"]), str(m["broken"]), f"{m['p_value']:.2g}", m["cure"])
+    console.print(table)
+    console.print(f"[dim]{out['note']}[/dim]")
+
+
+@experiment_app.command("gates")
+@guard
+def experiment_gates(
+        experiment: str,
+        gate: Annotated[list[str] | None, typer.Option(
+            help="band of parts that are accepted, as TOLERANCE:LOW:HIGH in the unit of the "
+                 "tolerance; leave a side empty for no limit there; repeat for several")] = None,
+        accept: Annotated[float, typer.Option(
+            min=0.05, max=0.99, help="share of the parts a suggested gate must let through")] = 0.8,
+        check: Annotated[int, typer.Option(
+            min=0, help="fresh assemblies to simulate behind the gates")] = 0,
+        seed: int = 0, home: HomeOpt = None) -> None:
+    """Pass rate when parts are sorted by a dimension, from the assemblies already simulated.
+
+    Without ``--gate`` it suggests the dimensions where sorting helps most. ``--check 200``
+    simulates 200 new assemblies built only from accepted parts.
+    """
+    from motionproof.statistics.population import Gate, behind_gates, suggest, verify
+
+    exp = _experiment(home, experiment)
+
+    def band(low: float | None, high: float | None) -> str:
+        return f"{'' if low is None else f'{low:.6g}'} .. {'' if high is None else f'{high:.6g}'}"
+
+    def percent(interval: list[float]) -> str:
+        return f"{100 * interval[0]:.1f} .. {100 * interval[1]:.1f}"
+
+    if not gate:
+        found = suggest(exp, accept)
+        console.print(f"without a gate {100 * found['without']:.1f} % pass")
+        table = Table("sort by", "accept", "unit", "parts used", "then pass", "95% interval")
+        for g in found["gates"]:
+            table.add_row(g["tolerance"], band(g["low"], g["high"]), g["unit"],
+                          f"{100 * g['accepted']:.0f} %", f"{100 * g['pass_fraction']:.1f} %",
+                          percent(g["interval"]))
+        console.print(table)
+        console.print("[dim]each band was chosen on one half of the assemblies and judged on the "
+                      "other[/dim]")
+        return
+    gates = []
+    for text in gate:
+        name, _, rest = text.partition(":")
+        low, _, high = rest.partition(":")
+        try:
+            gates.append(Gate(tolerance=name, low=float(low) if low else None,
+                              high=float(high) if high else None))
+        except ValueError as exc:
+            raise typer.BadParameter(f"--gate {text!r}: use TOLERANCE:LOW:HIGH ({exc})") from exc
+    out = behind_gates(exp, gates)
+    for g in out["gates"]:
+        console.print(f"{g['tolerance']} {band(g['low'], g['high'])} lets "
+                      f"{100 * g['accepted']:.0f} % of the parts through")
+    if out["pass_fraction"] is None:
+        console.print("[yellow]no simulated assembly lies inside these bands[/yellow]")
+    else:
+        console.print(f"pass rate {100 * out['pass_fraction']:.1f} % ({percent(out['interval'])}) "
+                      f"from {out['scenarios']} assemblies inside; without gates "
+                      f"{100 * out['without']['pass_fraction']:.1f} %")
+    for n in out["notes"]:
+        console.print(f"[yellow]{n}[/yellow]")
+    if check:
+        with console.status("fresh assemblies") as status:
+            new = verify(exp, gates, check, seed, progress=lambda p: status.update(
+                f"{p['done']} of {p['total']} assemblies"))
+        (exp.directory / "gates.json").write_text(json.dumps(new, indent=1), encoding="utf-8")
+        console.print(f"checked with {new['scenarios']} fresh assemblies: "
+                      f"{100 * new['pass_fraction']:.1f} % ({percent(new['interval'])})")
+
+
 @experiment_app.command("compare")
 @guard
 def experiment_compare(experiment: str, scenario_a: str, scenario_b: str,
@@ -875,6 +1111,65 @@ def experiment_compare(experiment: str, scenario_a: str, scenario_b: str,
     console.print(table)
     console.print(f"{scenario_a}: {'passed' if a['passed'] else 'FAILED'}   "
                   f"{scenario_b}: {'passed' if b['passed'] else 'FAILED'}")
+
+
+@experiment_app.command("versus")
+@guard
+def experiment_versus(before: str, after: str, home: HomeOpt = None) -> None:
+    """Two experiments side by side: did the change help, and what was changed?
+
+    Both are judged by the requirements of the second. With the same seed and the same dimensions
+    the assemblies are the same, and those that changed sides are counted."""
+    from motionproof.core.display import metric_label, metric_value, plain_name, sentence
+    from motionproof.statistics.versus import compare
+
+    out = compare(_experiment(home, before), _experiment(home, after))
+
+    def share(p: float | None) -> str:
+        return "-" if p is None else f"{100 * p:.1f} %"
+
+    def points(part: dict[str, Any]) -> str:
+        if part["difference"] is None:
+            return "-"
+        text = f"{100 * part['difference']:+.1f}"
+        if part["interval"]:
+            text += f" ({100 * part['interval'][0]:+.1f} to {100 * part['interval'][1]:+.1f})"
+        return text
+
+    table = Table("requirement", before, after, "points, 95 % interval",
+                  *(["now pass", "now fail"] if out["paired"] else []))
+    parts = [("all of them", out["all"])] + [
+        (f"{plain_name(c['name'])}: {metric_label(c['metric'])} {c['op']} "
+         f"{metric_value(c['metric'], c['limit'])}", c) for c in out["requirements"]]
+    for name, part in parts:
+        table.add_row(name, share(part["before"]["pass_fraction"]),
+                      share(part["after"]["pass_fraction"]), points(part),
+                      *([str(part["now_pass"]), str(part["now_fail"])] if out["paired"] else []))
+    console.print(table)
+    if out["paired"]:
+        console.print(f"{out['pairs']} assemblies are the same in both; the change may be chance "
+                      f"with p = {out['all']['p_value']:.2g}")
+    for n in out["notes"]:
+        console.print(f"[yellow]{n}[/yellow]")
+    def size(t: dict[str, Any] | None) -> str:
+        if t is None:
+            return "none"
+        spread = ", ".join(f"{k} {v:g}" if isinstance(v, float | int) else str(v)
+                           for k, v in t["distribution"].items() if not isinstance(v, list))
+        return f"{t['nominal']:g} {t['lower']:+g} {t['upper']:+g} {t['unit']} ({spread})"
+
+    if out["changes"]:
+        what = Table("what was changed", before, after)
+        for c in out["changes"]:
+            if c["kind"] == "tolerance":
+                what.add_row(sentence(plain_name(c["name"])), size(c["before"]), size(c["after"]))
+                continue
+            name = " ".join(x for x in (c["kind"], plain_name(c["name"]),
+                                        c["field"].replace(".", " ").replace("_", " ")) if x)
+            what.add_row(sentence(name), str(c["before"]), str(c["after"]))
+        console.print(what)
+    else:
+        console.print("nothing was changed but the draws")
 
 
 @experiment_app.command("export")

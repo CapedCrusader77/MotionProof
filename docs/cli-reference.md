@@ -17,8 +17,11 @@ blocked); 2 usage or input error. `--home` selects the workspace.
 | `motionproof model validate MODEL.yaml` | Readiness report |
 | `motionproof model simulate MODEL.yaml TASK.json [--json] [--drives PATCH.yaml]` | Run one task (any type, frequency response included) on the nominal design; metrics and, for a stepped sine, a Bode table. `--drives` merges a patch into the drives for this run only (a what-if) |
 | `motionproof model loads MODEL TASK [--joint J ...] [--json]` | What a task asks of every joint, and how much of it the drives can give ([drive sizing](drive-sizing.md)) |
+| `motionproof model budget MODEL TASK [--metric M] [--json]` | What the error is made of: the result without each mechanism ([error budget](error-budget.md)) |
 | `motionproof model drives MODEL [JOINT ...] [--save]` | Suggest a drive for joints that have none: invented values, marked as assumed |
 | `motionproof tolerance inspect MODEL.yaml` | Tolerances, fit classes, capability, findings |
+| `motionproof tolerance export MODEL.yaml [-o FILE]` | All tolerances as a table (CSV) for a spreadsheet |
+| `motionproof tolerance import MODEL.yaml FILE [--dry-run]` | Read such a table back; every change is listed, and with a problem nothing is written ([how](tolerance-modelling.md#out-to-a-spreadsheet-and-back)) |
 | `motionproof assembly generate-variants MODEL.yaml [--samples N --seed S -o FILE]` | Variants and derived quantities |
 | `motionproof assembly regenerate MODEL -o DIR [--set ID=VALUE ...] [--sample N --seed S] [--magnify K]` | Change the solids of a STEP import to one variant's dimensions, measure them, write STEP and STL |
 | `motionproof experiment run EXPERIMENT.yaml` | Create and run an experiment |
@@ -27,13 +30,16 @@ blocked); 2 usage or input error. `--home` selects the workspace.
 | `motionproof experiment replay EXP [SCENARIO]` | Replay one or all scenarios |
 | `motionproof experiment analyse EXP METRIC` | Rank-correlation sensitivity |
 | `motionproof experiment compare EXP S1 S2` | Compare two scenarios |
+| `motionproof experiment versus BEFORE AFTER` | Two experiments side by side: the change of the pass rates with intervals, and what was changed ([comparing experiments](comparing-experiments.md)) |
+| `motionproof experiment budget EXP [--samples N]` | How many assemblies would pass without each mechanism |
+| `motionproof experiment gates EXP [--gate ID:LOW:HIGH ...] [--accept SHARE] [--check N]` | The pass rate behind inspection gates, or without `--gate` the ones that help most; `--check` simulates fresh assemblies made of accepted parts ([inspection gates](inspection-gates.md)) |
 | `motionproof experiment export EXP SCENARIO FILE` | Self-contained scenario JSON with trace |
 | `motionproof optimise EXP METRIC [--algorithm --budget --seed --minimise]` | Worst-case search |
 | `motionproof procure OPTIONS.yaml [--batch SLOT/OPTION=batch.csv] [--samples N] [--out record.json]` | Parts choice: cheapest catalogue combination that meets a motion target in simulation, or none ([parts choice](parts-choice.md)) |
 | `motionproof calibration fit DATA.csv -c CONFIG.yaml [--holdout FILE]` | Calibration |
 | `motionproof hardware predict RIG.yaml -o PREDICTION.json [--samples --margin]` | Record the predicted lost motion of a rig test before measuring it |
 | `motionproof hardware check PREDICTION.json ANALYSIS.json...` | Apply the recorded acceptance rule to measured analyses |
-| `motionproof report EXP [-o DIR]` | JSON, Markdown, CSV and PDF report |
+| `motionproof report EXP [-o DIR]` | Report as typeset PDF, Markdown and JSON, and the scenarios as CSV |
 | `motionproof serve [--port --home]` | API and web application |
 
 An experiment file is the experiment configuration plus a `model:` path; see
