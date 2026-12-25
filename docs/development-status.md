@@ -6,9 +6,11 @@ Updated 2026-12-25. Version 0.4.0.
 
 | Item | State | Evidence | Limits |
 |---|---|---|---|
-| Web app redesigned: six stages of work, findings as headlines, limits drawn as on a drawing, plain names | Done | E2E opens all 32 screens in both themes; `frontend/tools/audit-contrast.mjs` measures every text on 32 screens and 4 public pages against WCAG AA | seen at 1440 and 390 px |
+| Web app redesigned: six stages of work, findings as headlines, limits drawn as on a drawing, plain names | Done | E2E opens all 33 screens; `frontend/tools/audit-contrast.mjs` measures every text on 33 screens in both themes and 4 public pages against WCAG AA | seen at 1440 and 390 px |
 | Error budget by mechanism, for one machine and over an experiment | Done | tests/physics/test_error_budget.py: lost motion and sag against `b + 2 fc / k` and `T / k`; a result that hangs on the pace of the move is found out; assemblies compared with themselves | windup is cut to a tenth, not to zero; the parts do not add up, and the screen says so |
 | Inspection gates: pass rate behind a gate, the best gates, fresh assemblies | Done | tests/unit/test_population.py: a case with a known answer; tests/integration/test_population_api.py | independent Monte Carlo runs only; a gauge without error |
+| One experiment against another: change of the pass rates, assemblies that changed sides, list of differences | Done | tests/unit/test_versus.py: published examples of the intervals, coverage of the paired one, a change with a known effect; tests/integration/test_population_api.py | masses and lengths of other CAD files are not listed, only that the files differ |
+| Tolerances out to a spreadsheet and back | Done | tests/unit/test_tolerance_table.py: an untouched table changes nothing, limits take the distribution along, ten kinds of mistakes named by line; E2E | discrete, measured and log-normal distributions are kept, not edited |
 | A stored assembly in motion next to the nominal machine | Done | E2E plays a replay; the poses are those of the simulation | |
 | PDF report as typeset sheets | Done | tests/unit/test_report_sheets.py: every text inside the margins, no bar on both sides of a limit, every input and result listed, five kinds of outcome | A4 only |
 | Adaptive experiments: share of failures from the surrogate's uncertainty | Fixed | tests/integration/test_advanced.py against 5000 direct evaluations | still low where the surrogate explains little; the screen then leads with how much is open |

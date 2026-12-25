@@ -41,7 +41,7 @@ from motionproof.calibration.fit import (
     read_csv,
 )
 from motionproof.core.files import write_atomic
-from motionproof.core.schema import Feature, Tolerance
+from motionproof.core.schema import Feature, MechanicalModelSpec, Tolerance
 from motionproof.experiments.runner import (
     Experiment,
     ExperimentConfig,
@@ -60,8 +60,9 @@ from motionproof.sensitivity import analysis as sens
 from motionproof.sensitivity import mechanisms
 from motionproof.simulation.engine import SimulationError
 from motionproof.simulation.tasks import Task
-from motionproof.statistics import population
+from motionproof.statistics import population, versus
 from motionproof.statistics.robustness import histogram, summarise
+from motionproof.tolerances import table as tolerance_tables
 from motionproof.tolerances.sampling import SamplingError, SamplingMethod, VariableSpace
 
 log = logging.getLogger("motionproof.api")
@@ -166,6 +167,11 @@ class OptimiseIn(_Body):
 
 class GatesIn(_Body):
     gates: list[population.Gate] = Field(max_length=40)
+
+
+class TableIn(_Body):
+    text: str = Field(max_length=2_000_000, description="the table, comma or semicolon separated")
+    apply: bool = Field(False, description="write it; otherwise only say what would happen")
 
 
 class CalibrationIn(_Body):
@@ -463,6 +469,32 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         services.edit_spec(store, model_id, mutate)
         return tolerance_list(model_id)
 
+    @app.get(f"{API}/tolerances/table")
+    def tolerance_table(model_id: str) -> Response:
+        """The tolerances as a table for a spreadsheet (CSV)."""
+        text = tolerance_tables.to_csv(services.load_model(store, model_id).spec)
+        return Response(text.encode("utf-8"), media_type="text/csv; charset=utf-8", headers={
+            "Content-Disposition": f'attachment; filename="{model_id}_tolerances.csv"'})
+
+    @app.post(f"{API}/tolerances/table")
+    def tolerance_table_read(model_id: str, body: TableIn) -> dict[str, Any]:
+        """What reading a table back would change, and with ``apply`` the change itself."""
+        if not body.apply:
+            out = tolerance_tables.plan(services.load_model(store, model_id).spec, body.text)
+            return out | {"tolerances": None, "applied": False}
+        done: dict[str, Any] = {}
+
+        def mutate(raw: dict[str, Any]) -> None:
+            # planned again on the model as it is at this moment, under its lock
+            done.update(tolerance_tables.plan(MechanicalModelSpec.model_validate(raw), body.text))
+            if done["errors"]:
+                e = done["errors"][0]
+                raise ValueError(f"line {e['line']}{' (' + e['id'] + ')' if e['id'] else ''}: "
+                                 f"{e['message']}")
+            raw["tolerances"] = done["tolerances"]
+        services.edit_spec(store, model_id, mutate)
+        return done | {"tolerances": None, "applied": True}
+
     @app.post(f"{API}/tolerances/joints", status_code=201)
     def tolerance_create_joints(model_id: str, body: services.JointTolerances) -> dict[str, Any]:
         """The same tolerance on a drive parameter of several joints, with its effects."""
@@ -652,6 +684,11 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     def experiment_gates_suggest(experiment_id: str,
                                  accept: float = Query(0.8, gt=0, lt=1)) -> dict[str, Any]:
         return population.suggest(experiment(experiment_id), accept)
+
+    @app.get(f"{API}/experiments/{{experiment_id}}/versus/{{before}}")
+    def experiment_versus(experiment_id: str, before: str) -> dict[str, Any]:
+        """This experiment against an earlier one, judged by the requirements of this one."""
+        return versus.compare(experiment(before), experiment(experiment_id))
 
     @app.get(f"{API}/experiments/{{experiment_id}}/analysis")
     def experiment_analysis(experiment_id: str, metric: str | None = None) -> dict[str, Any]:

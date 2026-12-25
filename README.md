@@ -104,7 +104,7 @@ flowchart LR
 
 <p align="center"><img src="docs/images/workflow-tour.gif" alt="Tour of the app: project, assembly in 3D, tolerances, virtual assemblies, robustness, sensitivity, error budget, inspection gates, parts choice and the sheets of the report" width="100%"></p>
 
-32 screens along six stages of work, drawn like an engineering drawing: what conforms is blue, what does
+33 screens along six stages of work, drawn like an engineering drawing: what conforms is blue, what does
 not is red, and a limit is a line hatched on the side that is not allowed. A REST API, a CLI and a
 [Python SDK](docs/python-sdk.md) do the same. Dark and light themes. Accounts keep their own workspaces.
 [All features](docs/features.md).
@@ -170,7 +170,7 @@ All of them: [engineering limitations](docs/engineering-limitations.md),
 | [Linear axes](docs/linear-axes.md) | Screws, belts and racks: lead error, nut play, warm screws, linear scales ([worked example](examples/linear_axis/results.md)) |
 | [Loads and drive sizing](docs/drive-sizing.md) | What a task asks of every joint, and whether motor and gear ratio can do it |
 | [Parts choice](docs/parts-choice.md) | Cheapest bearings and gearbox that still meet the motion target |
-| [Error budget](docs/error-budget.md) · [Inspection gates](docs/inspection-gates.md) | Which physics makes the error, and what sorting parts would buy |
+| [Error budget](docs/error-budget.md) · [Inspection gates](docs/inspection-gates.md) · [Before and after](docs/comparing-experiments.md) | Which physics makes the error, what sorting parts would buy, and whether a change helped |
 | [Drive options](docs/dynamic-simulation.md#optional-drive-physics) | Steppers that lose steps, output encoders, friction, end stops, motor heating, frequency response ([worked example](examples/drive_options/results.md)) |
 | [Python SDK](docs/python-sdk.md) | The same experiment from Python |
 | [Verification](docs/verification.md) | Benchmarks, tests, external validation, what is not proven |

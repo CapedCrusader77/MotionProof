@@ -410,6 +410,7 @@ table.grid td .btn { margin: -3px 0; }
 .rate b { position: absolute; top: 3px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--data); }
 .rate.fails i { background: var(--fail-weak); } .rate.fails b { background: var(--fail); }
 .rate.open i { background: var(--border-strong); } .rate.open b { background: var(--muted); }
+.rate.shift em { border-left-style: solid; border-left-width: 1px; }
 .rate em { position: absolute; top: -1px; bottom: -1px; border-left: 1.5px dashed var(--text); }
 
 /* a tolerance zone around its nominal value */

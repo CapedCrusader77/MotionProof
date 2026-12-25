@@ -9,7 +9,7 @@ import { expect, test, type Page } from "@playwright/test";
 const ROUTES = ["projects", "import", "workbench", "features", "tolerances", "process", "virtual",
   "mechanics", "budget", "asbuilt", "hardware", "calibration", "builder", "monitor", "adaptive", "robustness",
   "sensitivity", "investigate", "worstcase", "workspace", "degradation", "fidelity", "challenge",
-  "gates", "optimisation", "parts", "comparison", "trust", "reports", "benchmarks", "external", "settings"];
+  "gates", "optimisation", "parts", "comparison", "versus", "trust", "reports", "benchmarks", "external", "settings"];
 
 function watchErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -96,7 +96,7 @@ test("create a project and add the reference design through the UI", async ({ pa
   // someone who comes back without a selection finds the only project open
   if ((await (await page.request.get("/api/v1/projects")).json()).length === 1) {
     await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("motionproof.ui") ?? "{}"); localStorage.setItem("motionproof.ui", JSON.stringify({ ...s, projectId: null, modelId: null })); });
-    await page.reload();
+    await page.goto("/?again#/projects");
     await expect(page.getByRole("heading", { level: 1, name: "E2E project" })).toBeVisible();
   }
   expect(errors).toEqual([]);
@@ -238,7 +238,7 @@ test("a STEP file becomes a moving joint whose real parts can vary", async ({ pa
   await page.goto("/#/virtual");
   await page.getByRole("button", { name: "Generate" }).click();
   await page.locator("tr.click").first().click();
-  await expect(page.getByText("Real solids of this variant (Level B, measured)")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("Measured on the real solids")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("cell", { name: /^\+(8|9)\d(\.\d)?, 0$/ })).toBeVisible();
   await page.getByRole("button", { name: "Real solids" }).click();
   await expect(page.getByText(/the real parts of this variant, deviations drawn 50 times larger/)).toBeVisible();
@@ -361,6 +361,14 @@ test("every analysis of an experiment is launched from its screen", async ({ pag
   await page.getByLabel("Assemblies each").fill("20");
   await page.getByRole("button", { name: "Compare", exact: true }).click();
   await expect(page.getByText("All requirements met")).toBeVisible({ timeout: 60_000 });
+  // the same experiment once more: every assembly is compared with itself, and nothing changed
+  const { manifest } = await get(`/experiments/${state.experimentId}`);
+  const again = await (await page.request.post("/api/v1/experiments", { data: { model_id: state.modelId, config: { ...manifest.config, name: "Lead error again" } } })).json();
+  const job = await (await page.request.post(`/api/v1/experiments/${again.id}/run`, { data: {} })).json();
+  await expect.poll(async () => (await get(`/jobs/${job.id}`)).status, { timeout: 60_000 }).toBe("completed");
+  await page.goto("/#/versus");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("As many pass as before");
+  await expect(page.getByText("Nothing. It is the same experiment twice.")).toBeVisible();
   // the report can be read sheet by sheet before it is saved
   await page.goto("/#/reports");
   await page.getByRole("button", { name: /^Sheet 1 of/ }).click({ timeout: 60_000 });
@@ -538,6 +546,25 @@ test("invalid tolerance input is reported, not accepted", async ({ page }) => {
   const r = await page.request.post("/api/v1/tolerances", { data: { not_a_field: 1 } });
   expect(r.status()).toBeGreaterThanOrEqual(400);
   expect(r.status()).toBeLessThan(500);
+});
+
+test("tolerances are read back from a spreadsheet after a look at the changes", async ({ page }) => {
+  const errors = watchErrors(page);
+  await selectReferenceModel(page);
+  await page.goto("/#/tolerances");
+  await page.getByRole("button", { name: "As a table" }).click();
+  const dialog = page.getByRole("dialog", { name: "Tolerances as a table" });
+  const file = (text: string) => ({ name: "tolerances.csv", mimeType: "text/csv", buffer: Buffer.from(text) });
+  await dialog.locator("input[type=file]").setInputFiles(file("id;upper;lower\ns1_pin_radial_0;thin;\n"));
+  await expect(dialog.getByText("Line 2, s1_pin_radial_0: upper: 'thin' is not a number")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Write the changes" })).toBeDisabled();
+  await dialog.locator("input[type=file]").setInputFiles(file("id;upper;lower\ns1_pin_radial_0;0,01;-0,01\n"));
+  await expect(dialog.getByText("The distribution follows the new limits")).toBeVisible();
+  await expect(dialog.getByText("26 tolerances are not in the table and stay as they are.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Write 1 change" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("tr.click", { hasText: "s1_pin_radial_0" })).toContainText("±0.01");
+  expect(errors).toEqual([]);
 });
 
 test("no screen overflows sideways on a phone", async ({ page }) => {

@@ -259,6 +259,18 @@ export interface PopulationColumns {
   ids: string[]; valid: boolean[]; passed: boolean[]; assembles: boolean[]; categories: string[][]; constraints: Constraint[];
   metrics: Dict<(number | null)[]>; values?: Dict<(number | null)[]>; independent: boolean; sampling: string; total: number;
 }
+interface Share { passed: number; n: number; pass_fraction: number | null; interval: [number, number] | null }
+/** A pass rate before and after, and how sure the change is; the counts only when both have the same assemblies. */
+export interface VersusPart { before: Share; after: Share; difference: number | null; interval: [number, number] | null; now_pass?: number; now_fail?: number; p_value?: number }
+export interface SetupChange { kind: string; name: string; field: string; before: unknown; after: unknown }
+interface VersusSide { id: string; name: string; created: string; scenarios: number; model: string; seed: number }
+export interface Versus {
+  before: VersusSide; after: VersusSide; paired: boolean; pairs: number; confidence: number; all: VersusPart; requirements: (Constraint & VersusPart)[];
+  metrics: Dict<{ median: number; p05: number; p95: number }[]>; changes: SetupChange[]; notes: string[]; method: string;
+}
+export interface TableRow { line: number; id: string; status: "new" | "changed" | "same"; changes: { field: string; before: unknown; after: unknown }[]; notes: string[] }
+/** What reading a table of tolerances back would do. */
+export interface TablePlan { rows: TableRow[]; errors: { line: number; id: string; message: string }[]; ignored_columns: string[]; untouched: string[]; applied: boolean }
 export interface Gate { tolerance: string; low: number | null; high: number | null }
 export interface GateResult {
   gates: (Gate & { accepted: number; unit: string })[]; scenarios: number; of: number; passed: number; pass_fraction: number | null;

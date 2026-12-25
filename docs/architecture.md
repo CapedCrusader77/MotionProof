@@ -41,7 +41,7 @@ services.py ──> api.app (FastAPI, api.auth, api.jobs) ──> frontend (Reac
 | `reference` | The synthetic NEMA 17 planetary-joint design (parametric CadQuery) |
 | `simulation` | Tasks (including the stepped-sine frequency response), motion plans, the drive-train dynamics loop around MuJoCo (servo or stepper, encoders, friction, end stops) |
 | `experiments` | Immutable manifests, checkpointed execution, replay, SDK |
-| `statistics`, `sensitivity`, `optimisation`, `calibration` | Analyses on stored results; `statistics.population` judges inspection gates, `sensitivity.mechanisms` takes one mechanism out at a time |
+| `statistics`, `sensitivity`, `optimisation`, `calibration` | Analyses on stored results; `statistics.population` judges inspection gates, `statistics.versus` sets two experiments side by side, `sensitivity.mechanisms` takes one mechanism out at a time |
 | `reporting` | The report as JSON, Markdown and CSV, and as typeset A4 sheets: `sheets` measures and places text, tables and histograms, `pdf` decides what goes on them |
 | `persistence` | Workspace folders and the SQLite index |
 | `api`, `cli`, `services` | Interfaces; `services` holds logic shared by both |

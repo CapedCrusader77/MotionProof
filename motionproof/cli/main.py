@@ -677,6 +677,62 @@ def tolerance_inspect(model_file: Path) -> None:
         console.print(f"[{colour}]{f['severity']}[/] {f['tolerance'] or '-'}: {f['message']}")
 
 
+@tolerance_app.command("export")
+@guard
+def tolerance_export(model_file: Path, output: Annotated[Path | None, typer.Option(
+        "--output", "-o", help="file to write; default: the terminal")] = None) -> None:
+    """The tolerances as a table (CSV) that a spreadsheet opens."""
+    from motionproof.tolerances.table import to_csv
+
+    text = to_csv(_model(model_file).spec)
+    if output is None:
+        typer.echo(text.removeprefix("\ufeff"), nl=False)
+    else:
+        output.write_bytes(text.encode("utf-8"))
+        console.print(f"written to {output}")
+
+
+@tolerance_app.command("import")
+@guard
+def tolerance_import(model_file: Path, table_file: Path, dry_run: Annotated[bool, typer.Option(
+        "--dry-run", help="only say what would change")] = False) -> None:
+    """Read a table of tolerances back: changed rows change, new rows are added, none is deleted.
+
+    When the limits of a row are new and its distribution was not edited, the distribution follows
+    the limits. With any problem in the table nothing is written."""
+    from motionproof.model import MechanicalModel
+    from motionproof.tolerances.table import plan
+
+    model = _model(model_file)
+    out = plan(model.spec, table_file.read_text(encoding="utf-8-sig"))
+    if out["errors"]:
+        for e in out["errors"]:
+            console.print(f"[red]line {e['line']}[/red] {e['id']}: {e['message']}")
+        fail("nothing was written")
+    table = Table("tolerance", "", "before", "after")
+    for r in out["rows"]:
+        if r["status"] == "new":
+            table.add_row(r["id"], "new", "", "")
+        for c in r["changes"]:
+            table.add_row(r["id"], c["field"], *("" if c[k] is None else f"{c[k]:.6g}"
+                                                 if isinstance(c[k], float) else str(c[k])
+                                                 for k in ("before", "after")))
+        for n in r["notes"]:
+            table.add_row(r["id"], n, "", "")
+    touched = [r for r in out["rows"] if r["status"] != "same"]
+    if not touched:
+        console.print("nothing to change")
+        return
+    console.print(table)
+    count = "1 tolerance" if len(touched) == 1 else f"{len(touched)} tolerances"
+    if dry_run:
+        console.print(f"{count} would change")
+        return
+    raw = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+    MechanicalModel.from_dict(raw | {"tolerances": out["tolerances"]}, model.directory).save()
+    console.print(f"{count} written to {model_file}")
+
+
 @assembly_app.command("generate-variants")
 @guard
 def assembly_generate(model_file: Path, samples: int = 10, seed: int = 0,
@@ -1055,6 +1111,65 @@ def experiment_compare(experiment: str, scenario_a: str, scenario_b: str,
     console.print(table)
     console.print(f"{scenario_a}: {'passed' if a['passed'] else 'FAILED'}   "
                   f"{scenario_b}: {'passed' if b['passed'] else 'FAILED'}")
+
+
+@experiment_app.command("versus")
+@guard
+def experiment_versus(before: str, after: str, home: HomeOpt = None) -> None:
+    """Two experiments side by side: did the change help, and what was changed?
+
+    Both are judged by the requirements of the second. With the same seed and the same dimensions
+    the assemblies are the same, and those that changed sides are counted."""
+    from motionproof.core.display import metric_label, metric_value, plain_name, sentence
+    from motionproof.statistics.versus import compare
+
+    out = compare(_experiment(home, before), _experiment(home, after))
+
+    def share(p: float | None) -> str:
+        return "-" if p is None else f"{100 * p:.1f} %"
+
+    def points(part: dict[str, Any]) -> str:
+        if part["difference"] is None:
+            return "-"
+        text = f"{100 * part['difference']:+.1f}"
+        if part["interval"]:
+            text += f" ({100 * part['interval'][0]:+.1f} to {100 * part['interval'][1]:+.1f})"
+        return text
+
+    table = Table("requirement", before, after, "points, 95 % interval",
+                  *(["now pass", "now fail"] if out["paired"] else []))
+    parts = [("all of them", out["all"])] + [
+        (f"{plain_name(c['name'])}: {metric_label(c['metric'])} {c['op']} "
+         f"{metric_value(c['metric'], c['limit'])}", c) for c in out["requirements"]]
+    for name, part in parts:
+        table.add_row(name, share(part["before"]["pass_fraction"]),
+                      share(part["after"]["pass_fraction"]), points(part),
+                      *([str(part["now_pass"]), str(part["now_fail"])] if out["paired"] else []))
+    console.print(table)
+    if out["paired"]:
+        console.print(f"{out['pairs']} assemblies are the same in both; the change may be chance "
+                      f"with p = {out['all']['p_value']:.2g}")
+    for n in out["notes"]:
+        console.print(f"[yellow]{n}[/yellow]")
+    def size(t: dict[str, Any] | None) -> str:
+        if t is None:
+            return "none"
+        spread = ", ".join(f"{k} {v:g}" if isinstance(v, float | int) else str(v)
+                           for k, v in t["distribution"].items() if not isinstance(v, list))
+        return f"{t['nominal']:g} {t['lower']:+g} {t['upper']:+g} {t['unit']} ({spread})"
+
+    if out["changes"]:
+        what = Table("what was changed", before, after)
+        for c in out["changes"]:
+            if c["kind"] == "tolerance":
+                what.add_row(sentence(plain_name(c["name"])), size(c["before"]), size(c["after"]))
+                continue
+            name = " ".join(x for x in (c["kind"], plain_name(c["name"]),
+                                        c["field"].replace(".", " ").replace("_", " ")) if x)
+            what.add_row(sentence(name), str(c["before"]), str(c["after"]))
+        console.print(what)
+    else:
+        console.print("nothing was changed but the draws")
 
 
 @experiment_app.command("export")

@@ -18,12 +18,20 @@
   were inspected and only a narrower band accepted, from the assemblies that are already simulated, with
   the share of parts that are sorted out. It finds the gate that helps most and checks it with fresh
   assemblies. New screen and `motionproof experiment gates`.
+* **Before and after** ([docs](docs/comparing-experiments.md)). One experiment against another: which
+  passes more, how sure that is, and what was changed between them. With the same seed every assembly is
+  compared with itself. New screen and `motionproof experiment versus`.
+* **Tolerances from a spreadsheet** ([docs](docs/tolerance-modelling.md#out-to-a-spreadsheet-and-back)).
+  All tolerances can be saved as a table, edited and read back. Every change is shown before it is
+  written, problems are named by line, and a distribution follows its limits. On the Tolerances screen and
+  as `motionproof tolerance export` and `import`.
 * **An assembly in motion next to the nominal one.** Robustness replays a stored assembly in 3D with its
   deviation from the nominal machine drawn larger, in step with the charts of the run.
 * **The PDF report is typeset.** It used to be the Markdown text line by line: tables showed their pipes
   and long lines were cut at the edge of the page. Now it is a set of A4 sheets with the finding first,
   histograms against their limits, what moves the result, every analysis that was run, all inputs with
-  how well they are known, and a title block on every sheet.
+  how well they are known, and a title block on every sheet. The Reports screen shows the sheets before
+  they are saved.
 * **Fixed: adaptive experiments promised too few failures.** The share of failures was counted from the
   surrogate's best guess at each point, which is too smooth: 0.2 % for a true 6.7 % in the test. It now
   weighs how sure the surrogate is of every point (5.7 % in the same test) and says how much of the
@@ -34,6 +42,8 @@
 * **Fixed: runs that came loose near the limit of the time step.** Under a heavy held load the solution
   could gain energy half-way, and the run was rejected. It is now done again with a step five times
   finer, and says so. Runs that did not come loose are bit-identical.
+* The only project of a workspace opens by itself, and a running experiment is followed on the Projects
+  screen. After the first start the app used to look empty.
 * Parts are read from a cache in the 3D views, so that a model opens at once the second time.
 * The homepage and the sign-in page show the numbers of the run in the README instead of numbers of
   their own.

@@ -7,7 +7,7 @@ export type Route =
   | "builder" | "monitor" | "robustness" | "sensitivity" | "worstcase" | "optimisation"
   | "comparison" | "calibration" | "reports" | "settings" | "asbuilt" | "process" | "hardware"
   | "adaptive" | "workspace" | "degradation" | "fidelity" | "investigate" | "challenge"
-  | "trust" | "benchmarks" | "external" | "parts" | "gates" | "budget";
+  | "trust" | "benchmarks" | "external" | "parts" | "gates" | "budget" | "versus";
 
 /** The figures of the open model that the header shows. */
 export interface Facts { id: string; parts: number; drives: number; tolerances: number; measured: number }
@@ -71,7 +71,7 @@ const ROUTES: Route[] = ["projects", "import", "workbench", "features", "virtual
   "mechanics", "builder", "monitor", "robustness", "sensitivity", "worstcase", "optimisation",
   "comparison", "calibration", "reports", "settings", "asbuilt", "process", "hardware", "adaptive",
   "workspace", "degradation", "fidelity", "investigate", "challenge", "trust", "benchmarks", "external", "parts",
-  "gates", "budget"];
+  "gates", "budget", "versus"];
 const fromHash = (): Route => {
   const h = window.location.hash.replace("#/", "") as Route;
   return ROUTES.includes(h) ? h : "projects";

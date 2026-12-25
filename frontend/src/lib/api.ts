@@ -116,6 +116,8 @@ export const api = {
   configureMechanics: (body: { model_id: string } & Record<string, unknown>) =>
     request<T.ModelDetail>("/mechanics/configure", json("POST", body)),
 
+  toleranceTableUrl: (modelId: string) => `${BASE}/tolerances/table${qs({ model_id: modelId })}`,
+  toleranceTable: (modelId: string, text: string, apply: boolean) => request<T.TablePlan>(`/tolerances/table${qs({ model_id: modelId })}`, json("POST", { text, apply })),
   tolerances: (modelId: string) => request<T.ToleranceList>(`/tolerances${qs({ model_id: modelId })}`),
   createTolerance: (modelId: string, t: T.Tolerance) => request<T.ToleranceList>(`/tolerances${qs({ model_id: modelId })}`, json("POST", t)),
   /** The same tolerance on a drive parameter of several joints, with its effects: all of them or none. */
@@ -155,6 +157,7 @@ export const api = {
   replay: (id: string, scenario: string, motion = false) =>
     request<T.Replay>(`/experiments/${id}/replay`, json("POST", { scenario, motion })),
   /** Every assembly of an experiment as columns; `values` adds its dimensions. */
+  versus: (id: string, before: string) => request<T.Versus>(`/experiments/${id}/versus/${before}`),
   population: (id: string, values = false) => request<T.PopulationColumns>(`/experiments/${id}/population${values ? "?values=true" : ""}`),
   gates: (id: string, gates: T.Gate[]) => request<T.GateResult>(`/experiments/${id}/gates`, json("POST", { gates })),
   suggestGates: (id: string, accept: number) => request<T.GateSuggestions>(`/experiments/${id}/gates/suggest?accept=${accept}`),

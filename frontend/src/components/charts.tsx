@@ -120,9 +120,11 @@ export interface Assembly { id: string; v: number; /** meets this requirement bu
 /** The population of an experiment: one dot per simulated assembly along the axis of a metric, with
  *  the limit of the requirement. The limit can be dragged to ask what another one would have given. */
 export function Population(props: { items: Assembly[]; limit?: number; op?: "<=" | ">="; onLimit?: (v: number) => void; unit: string; label: string;
-  picked?: string | null; onPick?: (id: string) => void; height?: number; range?: [number, number] }) {
+  picked?: string | null; onPick?: (id: string) => void; height?: number; range?: [number, number]; /** values of a figure beside this one, whose dots are to be as large */ beside?: number[] }) {
   const id = useId().replace(/:/g, "");
   const [hover, setHover] = useState<number | null>(null);
+  // no pile stands on both sides of the limit it started with; dragging does not rearrange them
+  const anchor = useRef(props.limit);
   const H = props.height ?? 236;
   const sorted = useMemo(() => props.items.filter((d) => Number.isFinite(d.v)).sort((a, b) => a.v - b.v), [props.items]);
   const { limit, op = "<=" } = props;
@@ -137,16 +139,21 @@ export function Population(props: { items: Assembly[]; limit?: number; op?: "<="
     const L = 4, R = w - M.right, base = H - M.bottom, room = base - 34;
     // few assemblies get larger dots, so that they fill the figure as many do
     let pitch = Math.min(20, Math.max(10, Math.round(160 / Math.sqrt(Math.max(1, sorted.length))))), cols = 1, at: number[] = [];
+    const z = anchor.current, fixed = z !== undefined && z > lo && z < hi;
+    let first = lo;
+    const pile = (v: number, bin: number) => Math.min(cols, Math.max(0, Math.floor((v - first) / bin) - (fixed && v === z && op === "<=" ? 1 : 0)));
+    const highest = (cs: number[]) => { const n = new Array(cols + 1).fill(0); cs.forEach((c) => { n[c]++; }); return Math.max(1, ...n); };
     for (; pitch >= 1; pitch = pitch > 4 ? pitch - 0.5 : pitch - 0.25) {
       cols = Math.max(1, Math.floor((R - L) / pitch));
-      const n = new Array(cols).fill(0); at = sorted.map((d) => Math.min(cols - 1, Math.max(0, Math.floor(((d.v - lo) / (hi - lo)) * cols))));
-      at.forEach((c) => { n[c]++; });
-      if (Math.max(1, ...n) * pitch <= room) break;
+      const bin = (hi - lo) / cols;
+      first = fixed ? z - Math.ceil((z - lo) / bin - 1e-9) * bin : lo;
+      at = sorted.map((d) => pile(d.v, bin));
+      if (Math.max(highest(at), highest((props.beside ?? []).map((v) => pile(v, bin)))) * pitch <= room) break;
     }
-    const seen = new Array(cols).fill(0);
-    const step = (R - L) / cols;
+    const seen = new Array(cols + 1).fill(0);
+    const step = (R - L) / cols, from = L + ((first - lo) / (hi - lo)) * (R - L);
     return { L, R, base, pitch, x: linear(lo, hi, L, R, Math.max(3, Math.floor(w / 110))),
-      dots: at.map((c) => ({ x: L + (c + 0.5) * step, y: base - 1 - (seen[c]++ + 0.5) * pitch })) };
+      dots: at.map((c) => ({ x: from + (c + 0.5) * step, y: base - 1 - (seen[c]++ + 0.5) * pitch })) };
   };
   const nudge = (k: number) => props.onLimit?.(Number(((limit ?? lo) + k * (hi - lo) / 100).toPrecision(5)));
   const d = hover === null ? null : sorted[hover];
@@ -357,6 +364,15 @@ export function Left(props: { rows: { name: string; left: number | null; alone: 
           <text className="strong" x={Math.min(w - 4, at + flag.length * 3.4)} y={14} textAnchor={at + flag.length * 3.4 > w - 4 ? "end" : "middle"}>{flag}</text>
         </svg>); }}</Plot>
   );
+}
+
+/** A change around zero with its interval, to the right when it is for the better. */
+export function Shift({ value, interval, reach }: { value: number | null; interval: [number, number] | null; reach: number }) {
+  if (value === null) return <span className="faint">–</span>;
+  const at = (v: number) => `${50 + 48 * Math.max(-1, Math.min(1, v / reach))}%`, sure = !!interval && interval[0] * interval[1] > 0;
+  const tone = value === 0 || (interval && !sure) ? "open" : value > 0 ? "" : "fails";
+  return <span className={`rate shift ${tone}`} role="img" aria-label={`${(100 * value).toFixed(1)} points${interval ? `, between ${(100 * interval[0]).toFixed(1)} and ${(100 * interval[1]).toFixed(1)}` : ""}`}>
+    <em style={{ left: "50%" }} />{interval && <i style={{ left: at(interval[0]), width: `calc(${at(interval[1])} - ${at(interval[0])})` }} />}<b style={{ left: at(value) }} /></span>;
 }
 
 // ---------------------------------------------------------------- scatter

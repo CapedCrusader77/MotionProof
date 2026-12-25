@@ -10,7 +10,7 @@
 import { chromium } from "@playwright/test";
 
 const base = process.argv[2] ?? "http://127.0.0.1:8790";
-const SCREENS = ["projects", "import", "workbench", "features", "tolerances", "process", "virtual", "mechanics", "budget", "asbuilt", "hardware", "calibration", "builder", "monitor", "adaptive",
+const SCREENS = ["projects", "import", "workbench", "features", "tolerances", "process", "virtual", "mechanics", "budget", "versus", "asbuilt", "hardware", "calibration", "builder", "monitor", "adaptive",
   "robustness", "sensitivity", "investigate", "worstcase", "workspace", "degradation", "fidelity", "challenge", "gates", "optimisation", "parts", "comparison", "trust", "reports", "benchmarks", "external", "settings"];
 const PAGES = 4;  // screens looked at at the same time
 

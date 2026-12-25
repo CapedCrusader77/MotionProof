@@ -52,6 +52,53 @@ def test_the_population_comes_as_columns(run) -> None:  # type: ignore[no-untype
     assert set(more["metrics"]) == {"lost_motion"} and "values" not in more
 
 
+def test_one_experiment_against_another(run, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Half the backlash in both meshes of stage 2: the same assemblies, and most changes help."""
+    client, mid, eid = run
+    pid = client.get(f"{API}/experiments/{eid}").json()["project_id"]
+    model = client.get(f"{API}/models/{mid}").json()["spec"]
+    for t in model["tolerances"]:
+        if t["id"].startswith("s2_backlash"):
+            t["nominal"], t["distribution"] = 0.02, t["distribution"] | {
+                "mean": 0.02, "low": 0.005, "high": 0.035}
+    better = client.post(f"{API}/models/reference", json={"project_id": pid}).json()["id"]
+    assert client.put(f"{API}/models/{better}/spec", json=model).status_code == 200
+    config = client.get(f"{API}/experiments/{eid}").json()["manifest"]["config"]
+    new = client.post(f"{API}/experiments", json={"model_id": better, "config": config | {
+        "name": "half the backlash"}}).json()["id"]
+    wait(client, client.post(f"{API}/experiments/{new}/run").json())
+    out = client.get(f"{API}/experiments/{new}/versus/{eid}").json()
+    assert out["paired"] and out["pairs"] == 60 and out["before"]["id"] == eid
+    assert out["all"]["now_pass"] > out["all"]["now_fail"] and out["all"]["interval"][0] > 0
+    assert {c["name"] for c in out["changes"]} == {"s2_backlash_sp", "s2_backlash_pr"}
+    same = client.get(f"{API}/experiments/{eid}/versus/{eid}").json()
+    assert same["all"]["difference"] == 0 and same["changes"] == []
+    assert client.get(f"{API}/experiments/{eid}/versus/EXP_999").status_code == 404
+
+
+def test_tolerances_go_out_as_a_table_and_come_back(run) -> None:  # type: ignore[no-untyped-def]
+    client, _, eid = run
+    pid = client.get(f"{API}/experiments/{eid}").json()["project_id"]
+    mid = client.post(f"{API}/models/reference", json={"project_id": pid}).json()["id"]
+    url = f"{API}/tolerances/table?model_id={mid}"
+    out = client.get(url)
+    assert out.headers["content-type"].startswith("text/csv") and mid in out.headers["content-disposition"]
+    assert out.content.startswith(b"\xef\xbb\xbfid,")
+    same = client.post(url, json={"text": out.text}).json()
+    assert {r["status"] for r in same["rows"]} == {"same"} and not same["applied"]
+    text = "id;upper;lower\ns2_backlash_sp;0,01;-0,01\n"
+    seen = client.post(url, json={"text": text}).json()
+    assert [r["status"] for r in seen["rows"]] == ["changed"] and len(seen["untouched"]) == 26
+
+    def upper() -> float:
+        rows = client.get(f"{API}/tolerances?model_id={mid}").json()["tolerances"]
+        return next(t["upper"] for t in rows if t["id"] == "s2_backlash_sp")
+    assert upper() == 0.015  # looking changes nothing
+    assert client.post(url, json={"text": text, "apply": True}).json()["applied"] and upper() == 0.01
+    bad = client.post(url, json={"text": text + "s2_backlash_pr;x;\n", "apply": True})
+    assert bad.status_code in (400, 422) and "line 3 (s2_backlash_pr)" in bad.text and upper() == 0.01
+
+
 def test_the_report_carries_the_budget_and_the_gates(run) -> None:  # type: ignore[no-untyped-def]
     client, _, eid = run
     gate = {"tolerance": "output_friction", "low": None, "high": 0.06}

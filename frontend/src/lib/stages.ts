@@ -32,6 +32,7 @@ export const STAGES: Stage[] = [
     s("sensitivity", "Sensitivity", "experiment", "which dimensions drive the error"),
     s("investigate", "Failure investigation", "experiment", "why one assembly fails"),
     s("worstcase", "Worst case", "experiment", "the worst combination found"),
+    s("versus", "Before and after", "experiment", "one experiment against another"),
     s("reports", "Reports", "project", "PDF, Markdown, JSON, CSV")] },
   { key: "improve", label: "Improve", screens: [
     s("gates", "Inspection gates", "experiment", "sort the parts that decide"),

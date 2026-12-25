@@ -7,6 +7,7 @@ import { useApp } from "../stores/app";
 import type { AsMade, Distribution, Effect, Feature, GeometryEffect, GeometryParameter, ModelDetail, Tolerance, Variant } from "../lib/types";
 import { Alert, Badge, Basis, Empty, Field, Load, Modal, NeedSelection, Num, Panel, Screen, Spinner, cap, fmt, pct, signed } from "../components/ui";
 import { Density, Zone } from "../components/charts";
+import { ToleranceTable } from "../components/ToleranceTable";
 import { nameOf, plainName, unitText, words } from "../lib/names";
 import { Viewer, type Marker } from "../components/Viewer";
 import { drivenJoints, effectTargets, unitsOf } from "../lib/joints";
@@ -178,6 +179,7 @@ export function TolerancesScreen() {
   const [draft, setDraft] = useState<Tolerance | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [several, setSeveral] = useState(false);
+  const [asTable, setAsTable] = useState(false);
   const made = useRef<string | null>(null);  // a new tolerance that is stored although saving it all failed
   // a form that was filled in for one model is not saved into another
   useEffect(() => { made.current = null; setIsNew(false); setSelected(null); setDraft(null); setSeveral(false); }, [modelId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -249,6 +251,7 @@ export function TolerancesScreen() {
   const m = model.data;
   const readable = (id: string) => (m?.spec.synthetic ? nameOf(id) : id);
   return (<>
+    {asTable && modelId && <ToleranceTable modelId={modelId} onClose={() => setAsTable(false)} onDone={() => { made.current = null; setIsNew(false); setSelected(null); setDraft(null); list.reload(); model.reload(); }} />}
     {several && m && <SeveralJoints model={m} onClose={() => setSeveral(false)}
       onDone={(n) => { setSeveral(false); notify("ok", `${n} tolerances added, each acting on its own joint`); list.reload(); model.reload(); }} />}
     <Load state={list}>{(data) => {
@@ -267,6 +270,7 @@ export function TolerancesScreen() {
           actions={<>
             {data.tolerances.length > 8 && <input className="input" style={{ width: 180 }} placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter tolerances" />}
             {m && drivenJoints(m).length > 1 && <button className="btn" onClick={() => setSeveral(true)}>For several joints</button>}
+            <button className="btn" onClick={() => setAsTable(true)}>As a table</button>
             <button className="btn" onClick={create}>Add tolerance</button></>}
           rightLabel="Tolerance" rightWidth={392}
           rightFoot={draft && <button className="btn primary" disabled={!draftValid || busy} onClick={save}>Save</button>}
