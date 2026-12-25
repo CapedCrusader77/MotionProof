@@ -32,6 +32,10 @@
   histograms against their limits, what moves the result, every analysis that was run, all inputs with
   how well they are known, and a title block on every sheet. The Reports screen shows the sheets before
   they are saved.
+* **The report draws the machine.** A line drawing from the side and from above, made from the CAD parts
+  with hidden lines removed, shows the joint axes and the point whose error is reported.
+* **Easier with a keyboard and a screen reader.** Content and tables can be scrolled from the keyboard,
+  files are chosen with a real button, and columns without a heading have a name.
 * **Fixed: adaptive experiments promised too few failures.** The share of failures was counted from the
   surrogate's best guess at each point, which is too smooth: 0.2 % for a true 6.7 % in the test. It now
   weighs how sure the surrogate is of every point (5.7 % in the same test) and says how much of the

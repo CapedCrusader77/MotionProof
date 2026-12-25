@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { STAGES } from "../lib/stages";
 import type { ExperimentRow, ModelRow, Project } from "../lib/types";
@@ -29,7 +29,8 @@ export function CommandPalette() {
   const [data, setData] = useState<{ projects: Project[]; models: ModelRow[]; experiments: ExperimentRow[] }>({ projects: [], models: [], experiments: [] });
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  // before the first paint: a shortcut pressed as soon as the page shows must not be lost
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setOpen((o) => !o); }
       if (e.key === "Escape") setOpen(false);

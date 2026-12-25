@@ -134,13 +134,13 @@ export default function App() {
         <button className="brand" onClick={() => s.go("projects")} aria-label="MotionProof, to the projects"><Mark />MotionProof</button>
         <nav className="stages" aria-label="Main navigation">
           {STAGES.map((g) => { const f = factOf(g.key, project.data, known, s.experimentId); return (
-            <button key={g.key} className={`stage ${stage?.key === g.key ? "active" : ""}`} aria-current={stage?.key === g.key ? "true" : undefined} aria-label={g.label} onClick={() => enter(g.key)}>
+            <button key={g.key} className={`stage ${stage?.key === g.key ? "active" : ""}`} aria-current={stage?.key === g.key ? "true" : undefined} onClick={() => enter(g.key)}>
               <b>{g.label}</b><small className={f.bad ? "neg" : ""}>{f.text}</small></button>); })}
         </nav>
         <span className="spacer" />
         <div className="bar-tools">
           {health.error ? <Badge kind="bad" title={health.error}>server offline</Badge> : null}
-          <button className="find" onClick={openPalette} title="Find a screen, a model or an experiment (Ctrl+K)" aria-label="Find or run a command"><Search aria-hidden="true" /><span>Find</span><kbd>Ctrl K</kbd></button>
+          <button className="find" onClick={openPalette} title="Find a screen, a model or an experiment (Ctrl+K)" aria-label="Find Ctrl K: a screen, a model or an experiment"><Search aria-hidden="true" /><span>Find</span> <kbd>Ctrl K</kbd></button>
           <button className="btn ghost" onClick={s.toggleTheme} title={`Switch to ${s.theme === "light" ? "dark" : "light"} theme`} aria-label={`Switch to ${s.theme === "light" ? "dark" : "light"} theme`}>{s.theme === "light" ? <Moon /> : <Sun />}</button>
           <button className="btn ghost" onClick={() => s.go("settings")} title="Settings" aria-label="Settings" aria-current={s.route === "settings" ? "page" : undefined}><Settings /></button>
           {!noSignIn && <button className="btn ghost" onClick={() => { auth.logout().catch(() => undefined).finally(s.logout); }} aria-label={`Sign out ${s.user}`} title={`Sign out ${s.user}`}><LogOut /></button>}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from motionproof.experiments.runner import Experiment
 from motionproof.sensitivity.analysis import analyse
 from motionproof.statistics.robustness import summarise
 
+log = logging.getLogger(__name__)
 REPORT_VERSION = "motionproof.report/1"
 
 LIMITATIONS = [
@@ -281,7 +283,20 @@ def to_pdf(rep: dict[str, Any], experiment: Experiment, path: str | Path) -> Pat
     """The report as A4 sheets, laid out in ``motionproof.reporting.pdf``."""
     from motionproof.reporting import pdf
 
-    return pdf.write(rep, experiment.manifest, experiment.results(), path)
+    return pdf.write(rep, experiment.manifest, experiment.results(), path, machine(experiment))
+
+
+def machine(experiment: Experiment) -> list[Any]:
+    """The machine as a drawing; none when its files are gone or cannot be drawn: a report does
+    not fail for want of a picture."""
+    from motionproof.reporting.drawing import views
+
+    try:
+        return list(views(experiment.model()))
+    except Exception:  # whatever a mesh file may hold
+        log.warning("no drawing of the machine in the report of %s", experiment.manifest["id"],
+                    exc_info=True)
+        return []
 
 
 def sheets(rep: dict[str, Any], experiment: Experiment) -> tuple[str, int]:
@@ -289,7 +304,8 @@ def sheets(rep: dict[str, Any], experiment: Experiment) -> tuple[str, int]:
     from motionproof.reporting import pdf
 
     return pdf.preview(rep, experiment.manifest, experiment.results(),
-                       experiment.directory / "report" / "sheets")
+                       experiment.directory / "report" / "sheets",
+                       machine=lambda: machine(experiment))
 
 
 def write_all(experiment: Experiment, directory: str | Path | None = None) -> dict[str, str]:

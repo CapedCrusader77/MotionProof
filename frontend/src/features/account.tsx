@@ -100,7 +100,7 @@ function Accounts({ me }: { me: User }) {
     <AddAccount onAdded={list.reload} />
     <Load state={list}>{(users) => (
       <table className="grid">
-        <thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Created</th><th /></tr></thead>
+        <thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Created</th><th><span className="sr-only">Details</span></th></tr></thead>
         <tbody>{users.map((u) => (
           <tr key={u.id}>
             <td>{u.email}</td><td>{u.name}</td><td>{u.admin ? "Administrator" : "Member"}</td>

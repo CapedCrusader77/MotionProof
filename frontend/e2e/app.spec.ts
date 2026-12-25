@@ -55,8 +55,8 @@ test("shell loads and reports the backend healthy", async ({ page }) => {
   await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
   // the stages of the work, and the screens of the one that is open
   for (const stage of ["Projects", "Model", "Tolerances", "Experiment", "Results", "Improve", "Evidence"])
-    await expect(page.getByRole("button", { name: stage, exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Evidence", exact: true }).click();
+    await expect(page.locator(".stage", { hasText: new RegExp(`^${stage}`) })).toBeVisible();
+  await page.getByRole("button", { name: /^Evidence/ }).click();
   await page.getByRole("button", { name: "Benchmarks", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText(/reference problems/i);
   expect(errors).toEqual([]);
@@ -294,7 +294,7 @@ test("a linear axis goes from STEP to a pass rate in millimetres", async ({ page
   await page.getByRole("button", { name: "Launch experiment" }).click();
   await expect(page.getByText("Completed").first()).toBeVisible({ timeout: 90_000 });
   await page.goto("/#/robustness");
-  await expect(page.getByText("End-effector error max ≤ 0.009 mm")).toBeVisible();
+  await expect(page.getByText("End-effector error max ≤ 9 µm")).toBeVisible();
   const found = (await page.getByRole("heading", { level: 1 }).textContent())!.match(/^(\d+) of 30 assemblies meet every requirement$/);
   expect(found, "the heading states how many pass").toBeTruthy();
   expect(Number(found![1])).toBeGreaterThan(3);
@@ -418,7 +418,7 @@ test("a robot is imported from the folder it was published in", async ({ page },
   // a first drive is sized for the joint: the loads are shown at once, and the first run holds
   await page.goto("/#/mechanics");
   await page.getByRole("button", { name: "Add drive to shoulder" }).click();
-  const loads = page.locator("tr", { has: page.getByText("any", { exact: true }).or(page.getByText(/…/)) }).filter({ hasText: "N·m" }).filter({ hasText: "shoulder" });
+  const loads = page.locator("tbody tr").filter({ hasText: /^shoulder/ }).filter({ hasText: "N·m" });
   await expect(loads.getByText(/^\d+\s?%$/)).toHaveCount(3);
   await page.getByRole("button", { name: "Run task" }).click();
   await expect(page.getByText("Torque utilisation peak")).toBeVisible();

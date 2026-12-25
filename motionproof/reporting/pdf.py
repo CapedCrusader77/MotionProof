@@ -14,7 +14,7 @@ import shutil
 import tempfile
 import threading
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -30,6 +30,7 @@ from motionproof.core.display import (
     sentence,
     unit_text,
 )
+from motionproof.reporting.drawing import View
 from motionproof.reporting.sheets import (
     BLUE,
     GREY,
@@ -418,6 +419,64 @@ def _distribution(d: dict[str, Any]) -> str:
     return DISTRIBUTIONS.get(d["type"], plain_name(d["type"]))
 
 
+def _machine(s: Sheets, views: Sequence[View], linear: set[str]) -> None:
+    """The machine from the side and from above, on one scale, with its joints."""
+    if not views:
+        return
+    wide = max(v.high[0] - v.low[0] for v in views)
+    tall = [float(v.high[1] - v.low[1]) for v in views]
+    room, gap = RIGHT - LEFT - 8, 13.0
+    k = min(room / wide, 92.0 / sum(tall))  # millimetres on the sheet for one of the machine
+    s.heading("The machine", keep=k * sum(tall) + 2 * gap + 8)
+    left = LEFT + 4 + (0.0 if k * wide > 0.7 * room else 0.12 * room)
+    x0 = min(v.low[0] for v in views)
+    for v, h in zip(views, tall, strict=True):
+        s.text(LEFT, s.y + 5.5, v.name, 8, colour=GREY)
+        top = s.y + 9.0
+
+        def on(p: Any, top: float = top, v: View = v) -> tuple[float, float]:
+            return left + k * (float(p[0]) - x0), top + k * (float(v.high[1]) - float(p[1]))
+        s.strokes([[on(a), on(b)] for a, b in v.creases], GREY, 0.1)
+        s.strokes([[on(a), on(b)] for a, b in v.contours], INK, 0.2)
+        for j in v.joints:
+            x, y = on(j["at"])
+            if j["along"] is None:  # the axis points at the eye: a centre mark
+                for dx, dy in ((3.4, 0.0), (0.0, 3.4)):
+                    s.line(x - dx, y - dy, x + dx, y + dy, BLUE, 0.2)
+                s.dot(x, y, BLUE, 1.5, hollow=True)
+            else:
+                _axis(s, x, y, 7.0 * j["along"][0], -7.0 * j["along"][1])
+        if v.tool is not None:
+            x, y = on(v.tool)
+            s.dot(x, y, RED, 1.5)
+        s.y = top + k * h + gap - 9.0
+    # a length to compare with, and what the marks mean
+    nice = next(n for n in (1000, 500, 200, 100, 50, 20, 10, 5, 2, 1) if k * n <= 0.3 * room)
+    y = s.y + 3.0
+    s.line(LEFT, y, LEFT + k * nice, y, INK, 0.3)
+    for x in (LEFT, LEFT + k * nice):
+        s.line(x, y - 1.2, x, y + 1.2, INK, 0.3)
+    s.text(LEFT + k * nice + 2.5, y + 1.0, f"{nice} mm", 8.5)
+    at = LEFT + max(48.0, k * nice + 20)
+    s.dot(at, y, RED, 1.5)
+    s.text(at + 2.5, y + 1.0, "point whose error is reported", 8.5)
+    names = [plain_name(j["name"]) + (" (slides)" if j["name"] in linear else "")
+             for j in views[0].joints]
+    if names:
+        _axis(s, at + 53.5, y, 5.0, 0.0)
+        s.text(at + 61, y + 1.0, "joint axis" if len(names) == 1 else "joint axes", 8.5)
+    s.y = y + 4.0
+    which = f"Joints, from the base on: {', '.join(names)}. " if len(names) > 1 else ""
+    s.paragraph(f"{which}Every joint is at its zero. Not a drawing to measure "
+                "from.", 8.5, GREY)
+
+
+def _axis(s: Sheets, x: float, y: float, dx: float, dy: float) -> None:
+    """A centre line through (x, y), reaching (dx, dy) to both sides."""
+    for a, b in ((-1, -0.45), (-0.33, -0.21), (-0.09, 0.45), (0.57, 0.69), (0.81, 1)):
+        s.line(x + a * dx, y + a * dy, x + b * dx, y + b * dy, BLUE, 0.25)
+
+
 def _tolerances(s: Sheets, rep: dict[str, Any]) -> None:
     tols = rep["tolerances"]
     if not tols:
@@ -513,9 +572,9 @@ def _all_results(s: Sheets, rep: dict[str, Any]) -> None:
 # ------------------------------------------------------------------------------ the sheet set
 
 
-def compose(rep: dict[str, Any], manifest: dict[str, Any],
-            results: Iterable[dict[str, Any]]) -> Sheets:
-    """Lay the whole report out."""
+def compose(rep: dict[str, Any], manifest: dict[str, Any], results: Iterable[dict[str, Any]],
+            machine: Sequence[View] = ()) -> Sheets:
+    """Lay the whole report out; ``machine`` is what ``drawing.views`` gives for its model."""
     results = [r for r in results if r["valid"]]
     metrics = {c["metric"] for c in rep["constraints"]}
     values = {m: [v for r in results if math.isfinite(v := r["metrics"].get(m, math.nan))]
@@ -542,6 +601,7 @@ def compose(rep: dict[str, Any], manifest: dict[str, Any],
     if a.get("worst_case"):
         _worst(s, a["worst_case"], units)
     _choices(s, a)
+    _machine(s, machine, linear)
     _tolerances(s, rep)
     _operation(s, rep, linear)
     _drives(s, rep)
@@ -598,7 +658,8 @@ def _title_blocks(s: Sheets, rep: dict[str, Any]) -> None:
 
 
 def preview(rep: dict[str, Any], manifest: dict[str, Any], results: Iterable[dict[str, Any]],
-            directory: Path, dpi: int = 120) -> tuple[str, int]:
+            directory: Path, dpi: int = 120, machine: Callable[[], Sequence[View]] = tuple
+            ) -> tuple[str, int]:
     """The sheets as pictures, to look at before the file is saved: (key, how many).
 
     They are kept in ``directory/<key>`` and made anew when the report says something else."""
@@ -609,7 +670,8 @@ def preview(rep: dict[str, Any], manifest: dict[str, Any], results: Iterable[dic
         if not out.is_dir():
             directory.mkdir(parents=True, exist_ok=True)
             making = Path(tempfile.mkdtemp(prefix="making-", dir=directory))
-            for i, page in enumerate(compose(rep, manifest, results).pages, start=1):
+            for i, page in enumerate(compose(rep, manifest, results, machine()).pages,
+                                       start=1):
                 page.savefig(making / f"{i}.png", dpi=dpi)
             for old in directory.iterdir():
                 if old != making:
@@ -619,14 +681,14 @@ def preview(rep: dict[str, Any], manifest: dict[str, Any], results: Iterable[dic
 
 
 def write(rep: dict[str, Any], manifest: dict[str, Any], results: Iterable[dict[str, Any]],
-          path: str | Path) -> Path:
+          path: str | Path, machine: Sequence[View] = ()) -> Path:
     """Write the report to ``path``."""
     from matplotlib import rc_context
     from matplotlib.backends.backend_pdf import PdfPages
 
     out = Path(path)
     with _ONE:
-        s = compose(rep, manifest, results)
+        s = compose(rep, manifest, results, machine)
         about = {"Title": f"{rep['experiment']['name']}: {finding(rep)}", "Creator": "MotionProof",
                  "Subject": "Simulation report, not a measurement"}
         # text stays text: it can be searched and copied

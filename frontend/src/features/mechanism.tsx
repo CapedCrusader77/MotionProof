@@ -190,7 +190,7 @@ export function MechanismBuilder({ model, onBuilt, onCancel }: { model: ModelDet
           <Load state={pairs} label="Looking for shafts in bores">{() => body.components.length === 0
             ? <p className="small muted">Tick the moving parts first: the shafts that sit in bores between them and the rest are listed here.</p>
             : found.length === 0 ? <Alert kind="warn">No shaft of these parts sits in a bore of the parts they are mounted on (or the other way round). Register the cylinders under Features and datums, or check which parts move.</Alert> : (
-              <div className="table-wrap"><table className="grid"><thead><tr><th /><th>Bore</th><th>Shaft</th><th className="num">Ø mm</th><th className="num">Clearance</th><th className="num">Axis through mm</th></tr></thead><tbody>
+              <div className="table-wrap"><table className="grid"><thead><tr><th><span className="sr-only">Details</span></th><th>Bore</th><th>Shaft</th><th className="num">Ø mm</th><th className="num">Clearance</th><th className="num">Axis through mm</th></tr></thead><tbody>
                 {found.map((p) => (
                   <tr key={p.id} className="click" onClick={() => pick(p.id)}><td><input type="checkbox" aria-label={`Joint carried by ${p.bore.name} on ${p.shaft.name}`} checked={body.pairs.includes(p.id)} onClick={(e) => e.stopPropagation()} onChange={() => pick(p.id)} /></td>
                     <td>{p.bore.name}</td><td>{p.shaft.name}</td><td className="num">{fmt(p.bore.diameter, 5)}</td><td className="num">{fmt(p.clearance_mm * 1000, 3)} µm</td><td className="num">{vec(p.centre)}</td></tr>))}

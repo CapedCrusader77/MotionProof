@@ -66,12 +66,11 @@ export function ImportScreen() {
   return (
     <Screen title={result ? `${result.name} is imported` : "Import a model"} about={result ? undefined : "STEP solids, STL or OBJ meshes, or a robot in URDF or MJCF with the folder it was published in."}
       actions={result && <><button className="btn" onClick={() => { setResult(null); setMain(""); setFiles([]); }}>Import another</button><button className="btn primary" onClick={() => go("workbench")}>Open in workbench</button></>}>
-      {!result && <div className={`drop ${over ? "over" : ""}`} role="button" tabIndex={0} style={{ maxWidth: 860 }}
-        onClick={() => input.current?.click()} onKeyDown={(e) => { if (e.key === "Enter") input.current?.click(); }}
+      {!result && <div className={`drop ${over ? "over" : ""}`} style={{ maxWidth: 860 }} onClick={() => input.current?.click()}
         onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); void fromDrop(e.dataTransfer).then(pick); }}>
-        <p><b>Drop a file or a folder here</b>, or click to choose files.</p>
-        <p style={{ marginTop: 4 }}>A robot needs its meshes: drop its whole folder, or <button className="linkish" onClick={(e) => { e.stopPropagation(); folder.current?.click(); }} onKeyDown={(e) => e.stopPropagation()}>choose the folder</button>.</p>
+        <p><b>Drop a file or a folder here</b>, or <button className="linkish" onClick={(e) => { e.stopPropagation(); input.current?.click(); }}>choose files</button>.</p>
+        <p style={{ marginTop: 4 }}>A robot needs its meshes: drop its whole folder, or <button className="linkish" onClick={(e) => { e.stopPropagation(); folder.current?.click(); }}>choose the folder</button>.</p>
         <input ref={input} type="file" multiple hidden accept={FORMATS.join(",")} onChange={(e) => { if (e.target.files) void pick(fromInput(e.target.files)); e.target.value = ""; }} />
         <input ref={(el) => { folder.current = el; el?.setAttribute("webkitdirectory", ""); }} type="file" multiple hidden aria-label="Folder" onChange={(e) => { if (e.target.files) void pick(fromInput(e.target.files)); e.target.value = ""; }} />
       </div>}
@@ -284,7 +283,7 @@ export function FeaturesScreen() {
             <Panel title="Cylinders on this part" foot={sug.length ? "Found on the solid. A STEP file does not say what they are for, so confirm before use." : undefined}>
               <select value={comp} onChange={(e) => setComponent(e.target.value)} aria-label="Component for suggestions">{m.components.map((c) => <option key={c.id} value={c.id}>{partName(m, c)}</option>)}</select>
               {sug.length === 0 ? <p className="small muted" style={{ marginTop: 8 }}>{m.format === "step" ? "None found on this part." : "They are found on imported STEP solids. Features of other models are registered by hand."}</p> : (
-                <table className="grid" style={{ marginTop: 6 }}><thead><tr><th>Kind</th><th className="num">Ø mm</th><th className="num">Length mm</th><th /></tr></thead><tbody>
+                <table className="grid" style={{ marginTop: 6 }}><thead><tr><th>Kind</th><th className="num">Ø mm</th><th className="num">Length mm</th><th><span className="sr-only">Details</span></th></tr></thead><tbody>
                   {sug.map((s, i) => (<tr key={i}><td>{s.external ? "shaft" : "bore"}</td><td className="num">{fmt(s.diameter, 6)}</td><td className="num">{fmt(s.length, 5)}</td>
                     <td><button className="btn small" onClick={() => setDraft({ ...blank(comp), type: s.suggested_type, id: `${comp}_${s.suggested_type}_${i + 1}`,
                       nominal: { diameter: Number(s.diameter.toFixed(6)) }, source: "detected cylinder, confirmed by user",

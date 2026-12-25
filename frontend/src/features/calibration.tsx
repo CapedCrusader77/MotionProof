@@ -111,7 +111,7 @@ export function CalibrationScreen() {
           {joints.length > 1 && <Field label="Joint the signals were recorded on"><select value={joint?.name ?? ""} onChange={(e) => setRecorded(e.target.value)}>{joints.map((j) => <option key={j.name}>{j.name}</option>)}</select></Field>}</> : <Empty title="No driven joint">Set up the mechanical model first.</Empty>}
           <p className="note">It must be the same move, with the same timing.</p></Panel>
         <Panel title="What to find">
-          <table className="grid"><thead><tr><th>Parameter</th><th className="num">At least</th><th className="num">At most</th><th /><th /></tr></thead><tbody>
+          <table className="grid"><thead><tr><th>Parameter</th><th className="num">At least</th><th className="num">At most</th><th><span className="sr-only">Details</span></th><th><span className="sr-only">Details</span></th></tr></thead><tbody>
             {params.map((p, i) => { const upd = (x: Partial<Param>) => setParams(params.map((q, j) => (j === i ? { ...q, ...x } : q))); return (<tr key={i}>
               <td className="mid"><select value={p.name} style={{ minWidth: 112 }} aria-label="Parameter" onChange={(e) => upd({ name: e.target.value, lower: PARAMS[e.target.value][0], upper: PARAMS[e.target.value][1] })}>{Object.keys(PARAMS).map((k) => <option key={k} value={k}>{words(k)}</option>)}</select></td>
               <td className="mid"><Num value={p.lower} onChange={(v) => upd({ lower: v })} ariaLabel="Lower bound" /></td><td className="mid"><Num value={p.upper} onChange={(v) => upd({ upper: v })} ariaLabel="Upper bound" /></td>

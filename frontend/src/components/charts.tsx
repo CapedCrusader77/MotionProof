@@ -168,7 +168,7 @@ export function Population(props: { items: Assembly[]; limit?: number; op?: "<="
       const flag = `${op === "<=" ? "≤" : "≥"} ${fmt(limit ?? 0, 4)} ${props.unit}`.trim(), fw = flag.length * 7 + 18, side = op === "<=" ? 1 : -1;
       const fx = Math.min(R - fw, Math.max(L, lx - fw / 2));
       return (
-        <svg data-figure height={H} role="img" aria-label={`${sorted.length} assemblies by ${props.label}${limit !== undefined ? `; ${sorted.filter((s) => ok(s.v)).length} meet the limit of ${fmt(limit)} ${props.unit}` : ""}`}>
+        <svg data-figure height={H} role={props.onLimit ? "group" : "img"} aria-label={`${sorted.length} assemblies by ${props.label}${limit !== undefined ? `; ${sorted.filter((s) => ok(s.v)).length} meet the limit of ${fmt(limit)} ${props.unit}` : ""}`}>
           <defs><Hatch id={id} /></defs>
           <Axes x={x} w={w} h={H} left={L} xLabel={`${props.label}${props.unit ? `, ${props.unit}` : ""}`} />
           {inside && <rect x={side > 0 ? lx : lx - 9} y={26} width={9} height={base - 26} fill={`url(#${id})`} opacity={0.75} />}

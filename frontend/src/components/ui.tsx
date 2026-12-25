@@ -20,7 +20,7 @@ export function Screen(props: { title: ReactNode; about?: ReactNode; actions?: R
         {props.actions && <div className="screen-actions">{props.actions}</div>}
       </div>
       {props.left && pane("left", props.left, props.leftWidth ?? 320, props.leftLabel ?? "Settings", props.leftFoot, props.leftFlush)}
-      <div className={`screen-main ${props.bleed ? "bleed" : ""} ${props.viewFirst ? "first" : ""}`}>{props.children}</div>
+      <div className={`screen-main ${props.bleed ? "bleed" : ""} ${props.viewFirst ? "first" : ""}`} tabIndex={0} role="group" aria-label="Content">{props.children}</div>
       {props.right && pane("right", props.right, props.rightWidth ?? 340, props.rightLabel ?? "Details", props.rightFoot, props.rightFlush)}
     </div>
   );

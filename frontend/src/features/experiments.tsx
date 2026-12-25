@@ -133,7 +133,7 @@ export function BuilderScreen() {
             : <Empty title="No joint is driven" action={<button className="btn" onClick={() => go("mechanics")}>Open the mechanical model</button>}>Add a drive to a joint first.</Empty>}
         </Panel>
         {task && <Panel title="What it has to achieve">
-          {constraints.length > 0 && <div className="table-wrap" style={{ marginBottom: 12 }}><table className="grid"><thead><tr><th>Name</th><th>Quantity</th><th /><th className="num">Limit</th><th /><th className="num">Nominal machine</th><th /></tr></thead><tbody>
+          {constraints.length > 0 && <div className="table-wrap" style={{ marginBottom: 12 }}><table className="grid"><thead><tr><th>Name</th><th>Quantity</th><th><span className="sr-only">Details</span></th><th className="num">Limit</th><th><span className="sr-only">Details</span></th><th className="num">Nominal machine</th><th><span className="sr-only">Details</span></th></tr></thead><tbody>
             {constraints.map((c, i) => { const [, u] = metricUnit(c.metric); const nominal = probe?.metrics[c.metric]; const upd = (p: Partial<Constraint>) => setConstraints(constraints.map((x, j) => (j === i ? { ...x, ...p } : x)));
               const misses = nominal !== undefined && (c.op === "<=" ? nominal > c.limit : nominal < c.limit);
               return (<tr key={i}><td className="mid"><input className="input" value={c.name} onChange={(e) => upd({ name: e.target.value })} aria-label="Requirement name" /></td><td className="mid">{cap(metricLabel(c.metric)) as string}</td>

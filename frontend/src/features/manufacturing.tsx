@@ -340,7 +340,7 @@ export function TolerancesScreen() {
             </>}>
           {data.tolerances.length === 0 ? <Empty title="No tolerance yet" action={<button className="btn primary" onClick={create}>Add the first tolerance</button>}>
             Enter them from your drawings or from process data. None is ever made up for you.</Empty> : (
-            <div className="table-wrap" style={{ flexShrink: 0 }}><table className="grid"><thead><tr><th>Dimension</th><th>Part</th><th className="num">Size</th><th /><th>Zone and spread</th><th className="num">Outside limits</th><th>Datum</th><th>Values are</th></tr></thead><tbody>
+            <div className="table-wrap" style={{ flexShrink: 0 }}><table className="grid"><thead><tr><th>Dimension</th><th>Part</th><th className="num">Size</th><th><span className="sr-only">Details</span></th><th>Zone and spread</th><th className="num">Outside limits</th><th>Datum</th><th>Values are</th></tr></thead><tbody>
               {rows.map((t) => (
                 <tr key={t.id} className={`click ${selected === t.id ? "selected" : ""}`} tabIndex={0} onClick={() => open(t.id)} onKeyDown={(e) => { if (e.key === "Enter") open(t.id); }}>
                   <td><b style={{ fontWeight: 600 }}>{cap(t.parameter)}</b><small>{t.id}</small></td><td className="muted">{m?.spec.synthetic ? nameOf(t.component) : t.component}</td>

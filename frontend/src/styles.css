@@ -148,6 +148,7 @@ code, .mono { font-family: var(--mono); font-size: 0.89em; }
 .screen-title { flex: 1 1 340px; min-width: 0; }
 .screen-title p { color: var(--muted); max-width: 78ch; margin-top: 5px; }
 .screen-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.screen-main:focus-visible { outline-offset: -2px; }
 .screen-main { grid-area: main; overflow: auto; padding: 4px 28px 48px; min-width: 0; display: flex; flex-direction: column; gap: 28px; }
 .screen-main.bleed { padding: 0; overflow: hidden; }
 .pane { background: var(--bg); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
@@ -594,7 +595,7 @@ table.grid tr.same td { border-top: none; } table.grid tr:has(+ tr.same) td { bo
 @media (prefers-reduced-motion: reduce) { .progress.unknown > div { animation: none; width: 100% !important; opacity: .5; } }
 .viewport-wait { position: absolute; inset: 0; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 9px; color: var(--muted); pointer-events: none; }
 .source-row { display: grid; grid-template-columns: 18px 1fr 84px 96px 28px; gap: 6px; align-items: center; } .source-row .shared { grid-column: 2 / 5; } .source-row input[type="checkbox"] { margin: 0; }
-.evidence { display: flex; gap: 2px; height: 26px; max-width: 900px; } .evidence button { flex: 1 1 0; min-width: 6px; border: 0; padding: 0; cursor: pointer; border-radius: 1px; } .evidence button:hover, .evidence button.on { outline: 2px solid var(--text); outline-offset: 1px; }
+.evidence { display: flex; gap: 2px; height: 26px; max-width: 900px; } .evidence button { flex: 1 1 0; min-width: 6px; border: 0; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text) 40%, transparent); padding: 0; cursor: pointer; border-radius: 1px; } .evidence button:hover, .evidence button.on { outline: 2px solid var(--text); outline-offset: 1px; }
 .choices, .exports { list-style: none; margin: 0; padding: 0; max-width: 760px; border-top: 1px solid var(--border-strong); }
 .choices button, .exports a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: baseline; width: 100%; padding: 12px 8px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
 .choices button:hover, .exports a:hover { background: var(--accent-weak); } .choices b, .exports b { font-weight: 600; } .choices span, .exports span { color: var(--muted); }

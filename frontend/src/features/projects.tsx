@@ -142,7 +142,7 @@ function ModelSection({ m, exps, open, enter }: { m: ModelRow; exps: ExperimentR
       actions={<><span className="faint small">{m.synthetic ? "synthetic reference" : m.kind.toUpperCase()}, {day(m.created)}</span>
         <button className="btn small" onClick={() => enter("tolerances")}>Tolerances</button><button className="btn small" onClick={() => enter("builder")}>New experiment</button></>} flush>
       {rows.length === 0 ? <Empty title="No experiment yet">An experiment builds virtual copies of this model from its tolerances and moves every one of them.</Empty> : (
-        <div className="table-wrap"><table className="grid"><thead><tr><th>Experiment</th><th className="num">Assemblies</th><th className="num">Pass</th><th className="wide-only" style={{ width: "24%", minWidth: 130 }}>with 95 % interval, 0 to 100 %</th><th>What fails</th><th /></tr></thead>
+        <div className="table-wrap"><table className="grid"><thead><tr><th>Experiment</th><th className="num">Assemblies</th><th className="num">Pass</th><th className="wide-only" style={{ width: "24%", minWidth: 130 }}>with 95 % interval, 0 to 100 %</th><th>What fails</th><th><span className="sr-only">Details</span></th></tr></thead>
           <tbody>{rows.map((e) => { const s = e.summary?.scenarios, a = e.summary?.all_constraints; const fails = Object.entries(e.summary?.failure_categories ?? {}).sort((x, y) => Number(y[1]) - Number(x[1])); return (
             <tr key={e.id} className="click" tabIndex={0} onClick={() => open(e, e.summary ? "robustness" : "monitor")} onKeyDown={(k) => { if (k.key === "Enter" && k.target === k.currentTarget) open(e, e.summary ? "robustness" : "monitor"); }}>
               <td><b style={{ fontWeight: 600 }}>{e.name}</b><small>{day(e.created)}</small></td>

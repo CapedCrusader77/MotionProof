@@ -104,7 +104,7 @@ function Size({ of }: { of: Zone | null }) {
 function Changes({ rows, names }: { rows: SetupChange[]; names: [string, string] }) {
   const things = useMemo(() => { const m = new Map<string, SetupChange[]>(); for (const r of rows) { const key = `${r.kind}|${r.name}`; m.set(key, [...(m.get(key) ?? []), r]); } return [...m.values()]; }, [rows]);
   return (
-    <div className="table-wrap"><table className="grid"><thead><tr><th>What</th><th /><th className="num">{names[0] === names[1] ? "Before" : names[0]}</th><th className="num">{names[0] === names[1] ? "Now" : names[1]}</th></tr></thead><tbody>
+    <div className="table-wrap"><table className="grid"><thead><tr><th>What</th><th><span className="sr-only">Details</span></th><th className="num">{names[0] === names[1] ? "Before" : names[0]}</th><th className="num">{names[0] === names[1] ? "Now" : names[1]}</th></tr></thead><tbody>
       {things.flatMap((same) => same.map((r, i) => (
         <tr key={`${r.kind}${r.name}${r.field}`} className={i ? "same" : ""}><td>{i === 0 && <b style={{ fontWeight: 600 }}>{cap(`${KINDS[r.kind] ?? words(r.kind)}${r.name ? (KINDS[r.kind] ? plainName(r.name) : nameOf(r.name)) : ""}`)}</b>}</td>
           <td className="muted">{cap(r.field.replace("distribution.", "").replace(/^std$/, "standard deviation").replace(/[._]/g, " "))}</td>{r.kind === "tolerance" ? <><td className="num"><Size of={r.before as Zone | null} /></td><td className="num"><Size of={r.after as Zone | null} /></td></>

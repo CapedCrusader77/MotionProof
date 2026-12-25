@@ -282,7 +282,7 @@ function ChallengeResult({ r, comparison }: { r: AnyJson; comparison: AnyJson | 
   return (<>
     {(r.notes as string[]).filter((n) => r.chosen || !/^no candidate/i.test(n)).map((n, i) => <Alert key={i} kind="warn">{cap(n)}</Alert>)}
     {comparison?.available && <Panel title="Today and proposed">
-      <div className="table-wrap"><table className="grid"><thead><tr><th /><th className="num">Today</th><th className="num">Proposed</th></tr></thead><tbody>
+      <div className="table-wrap"><table className="grid"><thead><tr><th><span className="sr-only">Details</span></th><th className="num">Today</th><th className="num">Proposed</th></tr></thead><tbody>
         <tr><td>Pass, of fresh assemblies</td><td className="num">{pct(v.original.pass_fraction)}</td><td className="num"><b>{pct(v.proposed.pass_fraction)}</b></td></tr>
         <tr><td>At least, with the confidence asked for</td><td className="num">{pct(v.original.lower_bound)}</td><td className="num">{pct(v.proposed.lower_bound)}</td></tr>
         <tr><td>{cap(r.cost_label)}</td><td className="num">{fmt(comparison.cost.original, 3)}</td><td className="num">{fmt(comparison.cost.proposed, 3)}</td></tr>
@@ -292,7 +292,7 @@ function ChallengeResult({ r, comparison }: { r: AnyJson; comparison: AnyJson | 
     <Panel title="Every candidate">
       <Points points={r.candidates.map((c: AnyJson) => ({ x: c.cost, y: 100 * c.lower_bound, ok: c.feasible, label: c.id, mark: r.pareto.includes(c.id) }))} picked={sel?.id} xLabel={cap(r.cost_label) as string} yLabel="At least so many pass, %" yLimit={100 * r.reliability.target} failBelow onPick={setPick} height={290} describe={(p) => <><b>{fmt(p.y, 3)} %</b> at least<br />cost {fmt(p.x)}<br />{candidate(p.label ?? "")}</>} />
       <p className="note">Diamonds: nothing else is both cheaper and better. Red marks do not meet the requirements.</p>
-      <div className="table-wrap" style={{ maxHeight: 340, marginTop: 14 }}><table className="grid"><thead><tr><th>Candidate</th><th className="num">Cost</th><th className="num">Pass</th><th className="num">At least</th><th>Result</th></tr></thead><tbody>
+      <div className="table-wrap" tabIndex={0} role="group" aria-label="Candidates" style={{ maxHeight: 340, marginTop: 14 }}><table className="grid"><thead><tr><th>Candidate</th><th className="num">Cost</th><th className="num">Pass</th><th className="num">At least</th><th>Result</th></tr></thead><tbody>
         {[...r.candidates].sort((a: AnyJson, b: AnyJson) => a.cost - b.cost).map((c: AnyJson) => <tr key={c.id} className={`click ${sel?.id === c.id ? "selected" : ""}`} onClick={() => setPick(c.id)}>
           <td>{candidate(c.id)}{c.id === r.chosen && <> <Badge kind="ok">chosen</Badge></>}</td><td className="num">{fmt(c.cost)}</td><td className="num">{pct(c.pass_fraction)}</td><td className="num">{pct(c.lower_bound)}</td>
           <td>{c.feasible ? <Badge kind="ok">meets them</Badge> : c.physically_invalid ? <Badge kind="warn" title={c.physically_invalid.join("; ")}>cannot be built</Badge> : <Badge kind="bad">misses them</Badge>}</td></tr>)}</tbody></table></div></Panel>
@@ -310,6 +310,8 @@ function ChallengeResult({ r, comparison }: { r: AnyJson; comparison: AnyJson | 
 const STRENGTH = ["validated", "measured", "scan", "calibrated", "manufacturer", "specified", "estimated", "generated", "simulated", "assumed"];
 const rank = (s: string) => { const i = STRENGTH.findIndex((k) => s.includes(k)); return i < 0 ? STRENGTH.length : i; };
 const strong = (s: string) => rank(s) <= 5;
+/** Solid where there is evidence, grey where there is some, and only hatched where a value is assumed. */
+const fill = (s: string, i: number): string => (strong(s) ? "var(--data)" : s.includes("assumed") ? "repeating-linear-gradient(-45deg, transparent 0 4px, var(--muted) 4px 5px)" : `color-mix(in oklab, var(--text) ${Math.max(24, 66 - 16 * i)}%, var(--surface))`);
 
 export function TrustScreen() {
   const { modelId } = useApp();
@@ -326,8 +328,8 @@ export function TrustScreen() {
       return (
         <Screen title={good === 0 ? `Nothing here is measured or specified yet; ${assumed} of ${total} values are assumed` : `${good} of ${total} values ${good === 1 ? "is" : "are"} measured or specified`} about={cap(t.note)}>
           <div><div className="evidence" role="group" aria-label="Values by the evidence behind them">{counts.map(([k, n], i) => <button key={k} className={status === k ? "on" : ""} aria-pressed={status === k} title={`${words(k)}: ${n}`} onClick={() => setStatus(status === k ? null : k)}
-            style={{ flexGrow: n, background: strong(k) ? "var(--data)" : `color-mix(in oklab, var(--border-strong) ${Math.max(18, 78 - 22 * i)}%, var(--surface))` }} />)}</div>
-            <div className="keys" style={{ marginTop: 8 }}>{counts.map(([k, n], i) => <button key={k} className="linkish plain key" onClick={() => setStatus(status === k ? null : k)} aria-pressed={status === k}><i className="dot" style={{ borderRadius: 1, background: strong(k) ? "var(--data)" : `color-mix(in oklab, var(--border-strong) ${Math.max(18, 78 - 22 * i)}%, var(--surface))` }} />{words(k)} <b>{n}</b></button>)}</div></div>
+            style={{ flexGrow: n, background: fill(k, i) }} />)}</div>
+            <div className="keys" style={{ marginTop: 8 }}>{counts.map(([k, n], i) => <button key={k} className="linkish plain key" onClick={() => setStatus(status === k ? null : k)} aria-pressed={status === k}><i className="dot" style={{ borderRadius: 1, background: fill(k, i), ...(k.includes("assumed") ? { boxShadow: "inset 0 0 0 1px var(--muted)" } : {}) }} />{words(k)} <b>{n}</b></button>)}</div></div>
           <Panel title={status ? `${words(status)} values` : "Every value"} actions={groups.length > 1 && <Tabs tabs={[["all", "All"], ...groups.map((g) => [g, words(g)] as [string, string])]} value={group} onChange={setGroup} />}>
             {rows.length === 0 ? <Empty title="None" /> : <div className="table-wrap"><table className="grid"><thead><tr><th>Value of</th><th className="num">Value</th><th>Evidence</th><th>Source</th></tr></thead><tbody>
               {rows.map((p, i) => <tr key={i}><td title={p.parameter}>{nameOf(p.parameter)}</td><td className="num nowrap">{p.value == null ? "–" : `${fmt(p.value, 6)} ${unitText(p.unit)}`}</td><td className="nowrap">{words(p.status)}</td><td className="wrap muted">{cap(p.source)}</td></tr>)}</tbody></table></div>}</Panel>
@@ -348,16 +350,16 @@ export function BenchmarksScreen() {
       about="Problems with a known answer, solved by this installation. They check the calculation. None of them is a measurement of a real machine."
       actions={<button className={`btn ${results ? "" : "primary"}`} disabled={job.busy} onClick={() => job.start(() => adv.runBenchmarks())}>{job.busy ? "Running…" : "Run all"}</button>}>
       {job.busy && <Spinner label="Solving the reference problems" />}
-      {!results ? <Load state={list}>{(l) => <div className="table-wrap"><table className="grid"><thead><tr><th style={{ width: 40 }} /><th>Problem</th><th /></tr></thead><tbody>
+      {!results ? <Load state={list}>{(l) => <div className="table-wrap"><table className="grid"><thead><tr><th style={{ width: 40 }}><span className="sr-only">Details</span></th><th>Problem</th><th><span className="sr-only">Details</span></th></tr></thead><tbody>
         {l.benchmarks.map((b: AnyJson) => <tr key={b.id}><td className="muted">{b.id}</td><td>{b.title}</td><td className="num"><button className="btn ghost small" disabled={job.busy} onClick={() => void job.start(() => adv.runBenchmarks([b.id]))}>Run</button></td></tr>)}</tbody></table></div>}</Load> : (
-        <div className="table-wrap"><table className="grid"><thead><tr><th style={{ width: 40 }} /><th>Problem</th><th>Result</th><th className="num">Checks</th><th className="num">Time</th><th /></tr></thead><tbody>
+        <div className="table-wrap"><table className="grid"><thead><tr><th style={{ width: 40 }}><span className="sr-only">Details</span></th><th>Problem</th><th>Result</th><th className="num">Checks</th><th className="num">Time</th><th><span className="sr-only">Details</span></th></tr></thead><tbody>
           {results.map((r) => { const on = open === r.id; return [
-            <tr key={r.id} className={`click ${on ? "selected" : ""}`} tabIndex={0} aria-expanded={on} onClick={() => setOpen(on ? null : r.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpen(on ? null : r.id); }}>
+            <tr key={r.id} className={`click ${on ? "selected" : ""}`} tabIndex={0} aria-selected={on} onClick={() => setOpen(on ? null : r.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpen(on ? null : r.id); }}>
               <td className="muted">{r.id}</td><td>{r.title}<small>{r.fidelity}</small></td><td><Badge kind={r.status === "PASS" ? "ok" : r.status === "NOT RUN" ? "warn" : "bad"}>{r.status === "PASS" ? "right" : r.status === "NOT RUN" ? "not run" : "wrong"}</Badge></td>
               <td className="num">{r.checks.filter((c: AnyJson) => c.passed).length} of {r.checks.length}</td><td className="num">{r.seconds} s</td>
               <td className="num"><button className="btn ghost small" disabled={job.busy} onClick={(e) => { e.stopPropagation(); void job.start(() => adv.runBenchmarks([r.id])); }}>Run again</button></td></tr>,
             on && <tr key={`${r.id}d`}><td /><td colSpan={5} style={{ paddingBottom: 22 }}><p style={{ maxWidth: 760 }}>{r.purpose}</p><p className="small muted" style={{ maxWidth: 760, margin: "4px 0 12px" }}>{r.formulation}</p>
-              <table className="grid"><thead><tr><th>Quantity</th><th className="num">Known answer</th><th className="num">Calculated</th><th className="num">Error</th><th>Allowed</th><th /></tr></thead><tbody>
+              <table className="grid"><thead><tr><th>Quantity</th><th className="num">Known answer</th><th className="num">Calculated</th><th className="num">Error</th><th>Allowed</th><th><span className="sr-only">Details</span></th></tr></thead><tbody>
                 {r.checks.map((c: AnyJson, i: number) => <tr key={i}><td className="wrap">{cap(c.quantity)}</td><td className="num">{c.expected == null ? "–" : fmt(c.expected, 6)}</td><td className={typeof c.actual === "number" ? "num" : "wrap small"}>{typeof c.actual === "number" ? fmt(c.actual, 6) : String(c.actual)}</td>
                   <td className="num">{c.error == null ? "–" : fmt(c.error, 3)}</td><td className="small muted">{c.criterion}</td><td><Badge kind={c.passed ? "ok" : "bad"}>{c.passed ? "right" : "wrong"}</Badge></td></tr>)}</tbody></table>
               {(r.notes ?? []).map((n: string, i: number) => <p key={i} className="note">{cap(n)}</p>)}</td></tr>]; })}</tbody></table></div>)}

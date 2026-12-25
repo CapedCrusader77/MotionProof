@@ -180,6 +180,14 @@ class Sheets:
         self.pages[-1].add_artist(Rectangle((x / W, 1 - (y + h) / H), w / W, h / H,
                                             facecolor=colour, edgecolor="none"))
 
+    def strokes(self, segments: Sequence[Any], colour: str = INK, weight: float = 0.1) -> None:
+        """Many short lines at once, each ``((x0, y0), (x1, y1))`` in millimetres."""
+        from matplotlib.collections import LineCollection
+
+        self.pages[-1].add_artist(LineCollection(
+            [[(x / W, 1 - y / H) for x, y in s] for s in segments], colors=colour,
+            linewidths=weight / PT, capstyle="round", zorder=1.5))
+
     def dot(self, x: float, y: float, colour: str = BLUE, size: float = 2.0,
             hollow: bool = False) -> None:
         """A round mark, ``size`` millimetres across."""
