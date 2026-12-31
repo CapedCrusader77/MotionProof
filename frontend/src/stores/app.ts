@@ -25,6 +25,8 @@ interface AppState {
   experimentId: string | null;
   /** the assembly looked at last, so that the next screen opens on it */
   scenarioId: string | null;
+  /** the experiment whose set-up the builder starts with */
+  template: string | null;
   theme: "light" | "dark";
   /** the theme follows the computer until one is chosen */
   themeChosen: boolean;
@@ -42,6 +44,7 @@ interface AppState {
   setModel: (id: string | null) => void;
   setExperiment: (id: string | null) => void;
   setScenario: (id: string | null) => void;
+  setTemplate: (id: string | null) => void;
   setFacts: (f: Facts) => void;
   setTheme: (t: "light" | "dark" | "system") => void;
   toggleTheme: () => void;
@@ -94,6 +97,7 @@ export const useApp = create<AppState>((set, get) => ({
   modelId: saved.modelId ?? null,
   experimentId: saved.experimentId ?? null,
   scenarioId: null,
+  template: null,
   theme: saved.theme ?? system(),
   themeChosen: saved.theme !== undefined,
   facts: null,
@@ -114,6 +118,7 @@ export const useApp = create<AppState>((set, get) => ({
   setModel: (modelId) => { set({ modelId }); save(get()); },
   setExperiment: (experimentId) => { if (experimentId !== get().experimentId) set({ experimentId, scenarioId: null }); save(get()); },
   setScenario: (scenarioId) => set({ scenarioId }),
+  setTemplate: (template) => set({ template }),
   setFacts: (facts) => set({ facts }),
   setTheme: (t) => { set({ theme: t === "system" ? system() : t, themeChosen: t !== "system" }); save(get()); },
   toggleTheme: () => get().setTheme(get().theme === "light" ? "dark" : "light"),

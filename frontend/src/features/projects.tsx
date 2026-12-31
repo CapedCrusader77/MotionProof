@@ -6,6 +6,7 @@ import { Menu } from "../components/Menu";
 import { Delete, Describe, Extend } from "../components/Manage";
 import { Badge, Empty, Field, Load, Modal, Panel, Screen, pct } from "../components/ui";
 import { Rate } from "../components/charts";
+import { rerun } from "../lib/rerun";
 import { words } from "../lib/names";
 import type { ExperimentRow, ModelRow, ProjectDetail } from "../lib/types";
 
@@ -132,7 +133,7 @@ export function ProjectsScreen() {
 
 /** A model with its experiments under it: what was asked of it and how it did. */
 function ModelSection({ m, exps, open, enter, changed }: { m: ModelRow; exps: ExperimentRow[]; open: (e: ExperimentRow, route: Route) => void; enter: (route: Route) => void; changed: () => void }) {
-  const { modelId, experimentId, setModel, setExperiment, notify } = useApp();
+  const { modelId, experimentId, setModel, setExperiment, setTemplate, notify } = useApp();
   const [dialog, setDialog] = useState<{ what: "model" | "delete-model" } | { what: "exp" | "delete-exp" | "extend"; e: ExperimentRow } | null>(null);
   const shut = () => setDialog(null);
   const rows = [...exps].sort((a, b) => b.created.localeCompare(a.created));
@@ -153,7 +154,7 @@ function ModelSection({ m, exps, open, enter, changed }: { m: ModelRow; exps: Ex
               <td className="wide-only">{!s ? "" : fails.length === 0 ? <span className="muted">nothing</span> : fails.slice(0, 3).map(([k, v]) => `${words(k)} ${v}`).join(", ")}</td>
               <td className="nowrap" style={{ textAlign: "right" }}>{s && s.failed > 0 && <button className="btn ghost small wide-only" onClick={(k) => { k.stopPropagation(); open(e, "sensitivity"); }}>Sensitivity</button>}
                 {s && <button className="btn ghost small" onClick={(k) => { k.stopPropagation(); open(e, "reports"); }}>Report</button>}
-                <Menu label={`Change ${e.name}`} items={[{ label: "Rename and note", act: () => setDialog({ what: "exp", e }) }, { label: "More assemblies", hidden: a?.pass_fraction == null || !a.interval || s?.completed !== s?.total, act: () => setDialog({ what: "extend", e }) },
+                <Menu label={`Change ${e.name}`} items={[{ label: "Rename and note", act: () => setDialog({ what: "exp", e }) }, { label: "Run again on the model as it is now", act: () => void rerun(e.id) }, { label: "New experiment like this", act: () => { setModel(e.model_id); setTemplate(e.id); enter("builder"); } }, { label: "More assemblies", hidden: a?.pass_fraction == null || !a.interval || s?.completed !== s?.total, act: () => setDialog({ what: "extend", e }) },
                   { label: "Before and after", hidden: !s || rows.length < 2, act: () => open(e, "versus") }, { label: "Delete experiment", danger: true, act: () => setDialog({ what: "delete-exp", e }) }]} /></td></tr>); })}
           </tbody></table></div>)}
       {dialog?.what === "model" && <Describe title="Model" name={m.name} note={m.note} noteLabel="Note (optional)" save={(name, note) => api.describeModel(m.id, { name, note })} onClose={shut} onSaved={changed} />}

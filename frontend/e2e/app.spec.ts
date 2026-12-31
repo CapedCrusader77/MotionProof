@@ -478,7 +478,25 @@ test("two dimensions are sorted into classes and mated", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "All 24 assemblies meet every requirement" })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("heading", { level: 1, name: /^\d+ of 24 assemblies/ })).toBeVisible();
-  await page.goto("/#/gates");
+  // the machine is changed: the same experiment once more, each assembly against itself
+  const spec = (await (await page.request.get(`/api/v1/models/${model.id}`)).json()).spec;
+  spec.drives.shoulder.friction = 0.1;
+  await post("/mechanics/configure", { model_id: model.id, drives: spec.drives });
+  await page.goto("/?changed#/robustness");
+  await page.getByRole("button", { name: "Run it again on the model as it is now" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "All 24 assemblies are simulated" })).toBeVisible({ timeout: 60_000 });
+  await page.goto("/?changed#/versus");
+  await expect(page.getByText(/^Both have the same 24 assemblies/)).toBeVisible();
+  await expect(page.getByRole("row", { name: /Drive of shoulder/ }).first()).toContainText("0.1");
+  spec.drives.shoulder.friction = 0.05;
+  await post("/mechanics/configure", { model_id: model.id, drives: spec.drives });
+  // a new experiment that starts from this one
+  await page.goto("/#/builder");
+  await page.getByLabel("Start from an experiment").selectOption({ label: "To match" });
+  await expect(page.getByLabel("Experiment name")).toHaveValue(/^To match, run 3$/);
+  await expect(page.getByLabel("Samples")).toHaveValue("24");
+  await expect(page.getByLabel("Limit", { exact: true })).toHaveValue("1.8");
+  await page.goto(`/#/gates?experiment=${e.id}`);
   await page.getByLabel("Classes").selectOption("2");
   await expect(page.getByText(/too few to choose a pair for 2 classes/)).toBeVisible();
   await page.getByLabel("Dimension to sort by").selectOption("output_shaft_diameter");

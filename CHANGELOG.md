@@ -26,6 +26,9 @@
   where it helps and checks them with fresh assemblies.
 * **Inspection gates know the error of the gauge** ([docs](docs/inspection-gates.md#a-gauge-with-an-error)):
   how many bad parts it lets through, how many good ones it refuses, and what is left of the gain.
+* **Run it again after a change.** An experiment can be run again on the model as it is now, with the same
+  task, requirements and seed, so that *Before and after* compares every assembly with itself; Robustness says
+  when the model has changed since. A new experiment can start from the set-up of another one.
 * **The report says what could be promised and what to expect of a batch**, with the value that 90, 95 and
   99 % of all machines will keep.
 * **Closer tolerances, at once** ([docs](docs/closer-tolerances.md)). Drag the width of any zone and see how

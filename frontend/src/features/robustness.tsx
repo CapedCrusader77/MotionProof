@@ -5,6 +5,7 @@ import { useAsync } from "../hooks/useAsync";
 import { useExperiment, useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import { nameOf, plainName, unitText, words } from "../lib/names";
+import { rerun } from "../lib/rerun";
 import { quantile, wilson } from "../lib/stats";
 import type { Constraint, PopulationColumns, Replay, Summary } from "../lib/types";
 import { Alert, Badge, Empty, Load, NeedSelection, Panel, Screen, Spinner, cap, fmt, metricFmt, metricLabel, metricUnit, pct, signed } from "../components/ui";
@@ -54,7 +55,8 @@ function Results({ id, s, metrics: stored, pop, synthetic }: { id: string; s: Su
   const [sort, setSort] = useState<{ key: string; down: boolean } | null>(null);
   const detail = useRef<HTMLDivElement>(null);
   const [longer, setLonger] = useState(false), [judging, setJudging] = useState(false);
-  const row = useExperiment().data;
+  const row = useExperiment().data, model = useModel().data;
+  const changed = !!row && !!model && row.model_id === model.id && row.manifest.model.fingerprint !== model.fingerprint;
   const head = headline(s, pop);
   const c = cons.find((x) => x.name === shown);
   const [k, u] = metricUnit(c?.metric ?? "");
@@ -76,6 +78,7 @@ function Results({ id, s, metrics: stored, pop, synthetic }: { id: string; s: Su
   return (
     <Screen title={head.title} about={<>{head.about}{canGrow && <> <button className="linkish" onClick={() => setLonger(true)}>Make it more certain</button>.</>}{synthetic && " The design is a synthetic reference with assumed tolerances: it shows the method, not a piece of hardware."}</>}
       actions={<><button className="btn" onClick={() => go("sensitivity")}>What drives it</button>{s.scenarios.failed > 0 && <button className="btn" onClick={() => go("tighter")}>What would help</button>}<button className="btn" onClick={() => go("reports")}>Report</button></>}>
+      {changed && <Alert kind="info">The model was changed since this run. <button className="linkish" onClick={() => void rerun(id)}>Run it again on the model as it is now</button> and compare the two.</Alert>}
       <Panel title="Requirements" flush actions={<button className="btn small" onClick={() => setJudging(true)}>Other requirements</button>}>
         <div className="table-wrap"><table className="grid"><thead><tr><th>Requirement</th><th>Limit</th><th className="num">Meet it</th><th className="wide-only" style={{ width: "26%", minWidth: 130 }}>with 95 % interval, 0 to 100 %</th><th className="num wide-only">Median</th><th className="num">Worst</th></tr></thead><tbody>
           {cons.map((x) => { const p = s.constraints[x.name], m = s.metrics[x.metric]; return (

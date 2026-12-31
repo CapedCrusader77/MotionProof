@@ -5,6 +5,7 @@ import { useAsync } from "../hooks/useAsync";
 import { useExperiment } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import type { Constraint, PopulationColumns, Versus, VersusPart } from "../lib/types";
+import { rerun } from "../lib/rerun";
 import { nameOf } from "../lib/names";
 import { Alert, Empty, Load, NeedSelection, Panel, Screen, cap, fmt, metricFmt, metricLabel, metricUnit, pct } from "../components/ui";
 import { Population, Shift } from "../components/charts";
@@ -14,7 +15,7 @@ const whole = (n: number) => n.toLocaleString("en-GB");
 const points = (v: number, digits = 1) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(100 * v).toFixed(digits)}`;
 
 export function VersusScreen() {
-  const { projectId, experimentId, go } = useApp();
+  const { projectId, experimentId } = useApp();
   const exp = useExperiment();
   const list = useAsync(projectId ? () => api.experiments(projectId) : null, [projectId, experimentId]);
   const others = useMemo(() => (list.data ?? []).filter((e) => e.id !== experimentId && e.summary && e.summary.scenarios.valid > 0).sort((a, b) => b.created.localeCompare(a.created) || b.id.localeCompare(a.id)), [list.data, experimentId]);
@@ -32,7 +33,7 @@ export function VersusScreen() {
       <Load state={list}>{() => others.length === 0 ? <p className="muted" style={{ padding: "4px 18px" }}>There is no other finished experiment in this project.</p> : (
         <div className="list">{others.map((e) => <button key={e.id} className={`list-item ${e.id === other?.id ? "selected" : ""}`} aria-current={e.id === other?.id} onClick={() => setChosen(e.id)}>
           <span className="name">{e.name}<small>{whole(e.summary!.scenarios.completed)} assemblies, {pct(e.summary!.all_constraints.pass_fraction, 0)} pass</small></span></button>)}</div>)}</Load></>}>
-      {!other ? list.data && <Empty title="Nothing to compare with yet" action={<button className="btn" onClick={() => go("builder")}>Build another experiment</button>}>Change a tolerance, a drive or a part, and run the same experiment again. With the same seed both have the same assemblies, and every one can be compared with itself.</Empty>
+      {!other ? list.data && <Empty title="Nothing to compare with yet" action={experimentId ? <button className="btn" onClick={() => void rerun(experimentId)}>Run it again on the model as it is now</button> : undefined}>Change a tolerance, a drive or a part, and run the same experiment again. With the same seed both have the same assemblies, and every one can be compared with itself.</Empty>
         : v.error ? <Alert kind="warn">{cap(v.error)}.</Alert> : <Load state={v} label="Comparing">{(x) => <Result key={`${x.before.id}${x.after.id}`} d={x} />}</Load>}
     </Screen>
   );

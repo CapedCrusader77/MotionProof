@@ -9,7 +9,8 @@ import { Alert, Basis, Empty, Field, Load, MetricNum, NeedSelection, Num, Panel,
 import { Population } from "../components/charts";
 import { TASK_LABEL, TaskEditor, taskMetrics } from "../components/TaskEditor";
 import { useTask } from "../hooks/useTask";
-import { nameOf, words } from "../lib/names";
+import { nameOf, plainName, words } from "../lib/names";
+import { nextName } from "../lib/rerun";
 import { wilson } from "../lib/stats";
 import { statusBadge } from "./projects";
 
@@ -36,8 +37,9 @@ function Varies({ label, unit, range, onChange, start, min, children }: { label:
 // ---------------------------------------------------------------- builder
 
 export function BuilderScreen() {
-  const { modelId, projectId, go, notify, setExperiment } = useApp();
+  const { modelId, projectId, go, notify, setExperiment, template, setTemplate } = useApp();
   const model = useModel();
+  const others = useAsync(projectId ? () => api.experiments(projectId) : null, [projectId]);
   const [name, setName] = useState("");
   const { joints, task, setTask } = useTask(model.data);
   const [method, setMethod] = useState("monte_carlo");
@@ -53,6 +55,24 @@ export function BuilderScreen() {
   const [probing, setProbing] = useState(false);
   const [busy, setBusy] = useState(false);
   const driven = Object.keys(model.data?.spec.drives ?? {});
+  // the set-up of another experiment, to change what is to be different this time
+  useEffect(() => {
+    if (!template || !model.data || !others.data) return;
+    let live = true;
+    api.experiment(template).then((e) => {
+      if (!live) return;
+      const c = e.manifest.config, s = c.sampling, has = new Set(joints.map((j) => j.name));
+      const named = [...("joint" in c.task && c.task.joint ? [c.task.joint] : []), ...("target" in c.task ? Object.keys(c.task.target) : []), ...("pose" in c.task ? Object.keys(c.task.pose) : [])];
+      if (named.every((j) => has.has(j))) setTask(c.task); else notify("info", "This model has other joints, so the task was left as it is.");
+      setMethod(s.method); setSamples(s.samples); setSeed(s.seed); setReplicates(s.replicates);
+      const span = (k: string): Range | null => { const d = c.operating[k] as { type?: string; low?: number; high?: number } | undefined; return d && d.type === "uniform" ? [d.low!, d.high!] : null; };
+      setPayload(span("payload_mass")); setSpeed(span("speed_scale")); setVolt(span("supply_voltage_scale")); setWarm(span("temperature_change"));
+      const lost = Object.entries(c.operating).filter(([k]) => !span(k)).map(([k]) => plainName(k));
+      if (lost.length) notify("info", `Set ${lost.join(" and ")} yourself: here it varies evenly between two values, in that experiment it does not.`);
+      setConstraints(c.constraints); setName(nextName(e.name, (others.data ?? []).map((x) => x.name))); setTemplate(null);
+    }, (e: Error) => { if (live) { notify("error", e.message); setTemplate(null); } });
+    return () => { live = false; };
+  }, [template, model.data, others.data]); // eslint-disable-line react-hooks/exhaustive-deps
   // one nominal run supplies the available metrics, their nominal values and a time estimate
   useEffect(() => {
     if (!modelId || !task) return;
@@ -117,6 +137,7 @@ export function BuilderScreen() {
   return (
     <Load state={model}>{(m) => (
       <Screen title="New experiment" about={`Builds virtual copies of ${m.name} from its tolerances, moves every one of them and counts how many do what they have to.`}
+        actions={(others.data?.length ?? 0) > 0 && <select style={{ width: 250 }} value="" aria-label="Start from an experiment" onChange={(e) => { if (e.target.value) setTemplate(e.target.value); }}><option value="">Start from an experiment…</option>{others.data!.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select>}
         rightLabel="Summary" rightWidth={316}
         right={<>
           <Panel title="This experiment">
