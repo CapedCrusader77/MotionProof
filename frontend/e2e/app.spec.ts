@@ -9,7 +9,7 @@ import { expect, test, type Page } from "@playwright/test";
 const ROUTES = ["projects", "import", "workbench", "features", "tolerances", "process", "virtual",
   "mechanics", "budget", "asbuilt", "hardware", "calibration", "builder", "monitor", "adaptive", "robustness",
   "sensitivity", "investigate", "worstcase", "workspace", "degradation", "fidelity", "challenge",
-  "tighter", "gates", "optimisation", "parts", "comparison", "versus", "trust", "reports", "benchmarks", "external", "settings"];
+  "tighter", "explore", "gates", "optimisation", "parts", "comparison", "versus", "trust", "reports", "benchmarks", "external", "settings"];
 
 function watchErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -460,6 +460,13 @@ test("two dimensions are sorted into classes and mated", async ({ page }) => {
   const job = await post(`/experiments/${e.id}/run`, {});
   await expect.poll(async () => (await (await page.request.get(`/api/v1/jobs/${job.id}`)).json()).status, { timeout: 60_000 }).toBe("completed");
   await page.addInitScript((s) => localStorage.setItem("motionproof.ui", JSON.stringify({ ...s, user: "e2e@lab.org" })), { projectId: project.id, modelId: model.id, experimentId: e.id });
+  // any two against each other, and the assembly behind a mark
+  await page.goto("/#/explore");
+  await expect(page.getByRole("img", { name: /^Direction error at the end effector, mm against .*, 24 points$/ })).toBeVisible();
+  await page.getByLabel("What goes across").selectOption("d:output_friction");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Direction error at the end effector against output friction");
+  await page.getByRole("button", { name: "Share that passes" }).click();
+  await expect(page.getByRole("img", { name: /^Share of assemblies that pass by Output friction, N·m/ })).toBeVisible();
   // closer zones from the stored assemblies, then with fresh ones
   await page.goto("/#/tighter");
   const zone = page.getByRole("slider", { name: "Width of Output friction" });

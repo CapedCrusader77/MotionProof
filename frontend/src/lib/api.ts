@@ -188,7 +188,7 @@ export const api = {
     request<T.Replay>(`/experiments/${id}/replay`, json("POST", { scenario, motion })),
   /** Every assembly of an experiment as columns; `values` adds its dimensions. */
   versus: (id: string, before: string) => request<T.Versus>(`/experiments/${id}/versus/${before}`),
-  population: (id: string, values = false) => request<T.PopulationColumns>(`/experiments/${id}/population${values ? "?values=true" : ""}`),
+  population: (id: string, values = false, metrics: string[] = []) => request<T.PopulationColumns>(`/experiments/${id}/population?${new URLSearchParams([...metrics.map((m) => ["metric", m]), ...(values ? [["values", "true"]] : [])]).toString()}`),
   gates: (id: string, gates: T.Gate[], matches: T.Match[] = []) => request<T.GateResult>(`/experiments/${id}/gates`, json("POST", { gates, matches })),
   suggestMatches: (id: string, classes: number) => request<T.MatchSuggestions>(`/experiments/${id}/matches/suggest?classes=${classes}`),
   suggestGates: (id: string, accept: number) => request<T.GateSuggestions>(`/experiments/${id}/gates/suggest?accept=${accept}`),

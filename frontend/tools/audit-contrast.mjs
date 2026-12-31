@@ -11,7 +11,7 @@ import { chromium } from "@playwright/test";
 
 const base = process.argv[2] ?? "http://127.0.0.1:8790";
 const SCREENS = ["projects", "import", "workbench", "features", "tolerances", "process", "virtual", "mechanics", "budget", "versus", "asbuilt", "hardware", "calibration", "builder", "monitor", "adaptive",
-  "robustness", "sensitivity", "investigate", "worstcase", "workspace", "degradation", "fidelity", "challenge", "tighter", "gates", "optimisation", "parts", "comparison", "trust", "reports", "benchmarks", "external", "settings"];
+  "robustness", "sensitivity", "investigate", "worstcase", "workspace", "degradation", "fidelity", "challenge", "tighter", "explore", "gates", "optimisation", "parts", "comparison", "trust", "reports", "benchmarks", "external", "settings"];
 const PAGES = 4;  // screens looked at at the same time
 
 const browser = await chromium.launch({ channel: process.env.MP_E2E_CHANNEL, executablePath: process.env.MP_E2E_BROWSER, args: ["--use-gl=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"] });

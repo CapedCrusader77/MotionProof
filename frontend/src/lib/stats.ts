@@ -19,6 +19,15 @@ export function assembliesFor(p: number, within: number): number {
   return hi;
 }
 
+/** Rank correlation (Spearman), equal values sharing the mean of their ranks. */
+export function spearman(a: number[], b: number[]): number {
+  const ranks = (v: number[]) => { const o = v.map((_, i) => i).sort((i, j) => v[i] - v[j]), r = new Array<number>(v.length); for (let i = 0; i < o.length;) { let j = i; while (j < o.length && v[o[j]] === v[o[i]]) j++; for (let k = i; k < j; k++) r[o[k]] = (i + j - 1) / 2; i = j; } return r; };
+  const x = ranks(a), y = ranks(b), n = x.length, m = (n - 1) / 2;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { sxy += (x[i] - m) * (y[i] - m); sxx += (x[i] - m) ** 2; syy += (y[i] - m) ** 2; }
+  return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0;
+}
+
 /** Quantile by linear interpolation, as numpy does it. The values must be sorted. */
 export function quantile(sorted: number[], q: number): number {
   if (!sorted.length) return NaN;

@@ -19,6 +19,7 @@
 | **History** | every saved change of a model with what it changed; undo, or go back to before any of them |
 | **Project files** | a project with everything in it as one file, to keep or to open in another workspace ([details](project-files.md)) |
 | **ISO classes** | limits from a class as on the drawing (`8 g6`, `22 H7`), mean and spread from Cp and Cpk ([details](tolerance-modelling.md)) |
+| **Explore** | any two dimensions or results against each other, with a map of where assemblies pass |
 | **Closer tolerances** | the pass rate with closer zones, at once, from the assemblies already simulated; what every zone would gain alone ([details](closer-tolerances.md)) |
 | **Other requirements** | a finished run held against other limits without simulating again ([details](closer-tolerances.md#other-requirements)) |
 | **Growing an experiment** | says how many assemblies a wanted precision takes and simulates only those that are missing |

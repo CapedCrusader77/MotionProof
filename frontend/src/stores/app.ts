@@ -7,7 +7,7 @@ export type Route =
   | "builder" | "monitor" | "robustness" | "sensitivity" | "worstcase" | "optimisation"
   | "comparison" | "calibration" | "reports" | "settings" | "asbuilt" | "process" | "hardware"
   | "adaptive" | "workspace" | "degradation" | "fidelity" | "investigate" | "challenge"
-  | "trust" | "benchmarks" | "external" | "parts" | "gates" | "budget" | "versus" | "tighter";
+  | "trust" | "benchmarks" | "external" | "parts" | "gates" | "budget" | "versus" | "tighter" | "explore";
 
 /** The figures of the open model that the header shows. */
 export interface Facts { id: string; parts: number; drives: number; tolerances: number; measured: number }
@@ -76,7 +76,7 @@ const ROUTES: Route[] = ["projects", "import", "workbench", "features", "virtual
   "mechanics", "builder", "monitor", "robustness", "sensitivity", "worstcase", "optimisation",
   "comparison", "calibration", "reports", "settings", "asbuilt", "process", "hardware", "adaptive",
   "workspace", "degradation", "fidelity", "investigate", "challenge", "trust", "benchmarks", "external", "parts",
-  "gates", "budget", "versus", "tighter"];
+  "gates", "budget", "versus", "tighter", "explore"];
 /** The screen an address names; what follows a question mark says what is open there (lib/links). */
 export const routeOf = (hash: string): Route => {
   const h = hash.replace("#/", "").split("?")[0] as Route;

@@ -26,6 +26,8 @@
   where it helps and checks them with fresh assemblies.
 * **Inspection gates know the error of the gauge** ([docs](docs/inspection-gates.md#a-gauge-with-an-error)):
   how many bad parts it lets through, how many good ones it refuses, and what is left of the gain.
+* **Explore**: any dimension or result against any other over the assemblies that are simulated, as marks or as
+  a map of the share that passes; a mark opens its assembly.
 * **ISO tolerance classes** ([docs](docs/tolerance-modelling.md)). Type `g6` or `H7` as it stands on the drawing
   and take its limits; `motionproof tolerance iso "20 H7" "20 p6"` names the fit. Mean and spread can be taken
   from the Cp and Cpk that a supplier states.

@@ -41,6 +41,7 @@ const procurement = chunk(() => import("./features/procurement"));
 const gates = chunk(() => import("./features/gates"));
 const budget = chunk(() => import("./features/budget"));
 const versus = chunk(() => import("./features/versus"));
+const explore = chunk(() => import("./features/explore"));
 const tighter = chunk(() => import("./features/tighter"));
 
 const SCREEN: Record<Route, React.ComponentType> = {
@@ -56,7 +57,7 @@ const SCREEN: Record<Route, React.ComponentType> = {
   process: part(lab, "ProcessScreen"), hardware: part(lab, "HardwareScreen"), challenge: part(lab, "ChallengeScreen"), trust: part(lab, "TrustScreen"), benchmarks: part(lab, "BenchmarksScreen"),
   calibration: part(calibration, "CalibrationScreen"), reports: part(reports, "ReportsScreen"), settings: part(reports, "SettingsScreen"),
   external: part(external, "ExternalValidationScreen"), parts: part(procurement, "ProcurementScreen"), gates: part(gates, "GatesScreen"), budget: part(budget, "BudgetScreen"),
-  versus: part(versus, "VersusScreen"), tighter: part(tighter, "TighterScreen"),
+  versus: part(versus, "VersusScreen"), tighter: part(tighter, "TighterScreen"), explore: part(explore, "ExploreScreen"),
 };
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;

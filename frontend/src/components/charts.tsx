@@ -558,3 +558,32 @@ export function Chances(props: { counts: number[]; step: number; share: number[]
         </svg>); }}</Plot>
   );
 }
+
+// ---------------------------------------------------------------- where two values let it pass
+
+/** Fields over two values, coloured by the share of their assemblies that pass. */
+export function PassMap(props: { points: { x: number; y: number; ok?: boolean }[]; xLabel: string; yLabel: string; height?: number }) {
+  const H = props.height ?? 400, NX = 10, NY = 7;
+  const [hover, setHover] = useState<number | null>(null);
+  const [x0, x1] = extent(props.points.map((p) => p.x)), [y0, y1] = extent(props.points.map((p) => p.y));
+  const dx = (x1 - x0) / NX || 1, dy = (y1 - y0) / NY || 1;
+  const cells = useMemo(() => { const c = Array.from({ length: NX * NY }, () => ({ n: 0, k: 0 })); for (const p of props.points) { const i = Math.min(NX - 1, Math.floor((p.x - x0) / dx)), j = Math.min(NY - 1, Math.floor((p.y - y0) / dy)); const q = c[j * NX + i]; q.n++; if (p.ok !== false) q.k++; } return c; }, [props.points, x0, y0, dx, dy]);
+  const box = (i: number) => ({ a: x0 + (i % NX) * dx, b: x0 + ((i % NX) + 1) * dx, c: y0 + Math.floor(i / NX) * dy, d: y0 + (Math.floor(i / NX) + 1) * dy });
+  const at = useRef<[number, number]>([0, 0]), h = hover === null ? null : cells[hover];
+  return (
+    <Plot name={`Share that passes: ${props.yLabel} against ${props.xLabel}`} height={H} table={() => ({ columns: [`${props.xLabel} from`, "to", `${props.yLabel} from`, "to", "assemblies", "pass (%)"], rows: cells.flatMap((q, i) => { const b = box(i); return q.n ? [[b.a, b.b, b.c, b.d, q.n, (100 * q.k) / q.n]] : []; }) })}
+      tip={h && h.n > 0 ? { x: at.current[0], y: at.current[1] - 30, body: <><b>{h.k} of {h.n}</b> pass<br />{fmt(box(hover!).a, 3)} to {fmt(box(hover!).b, 3)} {props.xLabel}<br />{fmt(box(hover!).c, 3)} to {fmt(box(hover!).d, 3)} {props.yLabel}</> } : null}>{(w) => {
+      const base = H - M.bottom, y = linear(y0, y1 > y0 ? y1 : y0 + dy, base, M.top, Math.max(2, Math.floor(H / 60))), L = leftFor(y), R = w - M.right, x = linear(x0, x1 > x0 ? x1 : x0 + dx, L, R, Math.max(3, Math.floor(w / 95)));
+      return (
+        <svg data-figure height={H} role="img" aria-label={`Share of assemblies that pass by ${props.xLabel} and ${props.yLabel}`}>
+          <Axes x={x} y={y} w={w} h={H} left={L} xLabel={props.xLabel} yLabel={props.yLabel} yGrid={false} />
+          {cells.map((q, i) => { if (!q.n) return null; const b = box(i), share = q.k / q.n, wide = x(b.b) - x(b.a) - 2, high = y(b.c) - y(b.d) - 2, few = q.n < 5;
+            // from red over the ground to blue: a field where half pass is neither
+            const strength = Math.round(100 * Math.min(1, 0.12 + 0.88 * Math.abs(share - 0.5) * 2)), hue = share >= 0.5 ? "data" : "fail";
+            return <g key={i} opacity={few ? 0.35 : 1}><rect x={x(b.a) + 1} y={y(b.d) + 1} width={Math.max(1, wide)} height={Math.max(1, high)} fill={`color-mix(in oklab, var(--${hue}) ${strength}%, var(--surface-2))`} stroke={hover === i ? "var(--text)" : "none"} strokeWidth={1.4} />
+              {!few && wide > 40 && high > 18 && <text x={(x(b.a) + x(b.b)) / 2} y={(y(b.c) + y(b.d)) / 2 + 4} textAnchor="middle" style={{ fill: strength > 72 ? "var(--surface)" : "var(--text)", fontSize: 12.5, fontWeight: 600 }}>{Math.round(100 * share)} %</text>}</g>; })}
+          <rect data-live className="hit" x={L} y={M.top} width={Math.max(0, R - L)} height={base - M.top} onPointerLeave={() => setHover(null)}
+            onPointerMove={(e) => { const s = e.currentTarget.ownerSVGElement!.getBoundingClientRect(), px = e.clientX - s.left, py = e.clientY - s.top; at.current = [px, py]; const i = Math.floor((x.inv(px) - x0) / dx), j = Math.floor((y.inv(py) - y0) / dy); setHover(i >= 0 && i < NX && j >= 0 && j < NY ? j * NX + i : null); }} />
+        </svg>); }}</Plot>
+  );
+}

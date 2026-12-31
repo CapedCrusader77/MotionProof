@@ -16,7 +16,7 @@ export const NoExperiment = () => <NeedSelection what="experiment" />;
 const label = (m: string) => cap(metricLabel(m)) as string;
 const OPERATING: Record<string, string> = { "op.payload_mass": "kg", "op.temperature_change": "K" };
 /** The unit of something that varies: of a tolerance as its file says, of a condition of use as the task says. */
-const useUnits = () => { const m = useModel(); return (id: string) => OPERATING[id] ?? unitText(m.data?.spec.tolerances.find((t) => t.id === id)?.unit); };
+export const useUnits = () => { const m = useModel(); return (id: string) => OPERATING[id] ?? unitText(m.data?.spec.tolerances.find((t) => t.id === id)?.unit); };
 const range = (i: [number, number]) => `${(100 * i[0]).toFixed(0)} to ${(100 * i[1]).toFixed(0)}\u202f%`;
 
 function MetricSelect({ metrics, value, onChange }: { metrics: string[]; value: string; onChange: (m: string) => void }) {
