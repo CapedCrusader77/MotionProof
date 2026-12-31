@@ -5,6 +5,7 @@ import { useAsync } from "../hooks/useAsync";
 import { useModel, usePose } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import type { AsMade, Distribution, Effect, Feature, GeometryEffect, GeometryParameter, ModelDetail, Tolerance, Variant } from "../lib/types";
+import { History } from "../components/History";
 import { Alert, Badge, Basis, Empty, Field, Load, Modal, NeedSelection, Num, Panel, Screen, Spinner, cap, fmt, pct, signed } from "../components/ui";
 import { Density, Zone } from "../components/charts";
 import { ToleranceTable } from "../components/ToleranceTable";
@@ -270,6 +271,7 @@ export function TolerancesScreen() {
           actions={<>
             {data.tolerances.length > 8 && <input className="input" style={{ width: 180 }} placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter tolerances" />}
             {m && drivenJoints(m).length > 1 && <button className="btn" onClick={() => setSeveral(true)}>For several joints</button>}
+            {modelId && <History modelId={modelId} onRestored={() => { made.current = null; setIsNew(false); setSelected(null); setDraft(null); list.reload(); model.reload(); }} />}
             <button className="btn" onClick={() => setAsTable(true)}>As a table</button>
             <button className="btn" onClick={create}>Add tolerance</button></>}
           rightLabel="Tolerance" rightWidth={392}

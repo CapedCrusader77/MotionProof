@@ -408,6 +408,7 @@ test("an experiment is made longer, noted, predicts a batch and is deleted", asy
   await expect(page.getByText(/^\d+( to \d+)? of 8 will miss a requirement/)).toBeVisible();
   await page.getByLabel("Good ones needed").fill("3");
   await expect(page.getByText(/to have 3 good ones/)).toBeVisible();
+  await expect(page.getByText(/takes at least 59 assemblies; there are 30/)).toBeVisible();
   await page.getByRole("button", { name: "Make it more certain" }).click();
   await field(page, "Assemblies in all").fill(String(n + 5));
   await page.getByRole("button", { name: "Simulate 5 more" }).click();
@@ -657,6 +658,24 @@ test("invalid tolerance input is reported, not accepted", async ({ page }) => {
   const r = await page.request.post("/api/v1/tolerances", { data: { not_a_field: 1 } });
   expect(r.status()).toBeGreaterThanOrEqual(400);
   expect(r.status()).toBeLessThan(500);
+});
+
+test("a saved change is found in the history and undone", async ({ page }) => {
+  const errors = watchErrors(page);
+  await selectReferenceModel(page);
+  await page.goto("/#/mechanics");
+  const stiffness = field(page, "Stiffness \\(N·m\\/rad\\)");
+  const before = await stiffness.inputValue();
+  await stiffness.fill("1234");
+  await page.getByRole("button", { name: "Save parameters" }).click();
+  await expect(page.getByText("unsaved changes")).toHaveCount(0);
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "History of this model" });
+  await expect(list.getByRole("row", { name: /Gearbox stiffness/ }).first()).toContainText("1234");
+  await list.getByRole("button", { name: "Undo this change" }).click();
+  await expect(list).toHaveCount(0);
+  await expect(stiffness).toHaveValue(before);
+  expect(errors).toEqual([]);
 });
 
 test("tolerances are read back from a spreadsheet after a look at the changes", async ({ page }) => {

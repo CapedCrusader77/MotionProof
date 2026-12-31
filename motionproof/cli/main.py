@@ -452,6 +452,26 @@ def model_heat(
     raise typer.Exit(1 if hot else 0)
 
 
+@model_app.command("history")
+@guard
+def model_history(model: str, restore: Annotated[int | None, typer.Option(
+        help="make this version the current one again")] = None, home: HomeOpt = None) -> None:
+    """The edits of a model of the workspace, the latest first. MODEL is its id."""
+    from motionproof.persistence.history import versions
+
+    store = Store(home)
+    if restore is not None:
+        services.restore_spec(store, model, restore)
+        console.print(f"{model} is as it was in version {restore}; the one it replaces is kept")
+        return
+    table = Table("version", "replaced", "by changing")
+    for v in versions(Path(store.model(model)["directory"])):
+        names = list(dict.fromkeys(f"{c['kind']} {c['name']}".strip() for c in v["changes"]))
+        table.add_row(str(v["number"]), v["at"], ", ".join(names[:6])
+                      + (f" and {len(names) - 6} more" if len(names) > 6 else "") or "nothing")
+    console.print(table)
+
+
 def _size(joints: dict[str, list[dict[str, object]]]) -> str:
     """How much of a mechanism the joints have: "6.8 mrad", "1500 N*m/rad, 0.05 N*m"."""
     small = {"rad": (1e3, "mrad"), "m": (1e6, "um")}
@@ -1081,6 +1101,29 @@ def experiment_batch(experiment: str, size: Annotated[int, typer.Argument(
             "more than 10000"))
     console.print(f"from {r['passed']} of {r['of']} simulated assemblies that pass; "
                   f"{r['method']}")
+
+
+@experiment_app.command("promise")
+@guard
+def experiment_promise(experiment: str, share: Annotated[float, typer.Option(
+        help="percent of all machines the promise must hold for")] = 95.0,
+        home: HomeOpt = None) -> None:
+    """What could go on a data sheet: the value that a share of all machines will keep."""
+    from motionproof.statistics.promise import of_experiment
+
+    exp = _experiment(home, experiment)
+    r = of_experiment(exp.manifest, exp.results(), share / 100)
+    table = Table("metric", "could be promised", "required", "")
+    for p in r["promises"]:
+        table.add_row(p["metric"], "nothing" if p["promise"] is None else
+                      f"{p['op']} {metric_text(p['metric'], p['promise'])}",
+                      f"{p['op']} {metric_text(p['metric'], p['limit'])}",
+                      "[green]keeps it[/green]" if p["holds"] else "[red]does not[/red]")
+    console.print(table)
+    if r["assemblies"] < r["needed"]:
+        console.print(f"[yellow]this takes {r['needed']} assemblies; there are "
+                      f"{r['assemblies']}[/yellow]")
+    console.print(f"[dim]holds for {share:g} % of all machines, 95 % sure; {r['method']}[/dim]")
 
 
 @experiment_app.command("inspect")

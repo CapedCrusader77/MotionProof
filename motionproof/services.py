@@ -31,6 +31,7 @@ from motionproof.manufacturing.features import (
 )
 from motionproof.manufacturing.variants import fit_range, nominal_values
 from motionproof.model import MechanicalModel, ModelError
+from motionproof.persistence import history
 from motionproof.persistence.store import Store
 from motionproof.simulation.couplings import fighting, loose_joints, moved_by
 from motionproof.statistics.robustness import summarise
@@ -244,18 +245,28 @@ def load_model(store: Store, model_id: str) -> MechanicalModel:
 
 
 def save_spec(store: Store, model_id: str, raw: dict[str, Any]) -> MechanicalModel:
-    """Validate and persist an edited specification (the previous file is kept as .bak)."""
+    """Validate and persist an edited specification (the file it replaces goes to the history)."""
     directory = Path(store.model(model_id)["directory"])
     with _editing(store, model_id):
         model = MechanicalModel.from_dict(raw, directory)  # validates, compiles dynamics
         if model.mj_model is not None and model.spec.drives:
             _ = model.engine  # checks joint and end-effector references
-        path = directory / "model.yaml"
-        if path.exists():
-            shutil.copy2(path, directory / "model.yaml.bak")
+        history.keep(directory, model.spec)
         model.save()
     store.audit("model.update", {"id": model_id, "fingerprint": model.fingerprint})
     return model
+
+
+def restore_spec(store: Store, model_id: str, number: int) -> MechanicalModel:
+    """Make an earlier version of a model the current one. The one it replaces is kept."""
+    with _editing(store, model_id):
+        model = load_model(store, model_id)
+        raw = history.read(model.directory, number)
+        before = MechanicalModelSpec.model_validate(raw).model_dump(mode="json", by_alias=True)
+        if not history.moves_alike(before, model.spec.model_dump(mode="json", by_alias=True)):
+            raise ModelError("the moving parts were set up anew since that version; it no longer "
+                             "fits the parts of this model")
+        return save_spec(store, model_id, raw)
 
 
 def model_detail(store: Store, model_id: str) -> dict[str, Any]:

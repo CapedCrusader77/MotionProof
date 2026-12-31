@@ -7,6 +7,7 @@ import { driveSlides, effectTargets, jointOf, outputRatio, shown, unitsOf } from
 import { useApp } from "../stores/app";
 import type { Drive, ModelDetail, SimResult, Task } from "../lib/types";
 import type { Controller } from "../lib/types";
+import { History } from "../components/History";
 import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Screen, Spinner, Stat, cap, fmt, metricFmt, metricLabel, pct } from "../components/ui";
 import { MotionReplay } from "../components/MotionReplay";
 import { TraceCharts } from "../components/TraceCharts";
@@ -185,7 +186,7 @@ export function MechanicsScreen() {
       const building = !md.has_dynamics || rebuilding;
       return (
         <Screen title="Mechanical model" about={md.has_dynamics ? "What moves the joints. A run on this screen tries the values shown, saved or not; experiments use the saved ones." : "This model has geometry but nothing that moves yet."}
-          actions={!building && drive && <>{dirty && <span className="muted">unsaved changes</span>}<button className={`btn ${dirty ? "primary" : ""}`} disabled={!dirty || busy} onClick={save}>Save parameters</button></>}
+          actions={!building && drive && <><History modelId={modelId} onRestored={() => { setResult(null); model.reload(); readiness.reload(); }} />{dirty && <span className="muted">unsaved changes</span>}<button className={`btn ${dirty ? "primary" : ""}`} disabled={!dirty || busy} onClick={save}>Save parameters</button></>}
           leftLabel="Joints" leftWidth={268} left={md.has_dynamics && !rebuilding ? <JointsPane md={md} active={active} onPick={setJoint} onAdd={(j) => void addDrives(j)} onChange={change} busy={busy} /> : undefined}>
           {!md.has_dynamics ? <NoDynamics key={md.id} model={md} onBuilt={model.reload} />
             : rebuilding ? <MechanismBuilder key={md.fingerprint} model={md} onBuilt={() => { setRebuilding(false); setResult(null); model.reload(); }} onCancel={() => setRebuilding(false)} /> : (<>

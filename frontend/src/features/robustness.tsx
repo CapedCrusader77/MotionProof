@@ -10,6 +10,7 @@ import type { Constraint, PopulationColumns, Replay, Summary } from "../lib/type
 import { Alert, Badge, Empty, Load, NeedSelection, Panel, Screen, Spinner, cap, fmt, metricFmt, metricLabel, metricUnit, pct, signed } from "../components/ui";
 import { Population, Rate, ZoneMark } from "../components/charts";
 import { Batch } from "./batch";
+import { Promises } from "./promise";
 import { Extend } from "../components/Manage";
 import { MotionReplay } from "../components/MotionReplay";
 
@@ -87,7 +88,7 @@ function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: Popul
       </Panel>
       {c && items.length > 0 && <Explorer key={c.name} c={c} items={items} unit={u} k={k} moved={moved} onMove={setMoved} picked={picked} onPick={pick} independent={pop.independent} />}
       <div ref={detail}>{picked && <Assembly experimentId={id} scenario={picked} constraints={cons} onClose={() => { setPicked(null); setScenario(null); }} />}</div>
-      {pop.independent && cons.length > 0 && nValid > 0 && <Batch id={id} />}
+      {pop.independent && cons.length > 0 && nValid > 0 && <><Promises id={id} /><Batch id={id} /></>}
       <Panel title="Assemblies" flush actions={
         <div className="seg" role="group" aria-label="Which assemblies are listed">{[["failed", `Fail ${whole(s.scenarios.failed)}`], ...(categories.length > 1 ? categories.map(([x, n]) => [x, `${words(x)} ${whole(n)}`]) : []), ["passed", `Pass ${whole(s.scenarios.passed)}`], ...(s.scenarios.invalid ? [["invalid", `Not simulated ${whole(s.scenarios.invalid)}`]] : []), ["all", "All"]].map(([key, text]) =>
           <button key={key} className={filter === key ? "on" : ""} aria-pressed={filter === key} onClick={() => { setFilter(key); setMore(40); }}>{text}</button>)}</div>}>

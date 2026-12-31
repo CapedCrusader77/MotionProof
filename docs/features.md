@@ -15,6 +15,8 @@
 | **Analysis** | Wilson and Clopper-Pearson intervals, Spearman/regression/Sobol sensitivity with a flag for errors that hurt in both directions, worst-case search, root cause by counterfactual rerun |
 | **Error budget** | what the error is made of: backlash, windup, friction, axis, transmission or zero point, each taken out in turn, for one machine or a whole experiment ([details](error-budget.md)) |
 | **Batch forecast** | how many of the machines you are going to build will miss a requirement, and how many to build for a number of good ones ([details](batch-forecast.md)) |
+| **Promise** | the value a share of all machines will keep, distribution-free, for a data sheet ([details](batch-forecast.md#what-you-could-promise)) |
+| **History** | every saved change of a model with what it changed; undo, or go back to before any of them |
 | **Growing an experiment** | says how many assemblies a wanted precision takes and simulates only those that are missing |
 | **Before and after** | one experiment against another: the change of every pass rate with its interval, the assemblies that changed sides, and a list of what differs between the two ([details](comparing-experiments.md)) |
 | **Playback** | a stored assembly moves in 3D next to the nominal machine, its deviation drawn larger, in step with the charts of the run |

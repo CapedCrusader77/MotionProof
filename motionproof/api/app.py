@@ -55,13 +55,14 @@ from motionproof.model import ModelError
 from motionproof.optimisation import allocation as alloc
 from motionproof.optimisation import procurement as proc
 from motionproof.optimisation import worst_case
+from motionproof.persistence import history
 from motionproof.persistence.store import NotFound, Store, default_home
 from motionproof.reporting import report as reporting
 from motionproof.sensitivity import analysis as sens
 from motionproof.sensitivity import mechanisms
 from motionproof.simulation.engine import SimulationError
 from motionproof.simulation.tasks import Task
-from motionproof.statistics import batch, population, versus
+from motionproof.statistics import batch, population, promise, versus
 from motionproof.statistics.robustness import histogram, summarise
 from motionproof.tolerances import table as tolerance_tables
 from motionproof.tolerances.sampling import SamplingError, SamplingMethod, VariableSpace
@@ -422,6 +423,16 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         services.save_spec(store, model_id, spec)
         return services.model_detail(store, model_id)
 
+    @app.get(f"{API}/models/{{model_id}}/history")
+    def model_history(model_id: str) -> list[dict[str, Any]]:
+        """The edits of a model, the latest first, with what each of them changed."""
+        return history.versions(Path(store.model(model_id)["directory"]))
+
+    @app.post(f"{API}/models/{{model_id}}/history/{{number}}/restore")
+    def model_restore(model_id: str, number: int) -> dict[str, Any]:
+        services.restore_spec(store, model_id, number)
+        return services.model_detail(store, model_id)
+
     @app.post(f"{API}/models/{{model_id}}/validate")
     def model_validate(model_id: str) -> dict[str, Any]:
         return services.readiness(services.load_model(store, model_id))
@@ -737,6 +748,13 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         """What the simulated assemblies say about a batch of machines that is to be built."""
         exp = experiment(experiment_id)
         return batch.of_experiment(exp.manifest, exp.results(), size, good)
+
+    @app.get(f"{API}/experiments/{{experiment_id}}/promise")
+    def experiment_promise(experiment_id: str, share: float = Query(0.95, ge=0.5, le=0.9999)
+                           ) -> dict[str, Any]:
+        """The value of every judged metric that this share of all machines will keep."""
+        exp = experiment(experiment_id)
+        return promise.of_experiment(exp.manifest, exp.results(), share)
 
     @app.get(f"{API}/experiments/{{experiment_id}}/progress")
     def experiment_progress(experiment_id: str) -> dict[str, Any]:

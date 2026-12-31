@@ -234,6 +234,12 @@ export type Heat = { missing: string } | {
   missing?: undefined; loss: number; cycle: number; settled_peak: number | null; runs_away: boolean; limit: number | null; within_limit: boolean | null; two_bodies: boolean;
   time_to_limit?: number; pause_needed?: number | null; curve: { t: number[]; winding: number[]; housing?: number[] };
 };
+export interface PromiseList {
+  share: number; assemblies: number; needed: number;
+  promises: { name: string; metric: string; op: "<=" | ">="; limit: number; promise: number | null; holds: boolean }[];
+}
+/** One edit of a model: restoring `number` undoes it and all after it. */
+export interface ModelEdit { number: number; at: string; changes: SetupChange[]; more: number; restorable: boolean }
 export interface BatchForecast {
   size: number; of: number; passed: number; expected_failures: number; failures: [number, number]; all_good: number;
   distribution: { failures: number[]; step: number; probability: number[] }; good?: number; to_build?: number | null;

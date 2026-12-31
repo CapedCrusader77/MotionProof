@@ -190,6 +190,68 @@ def _flat(value: Any, path: str = "") -> dict[str, Any]:
     return {path: value}
 
 
+def _add(out: list[dict[str, Any]], kind: str, name: str, x: Any, y: Any) -> None:
+    fx, fy = (_flat(v) if isinstance(v, dict) else {"": v} for v in (x, y))
+    if x is None or y is None:
+        out.append({"kind": kind, "name": name, "field": "", "before": x and "present",
+                    "after": y and "present"})
+        return
+    for field in dict.fromkeys((*fx, *fy)):
+        if fx.get(field) != fy.get(field):
+            out.append({"kind": kind, "name": name, "field": field,
+                        "before": fx.get(field), "after": fy.get(field)})
+
+
+def _each(out: list[dict[str, Any]], kind: str, x: dict[str, Any], y: dict[str, Any]) -> None:
+    for name in dict.fromkeys((*x, *y)):
+        if x.get(name) != y.get(name):
+            _add(out, kind, name, x.get(name), y.get(name))
+
+
+def spec_changes(a: dict[str, Any], b: dict[str, Any], meaning_only: bool = False
+                 ) -> list[dict[str, Any]]:
+    """What differs between two model specifications (see ``changes``). ``meaning_only`` leaves out
+    what does not act on a simulation: where values come from, features, what a tolerance acts on
+    by name only."""
+    out: list[dict[str, Any]] = []
+    said = ("nominal", "lower", "upper", "unit", "distribution")
+    tolerances = [{t["id"]: {k: t.get(k) for k in said} for t in s["tolerances"]} for s in (a, b)]
+    for name in dict.fromkeys((*tolerances[0], *tolerances[1])):
+        x, y = (t.get(name) for t in tolerances)
+        if x != y:
+            out.append({"kind": "tolerance", "name": name, "field": "", "before": x, "after": y})
+    hidden = ("source", "confidence") if meaning_only else ()
+    drives = [{j: {part: {k: v for k, v in d.items() if k not in hidden}
+                   if isinstance(d, dict) else d for part, d in drive.items()}
+               for j, drive in s.get("drives", {}).items()} for s in (a, b)]
+    _each(out, "drive", *drives)
+    _each(out, "gear stage", *({g["id"]: g for g in s.get("gear_stages", [])} for s in (a, b)))
+    _each(out, "fit", *({f["id"]: f for f in s.get("fits", [])} for s in (a, b)))
+    _each(out, "held joint", *(s.get("held_joints", {}) for s in (a, b)))
+    _each(out, "reported point", *({"": s.get("end_effector") or {}} for s in (a, b)))
+    if meaning_only:
+        return out
+    about = ("source", "confidence", "component", "parameter", "characteristic", "datum")
+    kept = [{t["id"]: {k: t[k] for k in about if t.get(k) is not None} for t in s["tolerances"]}
+            for s in (a, b)]
+    for name in kept[0]:
+        if name in kept[1] and kept[0][name] != kept[1][name]:
+            _add(out, "about", name, kept[0][name], kept[1][name])
+    _each(out, "feature", *({f["id"]: f for f in s.get("features", [])} for s in (a, b)))
+    _each(out, "effect", *({f"{e['tolerance']} on {e['joint']}, {e['target']}": e
+                            for e in s.get("effects", [])} for s in (a, b)))
+    _each(out, "correlation", *({" and ".join(c["parameters"]): c
+                                 for c in s.get("correlations", [])} for s in (a, b)))
+    for key in ("name", "mechanism", "radial_supports", "datums", "geometry_effects",
+                "joint_axes", "simulation"):
+        x, y = a.get(key), b.get(key)
+        if x != y:
+            out.append({"kind": "model", "name": key.replace("_", " "), "field": "",
+                        "before": x if key == "name" else "as before",
+                        "after": y if key == "name" else "changed"})
+    return out
+
+
 def changes(before: Experiment, after: Experiment) -> list[dict[str, Any]]:
     """What differs between two set-ups: ``{kind, name, field, before, after}``.
 
@@ -198,45 +260,13 @@ def changes(before: Experiment, after: Experiment) -> list[dict[str, Any]]:
     exist on that side."""
     a, b = before.manifest, after.manifest
     out: list[dict[str, Any]] = []
-
-    def add(kind: str, name: str, x: Any, y: Any) -> None:
-        fx, fy = (_flat(v) if isinstance(v, dict) else {"": v} for v in (x, y))
-        if x is None or y is None:
-            out.append({"kind": kind, "name": name, "field": "", "before": x and "present",
-                        "after": y and "present"})
-            return
-        for field in dict.fromkeys((*fx, *fy)):
-            if fx.get(field) != fy.get(field):
-                out.append({"kind": kind, "name": name, "field": field,
-                            "before": fx.get(field), "after": fy.get(field)})
-
-    def each(kind: str, x: dict[str, Any], y: dict[str, Any]) -> None:
-        for name in dict.fromkeys((*x, *y)):
-            if x.get(name) != y.get(name):
-                add(kind, name, x.get(name), y.get(name))
-
-    said = ("nominal", "lower", "upper", "unit", "distribution")
-    tolerances = [{t["id"]: {k: t.get(k) for k in said} for t in m["model"]["spec"]["tolerances"]}
-                  for m in (a, b)]
     if a["model"]["name"] != b["model"]["name"]:
-        add("model", "", a["model"]["name"], b["model"]["name"])
-    for name in dict.fromkeys((*tolerances[0], *tolerances[1])):
-        x, y = (t.get(name) for t in tolerances)
-        if x != y:
-            out.append({"kind": "tolerance", "name": name, "field": "", "before": x, "after": y})
-    drives = [{j: {part: {k: v for k, v in d.items() if k not in ("source", "confidence")}
-                   if isinstance(d, dict) else d for part, d in drive.items()}
-               for j, drive in m["model"]["spec"].get("drives", {}).items()} for m in (a, b)]
-    each("drive", *drives)
-    specs = [m["model"]["spec"] for m in (a, b)]
-    each("gear stage", *({g["id"]: g for g in s.get("gear_stages", [])} for s in specs))
-    each("fit", *({f["id"]: f for f in s.get("fits", [])} for s in specs))
-    each("held joint", *(s.get("held_joints", {}) for s in specs))
-    each("reported point", *({"": s.get("end_effector") or {}} for s in specs))
-    each("fixed", a["config"].get("fixed", {}), b["config"].get("fixed", {}))
-    each("operating", a["config"]["operating"], b["config"]["operating"])
-    add("task", "", a["config"]["task"], b["config"]["task"])
+        _add(out, "model", "", a["model"]["name"], b["model"]["name"])
+    out += spec_changes(a["model"]["spec"], b["model"]["spec"], meaning_only=True)
+    _each(out, "fixed", a["config"].get("fixed", {}), b["config"].get("fixed", {}))
+    _each(out, "operating", a["config"]["operating"], b["config"]["operating"])
+    _add(out, "task", "", a["config"]["task"], b["config"]["task"])
     limits = [{c["name"]: {k: c[k] for k in ("metric", "op", "limit")}
                for c in m["config"]["constraints"]} for m in (a, b)]
-    each("requirement", *limits)
+    _each(out, "requirement", *limits)
     return out[:MAX_CHANGES]

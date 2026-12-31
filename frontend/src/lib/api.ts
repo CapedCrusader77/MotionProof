@@ -82,6 +82,8 @@ export const api = {
   model: (id: string) => request<T.ModelDetail>(`/models/${id}`),
   describeModel: (id: string, body: { name?: string; note?: string }) => request<T.ModelRow>(`/models/${id}`, json("PATCH", body)),
   deleteModel: (id: string) => request<{ deleted: string }>(`/models/${id}${qs({ confirm: id })}`, { method: "DELETE" }),
+  history: (id: string) => request<T.ModelEdit[]>(`/models/${id}/history`),
+  restoreModel: (id: string, n: number) => request<T.ModelDetail>(`/models/${id}/history/${n}/restore`, { method: "POST" }),
   createReference: (projectId: string) => request<T.ModelRow>("/models/reference", json("POST", { project_id: projectId })),
   /** ``files`` with their paths inside the chosen folder; ``main`` is the path of the model file. */
   importModel: (projectId: string, files: { path: string; file: File }[], main: string, meshUnits: string) => {
@@ -157,6 +159,7 @@ export const api = {
   deleteExperiment: (id: string) => request<{ deleted: string }>(`/experiments/${id}${qs({ confirm: id })}`, { method: "DELETE" }),
   /** The same experiment with more assemblies: a new one that starts with the results there are. */
   extendExperiment: (id: string, samples: number) => request<T.ExperimentRow>(`/experiments/${id}/extend`, json("POST", { samples })),
+  promise: (id: string, share: number) => request<T.PromiseList>(`/experiments/${id}/promise${qs({ share })}`),
   /** What the simulated assemblies say about a batch that is to be built. */
   batch: (id: string, size: number, good?: number) => request<T.BatchForecast>(`/experiments/${id}/batch${qs({ size, good })}`),
   runExperiment: (id: string) => request<T.Job>(`/experiments/${id}/run`, { method: "POST" }),
