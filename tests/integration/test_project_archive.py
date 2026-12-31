@@ -143,6 +143,14 @@ def test_what_must_not_be_read(packed: tuple[Store, str, Path], tmp_path: Path) 
         (outside, lambda n, d: d.replace(b"kind: reference_design",
                                          b"kind: mjcf\n  file: ../../x.xml")
          if n.endswith("model.yaml") else d, {}),
+        # the original robot files are kept unread: no machine may be read from there
+        (outside, lambda n, d: d.replace(b"kind: reference_design",
+                                         b"kind: mjcf\n  file: original/evil.xml")
+         if n.endswith("MDL_001/model.yaml") else d,
+         {"models/MDL_001/original/evil.xml": mesh.encode()}),
+        (outside, xml('<mujoco><include file="notes.txt"/></mujoco>'),
+         {"models/MDL_001/geometry/notes.txt": mesh.encode()}),
+        (outside, xml('<mujoco><include file="../original/evil.xml"/></mujoco>'), {}),
         ("packed too tightly", same, {"measurements/zeros.csv": b"0" * 60_000_000}),
         ("list of contents", lambda n, d: b"{" if n == "project.json" else d, {}),
         ("not a project file", lambda n, d: None if n == "project.json" else d, {}),
@@ -185,6 +193,63 @@ def test_only_the_files_of_a_model_are_packed(tmp_path: Path) -> None:
         assert str(tmp_path) not in z.read("project.json").decode()
     assert "models/MDL_009/model.yaml" in names and "models/MDL_009/geometry/model.xml" in names
     assert not [n for n in names if "passwords" in n or "photos" in n]
+
+
+ROBOT = """<!DOCTYPE mujoco>
+<mujoco model="hand made"><compiler meshdir="shapes" angle="radian"/>
+<asset><mesh name="m" file="link.stl"/></asset><include file="parts/rest.xml"/></mujoco>"""
+REST = """<mujoco><worldbody><body name="arm"><joint name="j" axis="0 1 0"/>
+<geom type="mesh" mesh="m" mass="1"/></body></worldbody></mujoco>"""
+
+
+def by_hand(folder: Path) -> Path:
+    import trimesh
+
+    (folder / "shapes").mkdir(parents=True)
+    (folder / "parts").mkdir()
+    trimesh.creation.box((0.1, 0.1, 0.4)).export(folder / "shapes" / "link.stl")
+    (folder / "robot.xml").write_text(ROBOT)
+    (folder / "parts" / "rest.xml").write_text(REST)
+    (folder / "notes.txt").write_text("not part of it")
+    (folder / "model.yaml").write_text(json.dumps({
+        "schema": "motionproof.model/1", "name": "hand made", "synthetic": True,
+        "source": {"kind": "mjcf", "file": "robot.xml"}}))
+    return folder
+
+
+def test_a_model_made_by_hand_takes_along_what_it_refers_to(tmp_path: Path) -> None:
+    store = Store(tmp_path / "ws")
+    pid = store.create_project("p")["id"]
+    mine = by_hand(tmp_path / "arm")
+    store.register_model("MDL_009", pid, "arm", "mjcf", True, mine)
+    archive.write(store, pid, tmp_path / "p.zip")
+    row = archive.read(store, tmp_path / "p.zip")
+    (copy,) = store.models(row["id"])
+    model = services.load_model(store, copy["id"])
+    assert model.mj_model is not None and model.mj_model.nmesh == 1
+    assert not (model.directory / "notes.txt").exists()
+    # what cannot be packed whole is not packed, and says why
+    (mine / "shapes" / "link.stl").rename(tmp_path / "link.stl")
+    with pytest.raises(ArchiveError, match="'link.stl', which was not found"):
+        archive.write(store, pid, tmp_path / "q.zip")
+    mine.rename(tmp_path / "elsewhere")
+    with pytest.raises(ArchiveError, match="the files of the model 'arm' are not at"):
+        archive.write(store, pid, tmp_path / "q.zip")
+    assert not [p.name for p in tmp_path.iterdir() if "q.zip" in p.name]
+
+
+def test_what_could_not_be_opened_again_is_not_saved(packed: tuple[Store, str, Path],
+                                                     tmp_path: Path,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    store, pid, _ = packed
+    monkeypatch.setattr(archive, "MAX_BYTES", 100_000)
+    with pytest.raises(ArchiveError, match="larger than a project file can be"):
+        archive.write(store, pid, tmp_path / "p.zip")
+    monkeypatch.undo()
+    monkeypatch.setattr(archive, "MAX_PACKED", 1000)
+    with pytest.raises(ArchiveError, match="can be opened again"):
+        archive.write(store, pid, tmp_path / "p.zip")
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_through_the_api_and_the_command_line(packed: tuple[Store, str, Path], tmp_path: Path

@@ -355,9 +355,9 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             with path.open("wb") as f:
                 while chunk := await file.read(1 << 20):
                     total += len(chunk)
-                    if total > MAX_UPLOAD_BYTES:
+                    if total > archive.MAX_PACKED:
                         raise HTTPException(413, "the file exceeds the "
-                                                 f"{MAX_UPLOAD_BYTES >> 20} MB limit")
+                                                 f"{archive.MAX_PACKED >> 20} MB limit")
                     f.write(chunk)
             return await run_in_threadpool(archive.read, store, path)
 

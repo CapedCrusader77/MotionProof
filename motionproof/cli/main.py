@@ -479,10 +479,13 @@ def model_heat(
         if "missing" in j:
             console.print(f"{name}: [dim]{j['missing']}[/dim]")
             continue
+        now = "" if j["runs_away"] or not j["curve"]["winding"] else (
+            f"after {hours:g} h {j['curve']['winding'][-1]:.0f} degC, ")
         console.print(f"[bold]{name}[/bold]: {j['loss']:.3g} W of copper loss while it moves; "
-                      f"after {hours:g} h {j['curve']['winding'][-1]:.0f} degC, in the end " + (
-                          "[red]hotter and hotter[/red]" if j["runs_away"] else
-                          f"{j['settled_peak']:.0f} degC"))
+                      f"{now}" + (
+                          "[red]the winding gets hotter and hotter[/red]" if j["runs_away"] else
+                          f"in the end {j['settled_peak']:.0f} degC"))
+        hot = hot or j["runs_away"]
         if j["within_limit"] is False:
             hot = True
             need = j["pause_needed"]

@@ -77,7 +77,13 @@ export const api = {
   createProject: (name: string, description = "") => request<T.Project>("/projects", json("POST", { name, description })),
   editProject: (id: string, body: { name?: string; description?: string }) => request<T.Project>(`/projects/${id}`, json("PATCH", body)),
   /** The whole project as one file, and a new project of such a file. */
-  archiveUrl: (id: string) => `${BASE}/projects/${id}/archive`,
+  saveProject: async (id: string) => {
+    const res = await fetch(`${BASE}/projects/${id}/archive`);
+    if (!res.ok) { const said = (await res.json().catch(() => null)) as { error?: string } | null; throw new ApiError(res.status, said?.error ?? `The project could not be saved (${res.status}).`); }
+    const url = URL.createObjectURL(await res.blob());
+    const a = Object.assign(document.createElement("a"), { href: url, download: /filename="?([^";]+)/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "project.motionproof.zip" });
+    document.body.appendChild(a); a.click(); a.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
   importProject: (file: File) => { const form = new FormData(); form.set("file", file); return request<T.Project>("/projects/import", { method: "POST", body: form }); },
   deleteProject: (id: string) => request<{ deleted: string }>(`/projects/${id}${qs({ confirm: id })}`, { method: "DELETE" }),
 

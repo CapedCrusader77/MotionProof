@@ -197,6 +197,20 @@ def test_a_model_that_lies_elsewhere_is_forgotten_but_not_deleted(tmp_path: Path
         store.artifact(aid)
 
 
+def test_a_model_in_two_projects_keeps_its_files_until_the_last(tmp_path: Path) -> None:
+    """`experiment run` registers a model of one project in the default project as well."""
+    store = Store(tmp_path)
+    one, two = (store.create_project(n)["id"] for n in "ab")
+    mid, folder = store.new_model_dir(one)
+    (folder / "model.yaml").write_text("x")
+    store.register_model(mid, one, "m", "step", False, folder)
+    store.register_model("MDL_900", two, "m", "step", False, folder)
+    store.delete_model("MDL_900")
+    assert (folder / "model.yaml").is_file()
+    store.delete_model(mid)
+    assert not folder.exists()
+
+
 def test_a_workspace_from_before_notes(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()

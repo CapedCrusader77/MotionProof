@@ -198,7 +198,10 @@ class Store:
         self._delete_artifacts("model_id", mid)
         with self._conn() as c:
             c.execute("DELETE FROM models WHERE id = ?", (mid,))
-        self._remove(row["directory"])
+        # the command line may have registered the same folder in another project
+        shared = {Path(m["directory"]).resolve() for m in self.models()}
+        if Path(row["directory"]).resolve() not in shared:
+            self._remove(row["directory"])
         self.audit("model.delete", {"id": mid})
 
     # ------------------------------------------------------------------ experiments

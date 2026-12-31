@@ -21,24 +21,28 @@ export function addressOf(s: Pick<ReturnType<typeof useApp.getState>, "route" | 
   return `#/${s.route}${q ? `?${q}` : ""}`;
 }
 
-/** Open what an address names. Without names in it, whatever is open stays open. */
+let turn = 0;
+/** Open what an address names. Without names in it, whatever is open stays open. An answer that comes
+ *  after the next address, or after something else was opened by hand, is too late and dropped. */
 async function follow(hash: string): Promise<void> {
+  const mine = ++turn;
   const p = new URLSearchParams(hash.split("?")[1] ?? "");
   const experiment = p.get("experiment"), model = p.get("model"), project = p.get("project");
   const s = useApp.getState();
   s.show(routeOf(hash));
+  const late = () => { const n = useApp.getState(); return mine !== turn || (!!n.experimentId && n.experimentId !== s.experimentId) || (!!n.modelId && n.modelId !== s.modelId); };
   try {
     if (experiment) {
-      if (experiment !== s.experimentId) { const e = await api.experiment(experiment); s.setProject(e.project_id); s.setModel(e.model_id); s.setExperiment(e.id); }
-      if (p.get("assembly")) s.setScenario(p.get("assembly"));
+      if (experiment !== s.experimentId) { const e = await api.experiment(experiment); if (late()) return; s.setProject(e.project_id); s.setModel(e.model_id); s.setExperiment(e.id); }
+      if (SINGLE.includes(routeOf(hash))) s.setScenario(p.get("assembly"));
     } else if (model) {
-      if (model !== s.modelId) { const m = await api.model(model); s.setProject(m.project_id); s.setModel(m.id); }
+      if (model !== s.modelId) { const m = await api.model(model); if (late()) return; s.setProject(m.project_id); s.setModel(m.id); }
       s.setExperiment(null);
     } else if (project) {
-      if (project !== s.projectId) { await api.project(project); s.setProject(project); }
+      if (project !== s.projectId) { await api.project(project); if (late()) return; s.setProject(project); }
       s.setModel(null); s.setExperiment(null);
     }
-  } catch { s.notify("error", `This link names ${experiment ?? model ?? project}, which is not in this workspace.`); }
+  } catch { if (!late()) s.notify("error", `This link names ${experiment ?? model ?? project}, which is not in this workspace.`); }
 }
 
 /** Keep the address and what is open together, until the returned function is called. */

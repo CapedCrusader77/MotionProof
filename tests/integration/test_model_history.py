@@ -71,6 +71,17 @@ def test_only_what_an_edit_did_is_named(mine: tuple[Store, str]) -> None:
         ("correlation", "coefficient", 0.1)]
 
 
+def test_a_file_that_was_broken_by_hand_can_be_replaced(mine: tuple[Store, str]) -> None:
+    store, mid = mine
+    model = services.load_model(store, mid)
+    raw = model.spec.model_dump(mode="json", by_alias=True, exclude_none=True)
+    (model.directory / "model.yaml").write_text("name: [broken\n  x: }")
+    services.save_spec(store, mid, raw)
+    assert services.load_model(store, mid).fingerprint == model.fingerprint
+    assert "broken" in (model.directory / "history" / "0001.yaml").read_text()
+    assert history.versions(model.directory) == []  # there is nothing to compare it with
+
+
 def test_old_versions_make_room(mine: tuple[Store, str], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(history, "KEPT", 3)
     store, mid = mine

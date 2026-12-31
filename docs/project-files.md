@@ -21,12 +21,12 @@ continued or made longer. What was running when the file was made is marked as i
 
 Left out are the pictures of the report and changed solids that MotionProof makes again when they are asked
 for. Of a model that the command line registered somewhere on your disk only the files that belong to it are
-packed, not what lies beside them.
+packed, with the meshes and includes its dynamics model names, not what lies beside them.
 
 ## Files from somebody else
 
 A project file is checked before anything in it is used: every entry must lie inside the project, links are
-refused, the size is limited before it is unpacked (300 MB packed, 1 GB unpacked), and a dynamics model or a
+refused, the size is limited before it is unpacked (1 GB packed, 4 GB unpacked; a larger project is refused when it is saved), and a dynamics model or a
 parts list that refers to a file outside the project is refused, as are XML files that declare entities. When
 anything is wrong nothing is left behind. `tests/integration/test_project_archive.py` tries 18 such files, and
 compares a project before and after the way.

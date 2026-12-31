@@ -39,7 +39,7 @@ def keep(directory: Path, coming: MechanicalModelSpec) -> None:
     try:
         if _plain(yaml.safe_load(text)) == coming.model_dump(mode="json", by_alias=True):
             return  # saved without a change
-    except ValueError:
+    except (ValueError, yaml.YAMLError):
         pass  # not readable as a model any more: all the more reason to keep it
     n = old[-1][0] + 1 if old else 1
     folder = directory / "history"
@@ -80,8 +80,8 @@ def versions(directory: Path) -> list[dict[str, Any]]:
         head, _, text = path.read_text(encoding="utf-8").partition("\n")
         try:
             before = _plain(yaml.safe_load(text))
-        except ValueError:
-            break  # written by a version of MotionProof with another schema
+        except (ValueError, yaml.YAMLError):
+            break  # edited by hand, or written by a version of MotionProof with another schema
         found = spec_changes(before, after)
         out.append({"number": n, "at": head.removeprefix("# replaced ").strip(),
                     "changes": found[:50], "more": max(0, len(found) - 50),

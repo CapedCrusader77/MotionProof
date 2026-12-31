@@ -247,6 +247,15 @@ def test_a_gauge_with_an_error_by_formula(tmp_path: Path, spec) -> None:
     assert exact["pass_fraction"] == 1.0 and "wrongly_accepted" not in exact["gates"][0]
 
 
+def test_a_band_far_from_all_parts_holds_none(tmp_path: Path, spec) -> None:
+    exp = made_up(tmp_path, np.random.default_rng(1).random((50, 2)), ["x", "y"],
+                  np.ones(50, dtype=bool), spec)
+    # the last one leaves weights whose sum is not zero but whose squares are
+    for low, error in ((3.0, 0.0), (3.0, 0.02), (2.0, 0.055)):
+        out = behind_gates(exp, [Gate(tolerance="x", low=low, uncertainty=error)])
+        assert out["scenarios"] == 0 and out["pass_fraction"] is None and out["interval"] is None
+
+
 def test_matched_classes_by_geometry(tmp_path: Path, spec) -> None:
     """Shaft and bore uniform over the same zone, good when they differ by at most a third of it.
     At random 1 - (2/3)^2 = 5/9 are. In three classes, like with like, all are. Mated the wrong way

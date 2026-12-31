@@ -248,6 +248,8 @@ def behind_gates(exp: Experiment, gates: list[Gate], matches: list[Match] | None
     design = np.array([exp.manifest["design"]["values"][r["index"]] for r in rows])
     passed = np.array([bool(r["passed"]) for r in rows])
     w = _weights(gates, matches, spec, exp.names, design)
+    if len(w) and w.max() < 1e-12:
+        w[:] = 0.0  # a band so far from all parts that only the tail of the gauge error meets it
     total = float(w.sum())
     # the number of scenarios that carry the answer; without a gauge error those inside the bands
     effective = total**2 / float((w**2).sum()) if total > 0 else 0.0

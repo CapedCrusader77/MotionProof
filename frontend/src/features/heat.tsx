@@ -37,7 +37,7 @@ export function HeatPanel({ modelId, task, drives, active }: { modelId: string; 
           <label className="check wide"><input type="checkbox" checked={use.hold} onChange={(e) => set({ hold: e.target.checked })} /><span>Holds the load in the pause</span></label>
           {h && <p className="small muted wide">{h.two_bodies ? "Winding and housing warm up separately." : "Winding and motor count as one body, so short peaks of the winding are missed. Give the data of the winding to see them."}</p>}
         </div>
-        {state.error ? <Alert kind="warn">{state.error}</Alert> : !h ? <Spinner label="Working out the temperature" /> : (
+        {state.error || last?.missing ? <Alert kind="warn">{state.error ?? last?.missing}.</Alert> : !h ? <Spinner label="Working out the temperature" /> : (
           <div className="col" style={{ gap: 12 }}>
             {h.within_limit === false && <Alert kind="warn">{h.pause_needed == null ? (use.hold ? "No pause is long enough: a single run, or holding the load, is too much." : "No pause is long enough: a single run is too much.")
               : <>A pause of {span(h.pause_needed)} after every run keeps it below {deg(h.limit!)}. <button className="btn small" onClick={() => set({ pause: Number(h.pause_needed!.toPrecision(3)) + (h.pause_needed! < 10 ? 0.1 : 1) })}>Try it</button></>}</Alert>}

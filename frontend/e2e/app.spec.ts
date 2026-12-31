@@ -488,6 +488,10 @@ test("links say what is open, and the keyboard finds its way", async ({ page }) 
   await other.goto(page.url());
   await expect(other.getByRole("heading", { level: 2, name: new RegExp(`^Assembly ${assembly}`) })).toBeVisible();
   await other.close();
+  // back closes the assembly again
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`experiment=${e.id}$`));
+  await expect(page.getByRole("heading", { level: 2, name: /^Assembly S/ })).toHaveCount(0);
   // another study in between: back returns to the one before
   await page.keyboard.press("]");
   await expect(page).toHaveURL(new RegExp(`#/sensitivity\\?experiment=${e.id}$`));

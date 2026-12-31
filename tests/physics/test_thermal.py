@@ -198,3 +198,10 @@ def test_a_task_that_is_repeated_through_the_api_and_the_command_line(tmp_path: 
                                     str(tmp_path / "task.json"), "--hold", "--pause", "1"])
     assert said.exit_code == 1 and "passes 26 degC" in said.output, said.output
     assert "no pause is long enough" in said.output
+    # a motor that runs away has no temperature "after 8 h"
+    raw["drives"]["j"]["motor"] = motor(winding_resistance=500.0).model_dump(mode="json")
+    (tmp_path / "model.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    said = CliRunner().invoke(cli, ["model", "heat", str(tmp_path / "model.yaml"),
+                                    str(tmp_path / "task.json")])
+    assert said.exit_code == 1 and "hotter and hotter" in said.output.replace("\n", " ")
+    assert "after 8 h" not in said.output
