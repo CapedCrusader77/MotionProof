@@ -31,6 +31,7 @@ blocked); 2 usage or input error. `--home` selects the workspace.
 | `motionproof experiment analyse EXP METRIC` | Rank-correlation sensitivity |
 | `motionproof experiment compare EXP S1 S2` | Compare two scenarios |
 | `motionproof model heat MODEL TASK --pause S --hold --ambient C --hours H` | How warm the motors get when a task is repeated ([winding temperature](dynamic-simulation.md#winding-temperature-over-time)) |
+| `motionproof project list`, `project export ID [FILE]`, `project import FILE` | Projects, and a project as one file ([project files](project-files.md)) |
 | `motionproof model history MDL_ID [--restore N]` | The edits of a model and what each changed; go back to before one of them |
 | `motionproof experiment list` | All experiments of the workspace with their pass rates and notes |
 | `motionproof experiment describe ID --name N --note TEXT` | Rename an experiment or write a note on it; the stored manifest stays as it is |

@@ -419,7 +419,21 @@ test("an experiment is made longer, noted, predicts a batch and is deleted", asy
   const [a, b] = await Promise.all([e, longer].map(async (x) => (await get(`/experiments/${x.id}/results`)).results));
   expect(b.slice(0, n)).toEqual(a);
 
+  // the project as a file, opened again as another project
   await page.goto("/#/projects");
+  await page.getByRole("button", { name: "Change this project" }).click();
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem", { name: "Save as a file" }).click()]);
+  expect(file.suggestedFilename()).toMatch(/\.motionproof\.zip$/);
+  const projects = (await get("/projects")).length;
+  await page.getByLabel("Project file").setInputFiles(await file.path());
+  await expect(page.getByText(/is opened as a new project/)).toBeVisible({ timeout: 60_000 });
+  const copies = (await all()).filter((x) => x.name === e.name);
+  expect([(await get("/projects")).length - projects, copies.length]).toEqual([1, 2]);
+  const copy = copies.find((x) => x.id !== e.id)!;
+  expect((await get(`/experiments/${copy.id}/results`)).results).toEqual(a);
+  await page.request.delete(`/api/v1/projects/${copy.project_id}?confirm=${copy.project_id}`);
+  await page.evaluate((s) => localStorage.setItem("motionproof.ui", JSON.stringify({ ...s, user: "e2e@lab.org" })), { projectId: e.project_id, modelId: e.model_id, experimentId: e.id });
+  await page.goto(`/?back#/projects?experiment=${longer.id}`);
   await page.getByRole("button", { name: `Change ${longer.name}` }).click();
   await page.keyboard.press("Enter"); // the first entry has the keyboard
   await page.getByLabel("Name").fill("Lead error, longer");

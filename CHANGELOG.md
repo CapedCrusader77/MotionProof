@@ -26,6 +26,10 @@
   where it helps and checks them with fresh assemblies.
 * **Inspection gates know the error of the gauge** ([docs](docs/inspection-gates.md#a-gauge-with-an-error)):
   how many bad parts it lets through, how many good ones it refuses, and what is left of the gain.
+* **A project as one file** ([docs](docs/project-files.md)). Models, experiments, analyses and measurements in
+  one archive, to keep or to open in another workspace, where every experiment still replays to the last bit.
+  *Save as a file* and *Open a project file* on the Projects screen, `motionproof project export` and
+  `import`.
 * **What you could promise** ([docs](docs/batch-forecast.md#what-you-could-promise)). The value of every judged
   result that 90, 95, 99 or 99.9 % of all machines will keep, with 95 % confidence and without assuming a
   distribution. On the Robustness screen and as `motionproof experiment promise`.

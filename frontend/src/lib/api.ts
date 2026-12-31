@@ -76,6 +76,9 @@ export const api = {
   project: (id: string) => request<T.ProjectDetail>(`/projects/${id}`),
   createProject: (name: string, description = "") => request<T.Project>("/projects", json("POST", { name, description })),
   editProject: (id: string, body: { name?: string; description?: string }) => request<T.Project>(`/projects/${id}`, json("PATCH", body)),
+  /** The whole project as one file, and a new project of such a file. */
+  archiveUrl: (id: string) => `${BASE}/projects/${id}/archive`,
+  importProject: (file: File) => { const form = new FormData(); form.set("file", file); return request<T.Project>("/projects/import", { method: "POST", body: form }); },
   deleteProject: (id: string) => request<{ deleted: string }>(`/projects/${id}${qs({ confirm: id })}`, { method: "DELETE" }),
 
   models: (projectId?: string) => request<T.ModelRow[]>(`/models${qs({ project_id: projectId })}`),

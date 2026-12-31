@@ -27,14 +27,16 @@ from motionproof.persistence.store import NotFound, Store
 
 app = typer.Typer(help="MotionProof: tolerance-to-dynamics verification for mechanical "
                        "assemblies.", no_args_is_help=True, add_completion=False)
+project_app = typer.Typer(help="Projects of the workspace.", no_args_is_help=True)
 model_app = typer.Typer(help="Mechanical model files.", no_args_is_help=True)
 tolerance_app = typer.Typer(help="Tolerance specifications.", no_args_is_help=True)
 assembly_app = typer.Typer(help="Virtual as-manufactured assemblies.", no_args_is_help=True)
 experiment_app = typer.Typer(help="Virtual manufacturing experiments.", no_args_is_help=True)
 calibration_app = typer.Typer(help="Calibration against measurements.", no_args_is_help=True)
 reference_app = typer.Typer(help="Synthetic reference design.", no_args_is_help=True)
-for name, sub in (("model", model_app), ("tolerance", tolerance_app),
-                  ("assembly", assembly_app), ("experiment", experiment_app),
+for name, sub in (("project", project_app), ("model", model_app),
+                  ("tolerance", tolerance_app), ("assembly", assembly_app),
+                  ("experiment", experiment_app),
                   ("calibration", calibration_app), ("reference", reference_app)):
     app.add_typer(sub, name=name)
 
@@ -95,6 +97,45 @@ def main(version: Annotated[bool, typer.Option("--version", help="Show the versi
     if version:
         console.print(f"motionproof {motionproof.__version__}")
         raise typer.Exit
+
+
+@project_app.command("list")
+@guard
+def project_list(home: HomeOpt = None) -> None:
+    """The projects of the workspace."""
+    store = Store(home)
+    table = Table("id", "name", "models", "experiments", "description")
+    for p in store.projects():
+        table.add_row(p["id"], p["name"], str(len(store.models(p["id"]))),
+                      str(len(store.experiments(p["id"]))), p["description"] or "")
+    console.print(table)
+
+
+@project_app.command("export")
+@guard
+def project_export(project: str, output: Annotated[Path | None, typer.Argument(
+        help="file to write; by default named after the project")] = None,
+        home: HomeOpt = None) -> None:
+    """Pack a project with its models, experiments and analyses into one file."""
+    from motionproof.persistence import archive
+
+    store = Store(home)
+    target = output or Path(archive.file_name(store.project(project)))
+    if target.exists():
+        fail(f"{target} exists already")
+    said = archive.write(store, project, target)
+    console.print(f"{target}: {said['models']} models, {said['experiments']} experiments, "
+                  f"{said['bytes'] / 1e6:.1f} MB")
+
+
+@project_app.command("import")
+@guard
+def project_import(file: Path, home: HomeOpt = None) -> None:
+    """Read a project file as a new project."""
+    from motionproof.persistence import archive
+
+    row = archive.read(Store(home), file)
+    console.print(f"[bold]{row['id']}[/bold] {row['name']}")
 
 
 @app.command()

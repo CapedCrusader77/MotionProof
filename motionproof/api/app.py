@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.background import BackgroundTask
 
 import motionproof
 from motionproof import services
@@ -55,7 +56,7 @@ from motionproof.model import ModelError
 from motionproof.optimisation import allocation as alloc
 from motionproof.optimisation import procurement as proc
 from motionproof.optimisation import worst_case
-from motionproof.persistence import history
+from motionproof.persistence import archive, history
 from motionproof.persistence.store import NotFound, Store, default_home
 from motionproof.reporting import report as reporting
 from motionproof.sensitivity import analysis as sens
@@ -330,6 +331,35 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         refuse_if_busy(mine, "in this project")
         store.delete_project(project_id)
         return {"deleted": project_id}
+
+    @app.get(f"{API}/projects/{{project_id}}/archive")
+    def project_archive(project_id: str) -> FileResponse:
+        """The whole project as one file, to keep, to send or to open in another workspace."""
+        project = store.project(project_id)
+        with tempfile.NamedTemporaryFile(prefix="mp_archive_", suffix=".zip", delete=False) as tmp:
+            path = Path(tmp.name)
+        try:
+            archive.write(store, project_id, path)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
+        return FileResponse(path, media_type="application/zip",
+                            filename=archive.file_name(project),
+                            background=BackgroundTask(path.unlink, missing_ok=True))
+
+    @app.post(f"{API}/projects/import", status_code=201)
+    async def project_import(file: UploadFile = File(...)) -> dict[str, Any]:
+        """A project from a file that ``GET /projects/{id}/archive`` made, as a new one."""
+        with tempfile.TemporaryDirectory(prefix="mp_archive_") as tmp:
+            path, total = Path(tmp) / "project.zip", 0
+            with path.open("wb") as f:
+                while chunk := await file.read(1 << 20):
+                    total += len(chunk)
+                    if total > MAX_UPLOAD_BYTES:
+                        raise HTTPException(413, "the file exceeds the "
+                                                 f"{MAX_UPLOAD_BYTES >> 20} MB limit")
+                    f.write(chunk)
+            return await run_in_threadpool(archive.read, store, path)
 
     # ------------------------------------------------------------------ models
 
