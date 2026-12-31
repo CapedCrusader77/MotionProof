@@ -3,6 +3,16 @@ import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 import type { Async } from "../hooks/useAsync";
 import { Chooser } from "./Chooser";
 
+/** The scrolling part of a pane. The keyboard reaches it when it scrolls and nothing in it takes the focus. */
+function PaneScroll({ flush, children }: { flush?: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current!;
+    if (el.scrollHeight > el.clientHeight + 1 && !el.querySelector("button, input, select, textarea, a[href], [tabindex]")) el.tabIndex = 0; else el.removeAttribute("tabindex");
+  });
+  return <div ref={ref} className={`pane-scroll ${flush ? "flush" : ""}`}>{children}</div>;
+}
+
 /** One screen: settings on grey at the sides, the title and the results on white between them.
  *  On a narrow window they follow one another: title, settings, results, details. */
 export function Screen(props: { title: ReactNode; about?: ReactNode; actions?: ReactNode; bleed?: boolean; /** on a narrow window the main part comes before the settings */ viewFirst?: boolean; children: ReactNode;
@@ -10,7 +20,7 @@ export function Screen(props: { title: ReactNode; about?: ReactNode; actions?: R
   right?: ReactNode; rightWidth?: number; rightLabel?: string; rightFoot?: ReactNode; rightFlush?: boolean }) {
   const pane = (side: "left" | "right", body: ReactNode, width: number, label: string, foot: ReactNode, flush?: boolean) => (
     <section className={`pane pane-${side}`} style={{ width }} aria-label={label}>
-      <div className={`pane-scroll ${flush ? "flush" : ""}`}>{body}</div>
+      <PaneScroll flush={flush}>{body}</PaneScroll>
       {foot && <div className="pane-foot">{foot}</div>}
     </section>);
   return (
@@ -167,8 +177,8 @@ export function Modal(props: { title: string; onClose: () => void; children: Rea
   return (
     <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) props.onClose(); }}>
       <div ref={box} className={`panel modal ${props.wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-label={props.title} tabIndex={-1}>
-        <header className="panel-head"><h2>{props.title}</h2><span className="spacer" />
-          <button className="btn ghost small" onClick={props.onClose} aria-label="Close"><X /></button></header>
+        <div className="panel-head"><h2>{props.title}</h2><span className="spacer" />
+          <button className="btn ghost small" onClick={props.onClose} aria-label="Close"><X /></button></div>
         <div className="panel-body">{props.children}</div>
         {props.foot && <footer className="panel-foot row center" style={{ justifyContent: "flex-end" }}>{props.foot}</footer>}
       </div>

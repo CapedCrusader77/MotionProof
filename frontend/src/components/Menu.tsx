@@ -36,6 +36,6 @@ export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
   return (<span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
     <button ref={button} className="btn ghost small" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={!!at} onClick={toggle}><Ellipsis /></button>
     {at && createPortal(<div ref={box} className="pop menu" role="menu" aria-label={label} style={at} onKeyDown={key}>
-      {items.filter((x) => !x.hidden).map((x) => <button key={x.label} role="menuitem" className={x.danger ? "danger" : ""} onClick={() => { close(); x.act(); }}>{x.label}</button>)}</div>, document.body)}
+      {items.filter((x) => !x.hidden).map((x) => <button key={x.label} role="menuitem" className={x.danger ? "danger" : ""} onClick={() => { close(); x.act(); }}>{x.label}</button>)}</div>, document.querySelector("main") ?? document.body)}
   </span>);
 }

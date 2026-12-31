@@ -20,7 +20,8 @@ jobs:
       - name: Type check (strict)
         run: uv run mypy motionproof benchmarks/reference_calculations.py benchmarks/publish.py
       - name: Tests (unit, physics, integration, API and CLI contracts)
-        run: uv run pytest
+        # a file stays on one worker: some tests build on the ones before them
+        run: uv run pytest -n auto --dist loadfile
       - name: Benchmark references run without MotionProof
         run: uv run python -I benchmarks/reference_calculations.py benchmarks/data
 
