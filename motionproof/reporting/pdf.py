@@ -271,6 +271,32 @@ def _requirements(s: Sheets, rep: dict[str, Any], values: dict[str, list[float]]
         s.y += 43
 
 
+def _outlook(s: Sheets, o: dict[str, Any]) -> None:
+    """What could go on a data sheet, and what to expect of a small batch."""
+    b = o["batch"]
+    low, high = b["failures"]
+    some = f"{low}" if low == high else f"{low} to {high}"
+    s.heading(f"Of {b['size']} machines that are built, {some} will miss a requirement", keep=48)
+    more = (f"Build {b['to_build']:,} to have {b['good']} good ones. " if b["to_build"] else "")
+    s.paragraph(f"With 95{NB}% confidence, for machines that are independent of each other. {more}"
+                "The table gives the value that a share of all machines will keep, also with "
+                f"95{NB}% confidence and without assuming a distribution.", 8.5, GREY)
+
+    def cell(r: dict[str, Any], i: int) -> T:
+        v = r["values"][i]
+        if v is None:
+            few = o["assemblies"] < o["needed"][i]
+            return T(f"takes {o['needed'][i]:,} assemblies" if few else "nothing", colour=GREY)
+        kept = v <= r["limit"] if r["op"] == "<=" else v >= r["limit"]
+        return T(limit_text(r["metric"], r["op"], v), colour=INK if kept else RED)
+    s.table([Col("Could be promised", 54), Col("Required", 27, "right"),
+             *(Col(f"{100 * p:g}{NB}% of all", 31, "right") for p in o["shares"])],
+            [[T(sentence(plain_name(r["name"])), "" if plain_name(r["name"]) == metric_label(
+                r["metric"]) else metric_label(r["metric"])),
+              limit_text(r["metric"], r["op"], r["limit"]),
+              *(cell(r, i) for i in range(len(o["shares"])))] for r in o["promises"]], size=8.5)
+
+
 def _sensitivity(s: Sheets, sens: dict[str, Any]) -> None:
     rows = sens["rank_correlation"]["rows"][:12]
     if not rows:
@@ -607,6 +633,8 @@ def compose(rep: dict[str, Any], manifest: dict[str, Any], results: Iterable[dic
         s.y += 1.6
     s.y += 4
     _requirements(s, rep, values)
+    if rep.get("outlook"):
+        _outlook(s, rep["outlook"])
     if rep["sensitivity"]:
         _sensitivity(s, rep["sensitivity"])
     a = rep["analyses"]

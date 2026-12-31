@@ -26,6 +26,8 @@
   where it helps and checks them with fresh assemblies.
 * **Inspection gates know the error of the gauge** ([docs](docs/inspection-gates.md#a-gauge-with-an-error)):
   how many bad parts it lets through, how many good ones it refuses, and what is left of the gain.
+* **The report says what could be promised and what to expect of a batch**, with the value that 90, 95 and
+  99 % of all machines will keep.
 * **Closer tolerances, at once** ([docs](docs/closer-tolerances.md)). Drag the width of any zone and see how
   many assemblies would pass, from those already simulated, with what every zone would gain on its own. New
   screen *Closer tolerances* and `motionproof experiment tighter`.
