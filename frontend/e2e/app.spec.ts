@@ -383,6 +383,45 @@ test("every analysis of an experiment is launched from its screen", async ({ pag
   expect(errors).toEqual([]);
 });
 
+test("an experiment is made longer, noted, predicts a batch and is deleted", async ({ page }) => {
+  const errors = watchErrors(page);
+  const get = async (path: string) => (await page.request.get(`/api/v1${path}`)).json();
+  const all = async () => (await get("/experiments")) as { id: string; name: string; note: string; project_id: string; model_id: string; summary: { scenarios: { completed: number } } }[];
+  const e = (await all()).find((x) => x.name === "Lead error")!;
+  const n = e.summary.scenarios.completed;
+  await page.addInitScript((s) => { if (!localStorage.getItem("motionproof.ui")?.includes("experimentId")) localStorage.setItem("motionproof.ui", JSON.stringify({ ...s, user: "e2e@lab.org" })); }, { projectId: e.project_id, modelId: e.model_id, experimentId: e.id });
+
+  await page.goto("/#/robustness");
+  await page.getByLabel("Machines to build").fill("8");
+  await expect(page.getByText(/^\d+( to \d+)? of 8 will miss a requirement/)).toBeVisible();
+  await page.getByLabel("Good ones needed").fill("3");
+  await expect(page.getByText(/to have 3 good ones/)).toBeVisible();
+  await page.getByRole("button", { name: "Make it more certain" }).click();
+  await field(page, "Assemblies in all").fill(String(n + 5));
+  await page.getByRole("button", { name: "Simulate 5 more" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: `All ${n + 5} assemblies are simulated` })).toBeVisible({ timeout: 60_000 });
+  // the header follows the run to its end
+  await expect(page.getByRole("navigation", { name: "Main navigation" }).getByText(`${n + 5} assemblies`)).toBeVisible();
+  const longer = (await all()).find((x) => x.name === `Lead error, ${n + 5} assemblies`)!;
+  const [a, b] = await Promise.all([e, longer].map(async (x) => (await get(`/experiments/${x.id}/results`)).results));
+  expect(b.slice(0, n)).toEqual(a);
+
+  await page.goto("/#/projects");
+  await page.getByRole("button", { name: `Change ${longer.name}` }).click();
+  await page.keyboard.press("Enter"); // the first entry has the keyboard
+  await page.getByLabel("Name").fill("Lead error, longer");
+  await page.getByLabel("Note (optional)").fill("five more");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("row", { name: /Lead error, longer/ }).getByText("five more")).toBeVisible();
+  await page.getByRole("button", { name: "Change Lead error, longer" }).click();
+  await page.getByRole("menuitem", { name: "Delete experiment" }).click();
+  await page.getByRole("button", { name: "Delete permanently" }).click();
+  await expect(page.getByRole("row", { name: /Lead error, longer/ })).toHaveCount(0);
+  expect((await all()).map((x) => x.id)).not.toContain(longer.id);
+  expect((await all()).map((x) => x.id)).toContain(e.id);
+  expect(errors).toEqual([]);
+});
+
 const GANTRY = `<mujoco model="gantry"><compiler angle="radian"/><worldbody>
 <geom name="table" type="box" size="0.25 0.2 0.01" pos="0.15 0 -0.03" contype="0" conaffinity="0"/>
 <body name="bridge"><joint name="x" type="slide" axis="1 0 0" range="0 0.3" limited="true"/><geom type="box" size="0.04 0.15 0.02" mass="4" contype="0" conaffinity="0"/>

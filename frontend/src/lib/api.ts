@@ -75,10 +75,13 @@ export const api = {
   projects: () => request<T.Project[]>("/projects"),
   project: (id: string) => request<T.ProjectDetail>(`/projects/${id}`),
   createProject: (name: string, description = "") => request<T.Project>("/projects", json("POST", { name, description })),
+  editProject: (id: string, body: { name?: string; description?: string }) => request<T.Project>(`/projects/${id}`, json("PATCH", body)),
   deleteProject: (id: string) => request<{ deleted: string }>(`/projects/${id}${qs({ confirm: id })}`, { method: "DELETE" }),
 
   models: (projectId?: string) => request<T.ModelRow[]>(`/models${qs({ project_id: projectId })}`),
   model: (id: string) => request<T.ModelDetail>(`/models/${id}`),
+  describeModel: (id: string, body: { name?: string; note?: string }) => request<T.ModelRow>(`/models/${id}`, json("PATCH", body)),
+  deleteModel: (id: string) => request<{ deleted: string }>(`/models/${id}${qs({ confirm: id })}`, { method: "DELETE" }),
   createReference: (projectId: string) => request<T.ModelRow>("/models/reference", json("POST", { project_id: projectId })),
   /** ``files`` with their paths inside the chosen folder; ``main`` is the path of the model file. */
   importModel: (projectId: string, files: { path: string; file: File }[], main: string, meshUnits: string) => {
@@ -147,6 +150,12 @@ export const api = {
   experiment: (id: string) => request<T.ExperimentDetail>(`/experiments/${id}`),
   createExperiment: (modelId: string, config: T.ExperimentConfig) =>
     request<T.ExperimentRow>("/experiments", json("POST", { model_id: modelId, config })),
+  describeExperiment: (id: string, body: { name?: string; note?: string }) => request<T.ExperimentRow>(`/experiments/${id}`, json("PATCH", body)),
+  deleteExperiment: (id: string) => request<{ deleted: string }>(`/experiments/${id}${qs({ confirm: id })}`, { method: "DELETE" }),
+  /** The same experiment with more assemblies: a new one that starts with the results there are. */
+  extendExperiment: (id: string, samples: number) => request<T.ExperimentRow>(`/experiments/${id}/extend`, json("POST", { samples })),
+  /** What the simulated assemblies say about a batch that is to be built. */
+  batch: (id: string, size: number, good?: number) => request<T.BatchForecast>(`/experiments/${id}/batch${qs({ size, good })}`),
   runExperiment: (id: string) => request<T.Job>(`/experiments/${id}/run`, { method: "POST" }),
   progress: (id: string) => request<T.Progress>(`/experiments/${id}/progress`),
   cancelExperiment: (id: string) => request<T.Job>(`/experiments/${id}/cancel`, { method: "POST" }),

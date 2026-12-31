@@ -48,6 +48,7 @@ from motionproof.experiments.runner import (
     ExperimentError,
     default_workers,
     evaluate_scenario,
+    longer_name,
     versions,
 )
 from motionproof.model import ModelError
@@ -60,7 +61,7 @@ from motionproof.sensitivity import analysis as sens
 from motionproof.sensitivity import mechanisms
 from motionproof.simulation.engine import SimulationError
 from motionproof.simulation.tasks import Task
-from motionproof.statistics import population, versus
+from motionproof.statistics import batch, population, versus
 from motionproof.statistics.robustness import histogram, summarise
 from motionproof.tolerances import table as tolerance_tables
 from motionproof.tolerances.sampling import SamplingError, SamplingMethod, VariableSpace
@@ -76,6 +77,22 @@ class _Body(BaseModel):
 class ProjectIn(_Body):
     name: str = Field(min_length=1, max_length=120)
     description: str = ""
+
+
+class ProjectEdit(_Body):
+    name: str | None = Field(None, min_length=1, max_length=120)
+    description: str | None = Field(None, max_length=4000)
+
+
+class Description(_Body):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    note: str | None = Field(None, max_length=4000)
+
+
+class ExtendIn(_Body):
+    samples: int = Field(ge=2, le=100_000, description="assemblies of the longer experiment, those "
+                                                       "already simulated included")
+    name: str | None = Field(None, min_length=1, max_length=200)
 
 
 class ModelRef(_Body):
@@ -224,7 +241,16 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         app.add_exception_handler(exc_type, handler)
 
     def experiment(eid: str) -> Experiment:
-        return Experiment.open(store.experiment(eid)["directory"])
+        row = store.experiment(eid)
+        exp = Experiment.open(row["directory"])
+        exp.manifest["name"] = row["name"]  # it may have been renamed; the file stays as it was
+        return exp
+
+    def refuse_if_busy(ids: set[str], what: str) -> None:
+        busy = [j for j in jobs.active() if j["subject"] in ids]
+        if busy:
+            raise HTTPException(409, f"a job ({busy[0]['kind'].replace('_', ' ')}) is still "
+                                     f"running {what}; stop it or wait for it first")
 
     def measurement_path(project_id: str, name: str) -> Path:
         root = store.home / "projects" / project_id / "measurements"
@@ -278,6 +304,11 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         return store.project(project_id) | {
             "models": store.models(project_id), "experiments": store.experiments(project_id)}
 
+    @app.patch(f"{API}/projects/{{project_id}}")
+    def project_edit(project_id: str, body: ProjectEdit) -> dict[str, Any]:
+        store.describe("projects", project_id, name=body.name, description=body.description)
+        return store.project(project_id)
+
     @app.delete(f"{API}/projects/{{project_id}}")
     def project_delete(project_id: str, confirm: str = Query(...)) -> dict[str, Any]:
         if confirm != project_id:
@@ -285,10 +316,7 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         mine = {project_id} | {row["id"] for rows in (
             store.models(project_id), store.experiments(project_id),
             store.artifacts(project_id=project_id)) for row in rows}
-        busy = [j for j in jobs.active() if j["subject"] in mine]
-        if busy:
-            raise HTTPException(409, f"a job ({busy[0]['kind'].replace('_', ' ')}) is still "
-                                     "running in this project; stop it or wait for it first")
+        refuse_if_busy(mine, "in this project")
         store.delete_project(project_id)
         return {"deleted": project_id}
 
@@ -360,6 +388,24 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     @app.get(f"{API}/models/{{model_id}}")
     def model_get(model_id: str) -> dict[str, Any]:
         return services.model_detail(store, model_id)
+
+    @app.patch(f"{API}/models/{{model_id}}")
+    def model_describe(model_id: str, body: Description) -> dict[str, Any]:
+        store.describe("models", model_id, name=body.name, note=body.note)
+        return store.model(model_id)
+
+    @app.delete(f"{API}/models/{{model_id}}")
+    def model_delete(model_id: str, confirm: str = Query(...)) -> dict[str, Any]:
+        """A model with all experiments and analyses that were made from it."""
+        if confirm != model_id:
+            raise HTTPException(400, "confirm must equal the model id")
+        row = store.model(model_id)
+        gone = {e["id"] for e in store.experiments(row["project_id"])
+                if e["model_id"] == model_id}
+        refuse_if_busy({model_id} | gone | {a["id"] for a in store.artifacts(model_id=model_id)},
+                       "on this model")
+        store.delete_model(model_id)
+        return {"deleted": model_id, "experiments": sorted(gone)}
 
     @app.put(f"{API}/models/{{model_id}}/spec")
     def model_put_spec(model_id: str, spec: dict[str, Any]) -> dict[str, Any]:
@@ -636,6 +682,40 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             "analyses": [p.stem for p in exp.directory.glob("*.json")
                          if p.stem not in ("manifest",)],
         }
+
+    @app.patch(f"{API}/experiments/{{experiment_id}}")
+    def experiment_describe(experiment_id: str, body: Description) -> dict[str, Any]:
+        store.describe("experiments", experiment_id, name=body.name, note=body.note)
+        return store.experiment(experiment_id)
+
+    @app.delete(f"{API}/experiments/{{experiment_id}}")
+    def experiment_delete(experiment_id: str, confirm: str = Query(...)) -> dict[str, Any]:
+        if confirm != experiment_id:
+            raise HTTPException(400, "confirm must equal the experiment id")
+        store.experiment(experiment_id)
+        refuse_if_busy({experiment_id}, "on this experiment")
+        store.delete_experiment(experiment_id)
+        return {"deleted": experiment_id}
+
+    @app.post(f"{API}/experiments/{{experiment_id}}/extend", status_code=201)
+    def experiment_extend(experiment_id: str, body: ExtendIn) -> dict[str, Any]:
+        """The same experiment with more assemblies: a new one that starts with these results."""
+        refuse_if_busy({experiment_id}, "on this experiment")
+        row = store.experiment(experiment_id)
+        exp = experiment(experiment_id)
+        name = body.name or longer_name(row["name"], exp.total, body.samples)
+        eid, directory = store.new_experiment_dir(row["project_id"])
+        exp.extend(body.samples, directory, eid, name)
+        return store.register_experiment(eid, row["project_id"], row["model_id"], name, directory)
+
+    @app.get(f"{API}/experiments/{{experiment_id}}/batch")
+    def experiment_batch(experiment_id: str,
+                         size: int = Query(20, ge=1, le=batch.MAX_BATCH),
+                         good: int | None = Query(None, ge=1, le=batch.MAX_BATCH)
+                         ) -> dict[str, Any]:
+        """What the simulated assemblies say about a batch of machines that is to be built."""
+        exp = experiment(experiment_id)
+        return batch.of_experiment(exp.manifest, exp.results(), size, good)
 
     @app.get(f"{API}/experiments/{{experiment_id}}/progress")
     def experiment_progress(experiment_id: str) -> dict[str, Any]:

@@ -11,6 +11,14 @@ export function wilson(k: number, n: number, z = Z95): [number, number] {
   return [k === 0 ? 0 : Math.max(0, c - h), k === n ? 1 : Math.min(1, c + h)];
 }
 
+/** The fewest independent draws whose interval is `within` to both sides, at this share. */
+export function assembliesFor(p: number, within: number): number {
+  const half = (n: number) => { const [a, b] = wilson(Math.round(p * n), n); return (b - a) / 2; };
+  let lo = 0, hi = 1_000_000;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (half(mid) <= within) hi = mid; else lo = mid; }
+  return hi;
+}
+
 /** Quantile by linear interpolation, as numpy does it. The values must be sorted. */
 export function quantile(sorted: number[], q: number): number {
   if (!sorted.length) return NaN;

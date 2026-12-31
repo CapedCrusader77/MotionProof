@@ -11,7 +11,7 @@ import math
 import os
 import tempfile
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 
 import typer
 import yaml
@@ -44,7 +44,7 @@ HomeOpt = Annotated[Path | None, typer.Option("--home", help="Workspace director
                                               "(default: ./workspace or $MOTIONPROOF_HOME).")]
 
 
-def fail(message: str, code: int = 2) -> None:
+def fail(message: str, code: int = 2) -> NoReturn:
     err.print(f"[red]error:[/red] {message}")
     raise typer.Exit(code)
 
@@ -927,6 +927,118 @@ def _print_summary(summary: dict[str, Any]) -> None:
     console.print(table)
     for cat, n in summary["failure_categories"].items():
         console.print(f"failure category {cat}: {n} scenarios")
+
+
+@experiment_app.command("list")
+@guard
+def experiment_list(home: HomeOpt = None) -> None:
+    """The experiments of the workspace, newest first."""
+    store = Store(home)
+    projects = {p["id"]: p["name"] for p in store.projects()}
+    table = Table("id", "name", "project", "assemblies", "pass", "status", "note")
+    for e in store.experiments():
+        s = e["summary"]
+        share = s["all_constraints"]["pass_fraction"] if s else None
+        table.add_row(e["id"], e["name"], projects.get(e["project_id"], ""),
+                      str(s["scenarios"]["completed"]) if s else "-",
+                      "-" if share is None else f"{100 * share:.1f}%", e["status"], e["note"])
+    console.print(table)
+
+
+@experiment_app.command("describe")
+@guard
+def experiment_describe(experiment: str,
+                        name: Annotated[str | None, typer.Option(help="a new name")] = None,
+                        note: Annotated[str | None, typer.Option(
+                            help="what this experiment was for, or what it showed")] = None,
+                        home: HomeOpt = None) -> None:
+    """Rename an experiment or write a note on it. The stored manifest is not touched."""
+    store = Store(home)
+    if name is None and note is None:
+        fail("give --name or --note")
+    store.describe("experiments", experiment, name=name, note=note)
+    row = store.experiment(experiment)
+    console.print(f"[bold]{row['id']}[/bold] {row['name']}" + (f"\n{row['note']}" if row["note"]
+                                                             else ""))
+
+
+@experiment_app.command("delete")
+@guard
+def experiment_delete(experiment: str, yes: Annotated[bool, typer.Option(
+        "--yes", help="do not ask")] = False, home: HomeOpt = None) -> None:
+    """Delete an experiment with its results and analyses. This cannot be undone."""
+    store = Store(home)
+    row = store.experiment(experiment)
+    if not yes and not typer.confirm(f"Delete {experiment}, {row['name']!r}, with all its results?"
+                                     ):
+        raise typer.Exit(1)
+    store.delete_experiment(experiment)
+    console.print(f"deleted {experiment}")
+
+
+@experiment_app.command("extend")
+@guard
+def experiment_extend(experiment: str, samples: Annotated[int | None, typer.Argument(
+        help="assemblies of the longer experiment, those already simulated included")] = None,
+        within: Annotated[float | None, typer.Option(
+            help="instead of SAMPLES: as many as the pass rate needs to be known to within this "
+                 "many points to both sides")] = None,
+        name: Annotated[str | None, typer.Option(help="name of the new experiment")] = None,
+        workers: Annotated[int | None, typer.Option(min=1, help="worker processes")] = None,
+        home: HomeOpt = None) -> None:
+    """More assemblies for an experiment, as a new one that keeps those already simulated."""
+    from motionproof.experiments.runner import longer_name
+    from motionproof.statistics.batch import assemblies_for
+
+    if (samples is None) == (within is None):
+        fail("give either SAMPLES or --within")
+    store = Store(home)
+    row = store.experiment(experiment)
+    exp = _experiment(home, experiment)
+    if within is not None:
+        valid = [r for r in exp.results() if r["valid"]]
+        need = assemblies_for(sum(r["passed"] for r in valid), len(valid), within / 100)
+        if need is None:
+            fail("that would take more than a million assemblies")
+        if need <= len(valid):
+            console.print(f"{experiment} already is that precise: {len(valid)} assemblies, "
+                          f"{need} would do")
+            return
+        # those that cannot be simulated do not count
+        samples = math.ceil(need * len(exp.results()) / len(valid))
+    assert samples is not None
+    eid, directory = store.new_experiment_dir(row["project_id"])
+    title = name or longer_name(row["name"], exp.total, samples)
+    longer = exp.extend(samples, directory, eid, title)
+    store.register_experiment(eid, row["project_id"], row["model_id"], title, directory)
+    kept = len(longer.results())
+    console.print(f"experiment [bold]{eid}[/bold]: {longer.total} scenarios, {kept} taken over "
+                  f"from {experiment}, {longer.total - kept} to run")
+    _run_and_record(store, eid, longer, workers)
+
+
+@experiment_app.command("batch")
+@guard
+def experiment_batch(experiment: str, size: Annotated[int, typer.Argument(
+        help="machines that are to be built")] = 20,
+        good: Annotated[int | None, typer.Option(
+            help="also say how many to build for this many good ones")] = None,
+        home: HomeOpt = None) -> None:
+    """How many machines of a batch will miss a requirement, as far as the simulation knows."""
+    from motionproof.statistics.batch import of_experiment
+
+    exp = _experiment(home, experiment)
+    r = of_experiment(exp.manifest, exp.results(), size, good)
+    lo, hi = r["failures"]
+    console.print(f"of {size} machines {lo} to {hi} will miss a requirement "
+                  f"({r['confidence']:.0%}; {r['expected_failures']:.1f} expected)")
+    console.print(f"all {size} are good with a probability of {100 * r['all_good']:.1f}%")
+    if good is not None:
+        console.print(f"for {good} good ones build " + (
+            f"{r['to_build']} ({r['confidence']:.0%} sure)" if r["to_build"] else
+            "more than 10000"))
+    console.print(f"from {r['passed']} of {r['of']} simulated assemblies that pass; "
+                  f"{r['method']}")
 
 
 @experiment_app.command("inspect")

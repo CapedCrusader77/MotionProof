@@ -532,3 +532,29 @@ export function Band(props: { values: number[]; ok: boolean[]; min: number; max:
         </svg>); }}</Plot>
   );
 }
+
+// ---------------------------------------------------------------- how likely each count is
+
+/** The probability of every count, with the interval that holds 95 % of it in full colour. */
+export function Chances(props: { counts: number[]; step: number; share: number[]; interval: [number, number]; label: string; height?: number }) {
+  const H = props.height ?? 190;
+  const [hover, setHover] = useState<number | null>(null);
+  const { counts, step, share, interval: [low, high] } = props;
+  const top = Math.max(...share, 1e-9) * 100, place = useRef(0);
+  const span = (c: number) => (step === 1 ? `${c}` : `${c} to ${c + step - 1}`);
+  return (
+    <Plot name={`Chance of ${props.label}`} height={H} table={() => ({ columns: [props.label, "chance (%)"], rows: counts.map((c, i) => [span(c), 100 * share[i]]) })}
+      tip={hover === null || counts[hover] === undefined ? null : { x: place.current, y: 20, body: <><b>{fmt(100 * share[hover], 2)} %</b><br />{span(counts[hover])} {props.label}</> }}>{(w) => {
+      const base = H - M.bottom, y = linear(0, top * 1.06, base, M.top, 3), L = leftFor(y), R = w - M.right;
+      const x = linear(counts[0] - 0.5, counts[counts.length - 1] + step - 0.5, L, R, Math.max(2, Math.floor(w / 80)));
+      const whole = Object.assign((v: number) => x(v), x, { ticks: x.ticks.filter((t) => Number.isInteger(t)), text: (v: number) => String(v) }) as Scale;
+      const bw = Math.max(1, x(step) - x(0) - 2);
+      return (
+        <svg data-figure height={H} role="img" aria-label={`Chance of each number of ${props.label}: ${low} to ${high} with 95 % confidence`}>
+          <Axes x={whole} y={y} w={w} h={H} left={L} xLabel={props.label} yLabel="chance, %" />
+          {counts.map((c, i) => <rect key={c} x={x(c - 0.5) + 1} width={bw} y={y(100 * share[i])} height={Math.max(0, base - y(100 * share[i]))} fill={c + step - 1 >= low && c <= high ? "var(--data)" : "var(--data-weak)"} opacity={hover === null || hover === i ? 1 : 0.6} />)}
+          <rect data-live className="hit" x={L} y={M.top} width={Math.max(0, R - L)} height={base - M.top} onPointerLeave={() => setHover(null)}
+            onPointerMove={(e) => { const q = e.clientX - e.currentTarget.ownerSVGElement!.getBoundingClientRect().left; place.current = q; const i = Math.floor((x.inv(q) + 0.5 - counts[0]) / step); setHover(i >= 0 && i < counts.length ? i : null); }} />
+        </svg>); }}</Plot>
+  );
+}

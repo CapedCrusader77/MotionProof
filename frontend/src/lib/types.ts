@@ -10,7 +10,7 @@ export interface ProjectDetail extends Omit<Project, "models" | "experiments"> {
   models: ModelRow[]; experiments: ExperimentRow[];
 }
 export interface ModelRow {
-  id: string; project_id: string; name: string; kind: string; synthetic: number; created: string;
+  id: string; project_id: string; name: string; kind: string; synthetic: number; created: string; note: string;
 }
 export interface Component {
   id: string; name: string; body: string; group: string; mesh: string | null;
@@ -225,8 +225,12 @@ export interface Summary {
   conditions: string[];
 }
 export interface ExperimentRow {
-  id: string; project_id: string; model_id: string; name: string; status: string; created: string;
+  id: string; project_id: string; model_id: string; name: string; status: string; created: string; note: string;
   summary: { scenarios: Summary["scenarios"]; all_constraints: Proportion; failure_categories: Dict } | null;
+}
+export interface BatchForecast {
+  size: number; of: number; passed: number; expected_failures: number; failures: [number, number]; all_good: number;
+  distribution: { failures: number[]; step: number; probability: number[] }; good?: number; to_build?: number | null;
 }
 export interface ExperimentDetail extends ExperimentRow {
   manifest: {

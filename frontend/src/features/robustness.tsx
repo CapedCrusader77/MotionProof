@@ -9,6 +9,8 @@ import { quantile, wilson } from "../lib/stats";
 import type { Constraint, PopulationColumns, Replay, Summary } from "../lib/types";
 import { Alert, Badge, Empty, Load, NeedSelection, Panel, Screen, Spinner, cap, fmt, metricFmt, metricLabel, metricUnit, pct, signed } from "../components/ui";
 import { Population, Rate, ZoneMark } from "../components/charts";
+import { Batch } from "./batch";
+import { Extend } from "../components/Manage";
 import { MotionReplay } from "../components/MotionReplay";
 
 const whole = (n: number) => n.toLocaleString("en-GB");
@@ -47,6 +49,8 @@ function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: Popul
   const [more, setMore] = useState(40);
   const [sort, setSort] = useState<{ key: string; down: boolean } | null>(null);
   const detail = useRef<HTMLDivElement>(null);
+  const [longer, setLonger] = useState(false);
+  const row = useExperiment().data;
   const head = headline(s, pop);
   const c = cons.find((x) => x.name === shown);
   const [k, u] = metricUnit(c?.metric ?? "");
@@ -62,10 +66,11 @@ function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: Popul
     return [...keep].sort((x, y) => (sort.down ? v(y) - v(x) : v(x) - v(y)));
   }, [pop, filter, sort]);
   const categories = Object.entries(s.failure_categories).sort((x, y) => y[1] - x[1]);
+  const canGrow = pop.independent && s.scenarios.completed === s.scenarios.total && s.method.replicates === 1 && !!s.all_constraints.interval;
   const metrics = [...new Map(cons.map((x) => [x.metric, x])).values()];
 
   return (
-    <Screen title={head.title} about={<>{head.about}{synthetic && " The design is a synthetic reference with assumed tolerances: it shows the method, not a piece of hardware."}</>}
+    <Screen title={head.title} about={<>{head.about}{canGrow && <> <button className="linkish" onClick={() => setLonger(true)}>Make it more certain</button>.</>}{synthetic && " The design is a synthetic reference with assumed tolerances: it shows the method, not a piece of hardware."}</>}
       actions={<><button className="btn" onClick={() => go("sensitivity")}>What drives it</button>{s.scenarios.failed > 0 && <button className="btn" onClick={() => go("gates")}>What would help</button>}<button className="btn" onClick={() => go("reports")}>Report</button></>}>
       <Panel title="Requirements" flush>
         <div className="table-wrap"><table className="grid"><thead><tr><th>Requirement</th><th>Limit</th><th className="num">Meet it</th><th className="wide-only" style={{ width: "26%", minWidth: 130 }}>with 95 % interval, 0 to 100 %</th><th className="num">Median</th><th className="num">Worst</th></tr></thead><tbody>
@@ -80,6 +85,7 @@ function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: Popul
       </Panel>
       {c && items.length > 0 && <Explorer key={c.name} c={c} items={items} unit={u} k={k} moved={moved} onMove={setMoved} picked={picked} onPick={pick} independent={pop.independent} />}
       <div ref={detail}>{picked && <Assembly experimentId={id} scenario={picked} constraints={cons} onClose={() => setPicked(null)} />}</div>
+      {pop.independent && cons.length > 0 && nValid > 0 && <Batch id={id} />}
       <Panel title="Assemblies" flush actions={
         <div className="seg" role="group" aria-label="Which assemblies are listed">{[["failed", `Fail ${whole(s.scenarios.failed)}`], ...(categories.length > 1 ? categories.map(([x, n]) => [x, `${words(x)} ${whole(n)}`]) : []), ["passed", `Pass ${whole(s.scenarios.passed)}`], ...(s.scenarios.invalid ? [["invalid", `Not simulated ${whole(s.scenarios.invalid)}`]] : []), ["all", "All"]].map(([key, text]) =>
           <button key={key} className={filter === key ? "on" : ""} aria-pressed={filter === key} onClick={() => { setFilter(key); setMore(40); }}>{text}</button>)}</div>}>
@@ -93,6 +99,7 @@ function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: Popul
           </tbody></table></div>
           {rows.length > more && <p className="small muted" style={{ padding: "10px 8px" }}>{more} of {whole(rows.length)} shown. <button className="linkish" onClick={() => setMore(more + 200)}>Show more</button></p>}</>)}
       </Panel>
+      {longer && row && <Extend exp={row} onClose={() => setLonger(false)} />}
     </Screen>
   );
 }

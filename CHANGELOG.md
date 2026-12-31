@@ -18,6 +18,14 @@
   were inspected and only a narrower band accepted, from the assemblies that are already simulated, with
   the share of parts that are sorted out. It finds the gate that helps most and checks it with fresh
   assemblies. New screen and `motionproof experiment gates`.
+* **A batch that is going to be built** ([docs](docs/batch-forecast.md)). How many of twenty machines will
+  miss a requirement, and how many to build to have twenty good ones. On the Robustness screen and as
+  `motionproof experiment batch`.
+* **More assemblies for a finished experiment** ([docs](docs/batch-forecast.md#more-assemblies-for-an-experiment)).
+  Say how precisely the pass rate has to be known; only the assemblies that are missing are simulated.
+  `motionproof experiment extend`.
+* **Experiments and models can be renamed, given a note and deleted**, projects renamed and described. So
+  far only whole projects could be deleted. `motionproof experiment list`, `describe` and `delete`.
 * **Before and after** ([docs](docs/comparing-experiments.md)). One experiment against another: which
   passes more, how sure that is, and what was changed between them. With the same seed every assembly is
   compared with itself. New screen and `motionproof experiment versus`.

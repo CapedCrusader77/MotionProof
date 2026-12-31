@@ -81,6 +81,13 @@ export default function App() {
   useEffect(() => { setMap(false); }, [s.route]);
   const health = useAsync(() => api.health(), []);
   const project = useAsync(s.projectId ? () => api.project(s.projectId as string) : null, [s.projectId, s.route]);
+  // the figures in the header follow a run until it ends
+  const running = project.data?.experiments.some((e) => e.status === "running" || e.status === "queued");
+  useEffect(() => {
+    if (!running) return;
+    const t = window.setInterval(project.reload, 2500);
+    return () => window.clearInterval(t);
+  }, [running, project.reload]);
   // screens that load the model report its figures; without such a screen they are fetched here
   const known = s.facts?.id === s.modelId ? s.facts : null;
   useEffect(() => {

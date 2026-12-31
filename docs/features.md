@@ -13,6 +13,8 @@
 | **Experiments** | immutable manifests, checkpoint and resume, bit-exact replay of any scenario |
 | **Analysis** | Wilson and Clopper-Pearson intervals, Spearman/regression/Sobol sensitivity with a flag for errors that hurt in both directions, worst-case search, root cause by counterfactual rerun |
 | **Error budget** | what the error is made of: backlash, windup, friction, axis, transmission or zero point, each taken out in turn, for one machine or a whole experiment ([details](error-budget.md)) |
+| **Batch forecast** | how many of the machines you are going to build will miss a requirement, and how many to build for a number of good ones ([details](batch-forecast.md)) |
+| **Growing an experiment** | says how many assemblies a wanted precision takes and simulates only those that are missing |
 | **Before and after** | one experiment against another: the change of every pass rate with its interval, the assemblies that changed sides, and a list of what differs between the two ([details](comparing-experiments.md)) |
 | **Playback** | a stored assembly moves in 3D next to the nominal machine, its deviation drawn larger, in step with the charts of the run |
 | **Inspection gates** | what the pass rate becomes when a dimension is inspected and only a narrower band accepted; finds the gate that helps most and checks it with fresh assemblies ([details](inspection-gates.md)) |
