@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from motionproof import advanced, services
 from motionproof.api.jobs import JobManager
 from motionproof.cad.importers import safe_name
-from motionproof.persistence.store import Store
+from motionproof.persistence.store import NotFound, Store
 
 API = "/api/v1"
 MAX_SCAN_BYTES = 500 * 1024 * 1024
@@ -240,18 +240,24 @@ def register(app: FastAPI, store: Store, jobs: JobManager) -> None:
 
     @app.get(f"{API}/benchmarks")
     def benchmark_list() -> dict[str, Any]:
-        from motionproof.benchmarks.suite import BENCHMARKS
+        from motionproof.benchmarks.suite import BENCHMARKS, TITLES
 
-        latest = store.artifacts("benchmark")
-        last = None
-        if latest:
+        runs = store.artifacts("benchmark")
+        # the newest result of every problem: one that was run alone does not hide the others
+        last: dict[str, Any] = {}
+        for r in runs:
             try:
-                last = store.load_json(latest[0]["id"], "benchmarks")
-            except Exception:
-                last = None
-        return {"benchmarks": [{"id": k, "name": n, "title": fn.__doc__ or n}
-                               for k, (n, fn) in BENCHMARKS.items()],
-                "latest": last, "latest_id": latest[0]["id"] if latest else None}
+                found = store.load_json(r["id"], "benchmarks")
+            except (NotFound, ValueError):
+                continue  # still running, or stopped before it wrote anything
+            for one in found:
+                last.setdefault(one["id"], one)
+            if len(last) == len(BENCHMARKS):
+                break
+        return {"benchmarks": [{"id": k, "name": n, "title": TITLES[k]}
+                               for k, (n, _) in BENCHMARKS.items()],
+                "latest": [last[k] for k in BENCHMARKS if k in last] or None,
+                "latest_id": runs[0]["id"] if runs else None}
 
     @app.post(f"{API}/benchmarks/run", status_code=202)
     def benchmark_run(body: BenchmarkIn) -> dict[str, Any]:

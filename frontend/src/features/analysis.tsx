@@ -6,6 +6,7 @@ import { useExperiment, useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import type { Allocation, Analysis, Comparison, Minimised, Oat, PopulationBudget, SimResult, Sobol, WorstCase } from "../lib/types";
 import { nameOf, plainName, unitText, words } from "../lib/names";
+import { Coming } from "../components/Sketch";
 import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Screen, Spinner, Stat, Tabs, cap, fmt, metricFmt, metricLabel, metricUnit, pct, signed } from "../components/ui";
 import { HBars, Lines, Points, Rate, ZoneMark } from "../components/charts";
 import { MotionReplay } from "../components/MotionReplay";
@@ -87,7 +88,7 @@ function Mechanisms({ experimentId }: { experimentId: string }) {
       actions={<><label className="row center muted" style={{ gap: 8 }}>Assemblies<div style={{ width: 84 }}><Num ariaLabel="Assemblies to simulate again" value={samples} min={10} max={5000} step={10} onChange={setSamples} /></div></label>
         <button className="btn primary" disabled={a.busy || !(samples >= 10)} onClick={() => void a.start({ samples })}>{r ? "Run again" : "Run"}</button></>}>
       <JobLine job={a.job} onCancel={a.cancel} />
-      {!r ? !a.busy && <Empty title="Not run yet">Simulates the same assemblies again, each time with one mechanism taken out, and compares every assembly with itself. That tells whether to look for a better gear pair, a stiffer gearbox or another bearing.</Empty> : (<>
+      {!r ? !a.busy && <Coming title="Not run yet" kind="rates" sees="how many would pass without each mechanism">Simulates the same assemblies again, each time with one mechanism taken out, and compares every assembly with itself. That tells whether to look for a better gear pair, a stiffer gearbox or another bearing.</Coming> : (<>
         <div className="table-wrap"><table className="grid"><thead><tr><th>Without</th><th className="num">Pass</th><th className="wide-only" style={{ width: "26%", minWidth: 130 }}>with 95 % interval, as it is dashed</th><th className="num">Now pass</th><th className="num">Now fail</th><th>What helps</th></tr></thead><tbody>
           {rows.map((m) => <tr key={m.key}><td><b style={{ fontWeight: 600 }}>{m.title}</b></td><td className="num">{pct(m.pass_fraction)}</td><td className="mid wide-only"><Rate value={m.pass_fraction} interval={m.interval} target={r.pass_fraction ?? undefined} tone={sure(m) ? (m.fixed > m.broken ? "ok" : "fails") : "open"} /></td>
             <td className="num" title={`Exact sign test: p = ${fmt(m.p_value, 2)}`}>{m.fixed}</td><td className={`num ${m.broken ? "neg" : ""}`}>{m.broken}</td><td className="muted">{m.fixed > m.broken ? cap(m.cure) : ""}</td></tr>)}</tbody></table></div>
@@ -158,7 +159,7 @@ export function SensitivityScreen() {
       {tab === "mechanism" && <Mechanisms experimentId={experimentId} />}
       {tab === "oat" && <Panel title="Each dimension alone, from its lower to its upper limit" actions={<button className="btn primary" disabled={oat.busy || !metric} onClick={() => oat.start({ metric })}>{oat.result ? "Run again" : "Run"} for {metricLabel(metric)}</button>}>
         <JobLine job={oat.job} onCancel={oat.cancel} />
-        {!oat.result ? !oat.busy && <Empty title="Not run yet">Two new simulations for every dimension and one for the nominal machine. It shows what each does on its own; what they do together, it cannot show.</Empty> : (() => { const [f, unit] = metricUnit(oat.result.metric); return (<>
+        {!oat.result ? !oat.busy && <Coming title="Not run yet" kind="bars" sees="how far each dimension alone moves the result across its zone">Two new simulations for every dimension and one for the nominal machine. It shows what each does on its own; what they do together, it cannot show.</Coming> : (() => { const [f, unit] = metricUnit(oat.result.metric); return (<>
           {oat.result.metric !== metric && <Alert kind="info">This run is about the {metricLabel(oat.result.metric)}.</Alert>}
           <HBars rows={oat.result.rows.slice(0, 16).map((r) => ({ name: r.parameter, title: nameOf(r.parameter), value: r.swing * f }))} label={`Change of the ${metricLabel(oat.result.metric)}${unit ? `, ${unit}` : ""}`} />
           <p className="note">The nominal machine: {metricFmt(oat.result.metric, oat.result.rows[0]?.response_nominal)}.</p></>); })()}
@@ -167,7 +168,7 @@ export function SensitivityScreen() {
         <button className="btn primary" disabled={sobol.busy || !metric || bad} onClick={() => sobol.start({ metric, base_samples: baseSamples })}>{sobol.result ? "Run again" : "Run"}</button></>}>
         <JobLine job={sobol.job} onCancel={sobol.cancel} />
         {bad && <Alert kind="warn">The number of base samples must be a power of two, 8 or more.</Alert>}
-        {!sobol.result ? !sobol.busy && <Empty title="Not run yet">Splits the variance of the result among the dimensions, together with what they only do in combination. It takes base samples × (dimensions + 2) new simulations and needs dimensions that vary independently.</Empty> : (<>
+        {!sobol.result ? !sobol.busy && <Coming title="Not run yet" kind="bars" sees="the share of the variance that belongs to each dimension">Splits the variance of the result among the dimensions, together with what they only do in combination. It takes base samples × (dimensions + 2) new simulations and needs dimensions that vary independently.</Coming> : (<>
           {sobol.result.metric !== metric && <Alert kind="info">This run is about the {metricLabel(sobol.result.metric)}.</Alert>}
           <div className="grid2"><HBars rows={sobol.result.indices.slice(0, 14).map((r) => ({ name: r.parameter, title: nameOf(r.parameter), value: r.total_order, lo: r.total_order_interval[0], hi: r.total_order_interval[1] }))} label="Total order index, 95 % interval" />
             <div className="table-wrap"><table className="grid"><thead><tr><th>Dimension</th><th className="num">Alone</th><th className="num">95 % interval</th><th className="num">With others</th></tr></thead><tbody>
@@ -215,7 +216,7 @@ export function WorstCaseScreen() {
           <Field label="Seed"><Num value={seed} step={1} onChange={setSeed} /></Field>
         </div></Panel>}
       leftFoot={<RunFoot a={wc} text="Search" disabled={!metric || !(budget >= 10)} onRun={() => wc.start({ metric, direction, algorithm, budget, seed })} />}>
-      {!r ? !wc.busy && <Empty title="No search yet">Choose what is to be as bad as possible and start the search.</Empty> : (<>
+      {!r ? !wc.busy && <Coming title="No search yet" kind="search" sees="the search climbing to the worst assembly the tolerances allow">Choose on the left what is to be as bad as possible. Random draws hardly ever meet the worst combination; a search goes there.</Coming> : (<>
         <div className="grid4">
           <Stat label="Nominal machine" value={metricFmt(r.metric, r.nominal_value)} />
           <Stat label="Worst found" value={metricFmt(r.metric, r.confirmed_value)} tone={r.is_failure ? "neg" : undefined} sub={r.nominal_value ? `${fmt(r.confirmed_value / r.nominal_value, 3)} times the nominal` : undefined} />
@@ -289,7 +290,7 @@ export function OptimisationScreen() {
           <Picks items={scalable} value={chosen} onChange={setChosen} name="Tolerances that may change" extra={(t) => chosen.includes(t) && <div style={{ width: 74 }}><Num value={costs[t] ?? NaN} min={0} onChange={(c) => setCosts({ ...costs, [t]: c })} ariaLabel={`Cost coefficient for ${t}`} /></div>} />
           <p className="note">{chosen.length === 0 ? "Choose the ones you could buy tighter or looser." : priced ? "Cost is the sum of your numbers, each divided by how much wider the tolerance gets. An estimate, not a quotation." : "Beside a chosen tolerance you can say what it costs. Without a number all count the same, and the cost is only a comparison."}</p></Panel></>}
       leftFoot={<RunFoot a={al} text="Compare candidates" disabled={chosen.length === 0 || !metric || !(target > 0 && target <= 100)} onRun={start} />}>
-      {!r ? !al.busy && <Empty title={al.result ? "The run was stopped" : "Nothing compared yet"}>Choose the tolerances that may change on the left.</Empty> : (<>
+      {!r ? !al.busy && <Coming title={al.result ? "The run was stopped" : "Nothing compared yet"} kind="cost" sees="cost against pass rate for every combination, and the cheapest that is good enough">Choose on the left the tolerances that may become closer or wider.</Coming> : (<>
         <Panel title="What more precision buys">
           <Points points={r.candidates.map((c) => ({ x: c.cost, y: 100 * c.pass_fraction, ok: c.pass_fraction >= r.target_pass_fraction, label: c.id, mark: c.pareto }))} picked={sel?.id} yLimit={100 * r.target_pass_fraction} failBelow
             xLabel={cap(r.cost_label.split(" (")[0]) as string} yLabel="Assemblies that pass, %" height={300} onPick={setPick} describe={(p) => <><b>{fmt(p.y, 3)} %</b> pass<br />cost {fmt(p.x)}<br />{candidate(p.label ?? "")}</>} />
@@ -342,7 +343,7 @@ export function ComparisonScreen() {
             <div style={{ marginTop: 12 }}><Picks items={scalable} value={v.tolerances} onChange={(t) => upd({ tolerances: t })} name="Tolerances to scale" /></div></Panel>); })}
         <Panel><button className="btn" onClick={() => setVariants([...variants, { name: `variant_${variants.length + 1}`, scale: 0.5, tolerances: [] }])}>Add variant</button></Panel></>}
       leftFoot={<RunFoot a={cmp} text="Compare" disabled={!ok || !(samples >= 10)} onRun={start}><div className="row center"><span className="grow small">Assemblies each</span><div style={{ width: 90 }}><Num value={samples} min={10} max={5000} step={1} onChange={setSamples} ariaLabel="Assemblies each" /></div></div></RunFoot>}>
-      {!r ? !cmp.busy && <Empty title="Nothing compared yet">Choose the tolerances of a variant on the left and compare it with today's.</Empty> : (<>
+      {!r ? !cmp.busy && <Coming title="Nothing compared yet" kind="rates" sees="the pass rate of every variant with its interval, from the same random parts">Choose on the left which tolerances a variant changes, and by how much. It is compared with today's.</Coming> : (<>
         <Panel title="Assemblies that pass"><div className="table-wrap"><table className="grid"><thead><tr><th>Requirement</th>{Object.keys(r.variants).map((n) => <th key={n} colSpan={2}>{title(n)}</th>)}</tr></thead><tbody>
           <tr><td><b style={{ fontWeight: 600 }}>All requirements met</b></td>{Object.entries(r.variants).map(([n, v]) => [<td key={n} className="num" style={{ width: 70 }}><b>{pct(v.pass_fraction)}</b></td>, <td key={`${n}r`} className="mid" style={{ minWidth: 120 }}><Rate value={v.pass_fraction} interval={v.pass_interval} /></td>])}</tr>
           {cons.map((c) => <tr key={c.name}><td>{nameOf(c.name)}</td>{Object.entries(r.variants).map(([n, v]) => [<td key={n} className="num">{pct(v.constraint_pass_fraction[c.name])}</td>, <td key={`${n}r`} className="mid"><Rate value={v.constraint_pass_fraction[c.name]} /></td>])}</tr>)}

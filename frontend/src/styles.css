@@ -619,3 +619,22 @@ table.grid tr.same td { border-top: none; } table.grid tr:has(+ tr.same) td { bo
 /* a batch that is to be built: what is asked on the left, how likely it is on the right */
 .batch { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); gap: 20px 44px; align-items: start; }
 @media (max-width: 860px) { .batch { grid-template-columns: minmax(0, 1fr); } }
+
+/* what the keyboard does */
+.keymap { margin: 6px 0 0; }
+.keymap > div { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 14px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.keymap dt { color: var(--muted); white-space: nowrap; } .keymap dd { margin: 0; }
+.keymap kbd { display: inline-block; min-width: 24px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-2); color: var(--text); font: inherit; font-size: 13px; line-height: 21px; text-align: center; }
+
+/* a result that is still to come, sketched */
+.coming { display: flex; flex-direction: column; gap: 14px; }
+.sketch { margin: 0; max-width: 520px; padding: 14px 16px 12px; border: 1px dashed var(--border-strong); border-radius: 4px; }
+.sketch svg { display: block; width: 100%; height: auto; }
+.sketch figcaption { margin-top: 8px; font-size: 13.5px; color: var(--muted); }
+.sk-axis { fill: none; stroke: var(--border-strong); stroke-width: 1; }
+.sk-word { fill: var(--border); }
+.sk-line { fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; } .sk-line.dash { stroke-dasharray: 5 5; }
+.sk-limit { fill: none; stroke: var(--fail-weak); stroke-width: 2; } .sk-hatch { stroke: var(--fail-weak); stroke-width: 1.4; }
+.sk-soft { fill: var(--border); } .sk-good { fill: var(--data-weak); } .sk-poor { fill: var(--fail-weak); } .sk-band { fill: var(--border); opacity: 0.7; }
+.sk-dot { fill: var(--data-weak); } .sk-dot.bad { fill: var(--fail-weak); } .sk-dot.strong { fill: var(--data); }
+.sk-whisker { stroke: var(--border-strong); stroke-width: 1.2; } .sk-ring { fill: none; stroke: var(--muted); stroke-width: 1.4; }

@@ -452,6 +452,40 @@ test("two dimensions are sorted into classes and mated", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("links say what is open, and the keyboard finds its way", async ({ page }) => {
+  const errors = watchErrors(page);
+  const e = ((await (await page.request.get("/api/v1/experiments")).json()) as { id: string; name: string }[]).find((x) => x.name === "Lead error")!;
+  // nothing remembered: the address alone has to do
+  await page.goto(`/#/robustness?experiment=${e.id}`);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("of 30 assemblies meet every requirement");
+  await page.locator("tr.click").filter({ hasText: /S\d{6}/ }).first().click();
+  await expect(page).toHaveURL(new RegExp(`experiment=${e.id}&assembly=S\\d{6}$`));
+  const assembly = page.url().slice(-7);
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await expect(other.getByRole("heading", { level: 2, name: new RegExp(`^Assembly ${assembly}`) })).toBeVisible();
+  await other.close();
+  // another study in between: back returns to the one before
+  await page.keyboard.press("]");
+  await expect(page).toHaveURL(new RegExp(`#/sensitivity\\?experiment=${e.id}$`));
+  await page.getByRole("button", { name: /Lead error/ }).first().click();
+  await page.locator(".study-row").filter({ hasNotText: "Lead error" }).first().click();
+  await expect(page).not.toHaveURL(new RegExp(`experiment=${e.id}`));
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`#/sensitivity\\?experiment=${e.id}$`));
+  await expect(page.locator(".study-button")).toContainText("Lead error");
+  await page.keyboard.press("2");
+  await expect(page).toHaveURL(/#\/workbench\?experiment=/);
+  await page.keyboard.press("?");
+  await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // a link into another workspace
+  await page.goto("/?far#/robustness?experiment=EXP_999");
+  await expect(page.getByText(/EXP_999, which is not in this workspace/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 const GANTRY = `<mujoco model="gantry"><compiler angle="radian"/><worldbody>
 <geom name="table" type="box" size="0.25 0.2 0.01" pos="0.15 0 -0.03" contype="0" conaffinity="0"/>
 <body name="bridge"><joint name="x" type="slide" axis="1 0 0" range="0 0.3" limited="true"/><geom type="box" size="0.04 0.15 0.02" mass="4" contype="0" conaffinity="0"/>

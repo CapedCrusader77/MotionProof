@@ -38,12 +38,14 @@ function headline(s: Summary, pop: PopulationColumns): { title: string; about: s
 }
 
 function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: PopulationColumns; synthetic: boolean }) {
-  const { go, setScenario } = useApp();
+  const { go, scenarioId, setScenario } = useApp();
   const cons = pop.constraints;
   // open on the requirement that fails most often
   const worst = useMemo(() => [...cons].sort((x, y) => (s.constraints[y.name]?.failed ?? 0) - (s.constraints[x.name]?.failed ?? 0))[0]?.name ?? "", [cons, s]);
   const [shown, setShown] = useState(worst);
   const [picked, setPicked] = useState<string | null>(null);
+  // an address may name one assembly, and so may the screen that was open before
+  useEffect(() => { if (scenarioId && pop.ids.includes(scenarioId)) setPicked(scenarioId); }, [scenarioId, pop]);
   const [moved, setMoved] = useState<number | null>(null);
   const [filter, setFilter] = useState("failed");
   const [more, setMore] = useState(40);
@@ -84,7 +86,7 @@ function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: Popul
         </tbody></table></div>
       </Panel>
       {c && items.length > 0 && <Explorer key={c.name} c={c} items={items} unit={u} k={k} moved={moved} onMove={setMoved} picked={picked} onPick={pick} independent={pop.independent} />}
-      <div ref={detail}>{picked && <Assembly experimentId={id} scenario={picked} constraints={cons} onClose={() => setPicked(null)} />}</div>
+      <div ref={detail}>{picked && <Assembly experimentId={id} scenario={picked} constraints={cons} onClose={() => { setPicked(null); setScenario(null); }} />}</div>
       {pop.independent && cons.length > 0 && nValid > 0 && <Batch id={id} />}
       <Panel title="Assemblies" flush actions={
         <div className="seg" role="group" aria-label="Which assemblies are listed">{[["failed", `Fail ${whole(s.scenarios.failed)}`], ...(categories.length > 1 ? categories.map(([x, n]) => [x, `${words(x)} ${whole(n)}`]) : []), ["passed", `Pass ${whole(s.scenarios.passed)}`], ...(s.scenarios.invalid ? [["invalid", `Not simulated ${whole(s.scenarios.invalid)}`]] : []), ["all", "All"]].map(([key, text]) =>

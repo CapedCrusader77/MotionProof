@@ -6,6 +6,7 @@ import { useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import type { Series } from "../lib/types";
 import { words } from "../lib/names";
+import { Coming } from "../components/Sketch";
 import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Screen, cap, fmt } from "../components/ui";
 import { Lines } from "../components/charts";
 import { TaskEditor } from "../components/TaskEditor";
@@ -108,7 +109,7 @@ export function CalibrationScreen() {
               <td className="mid" style={{ width: 84 }}><select value={m?.unit ?? s.units[0]} disabled={!m} aria-label={`${s.label} unit`} onChange={(e) => m && setMapping({ ...mapping, [key]: { ...m, unit: e.target.value } })}>{s.units.map((x) => <option key={x}>{x}</option>)}</select></td></tr>); })}
           </tbody></table></Panel>}
         <Panel title="The move that was recorded">{task && driven.length > 0 ? <><TaskEditor task={task} joints={joints} onChange={setTask} />
-          {joints.length > 1 && <Field label="Joint the signals were recorded on"><select value={joint?.name ?? ""} onChange={(e) => setRecorded(e.target.value)}>{joints.map((j) => <option key={j.name}>{j.name}</option>)}</select></Field>}</> : <Empty title="No driven joint">Set up the mechanical model first.</Empty>}
+          {joints.length > 1 && <Field label="Joint the signals were recorded on"><select value={joint?.name ?? ""} onChange={(e) => setRecorded(e.target.value)}>{joints.map((j) => <option key={j.name}>{j.name}</option>)}</select></Field>}</> : model.loading ? <Spinner /> : <Empty title="No driven joint">Set up the mechanical model first.</Empty>}
           <p className="note">It must be the same move, with the same timing.</p></Panel>
         <Panel title="What to find">
           <table className="grid"><thead><tr><th>Parameter</th><th className="num">At least</th><th className="num">At most</th><th><span className="sr-only">Details</span></th><th><span className="sr-only">Details</span></th></tr></thead><tbody>
@@ -121,7 +122,7 @@ export function CalibrationScreen() {
             onClick={() => { const free = Object.keys(PARAMS).find((k) => !params.some((p) => p.name === k)); if (free) setParams([...params, { name: free, lower: PARAMS[free][0], upper: PARAMS[free][1] }]); }}>Add parameter</button>
           {holdFile === calFile && calFile && <Alert kind="bad">The two recordings must be different files.</Alert>}</Panel></>}
       leftFoot={<RunFoot a={{ job, busy: isActive(job) }} text="Calibrate" disabled={!ready} onRun={() => void run()} />}>
-      {!r ? !isActive(job) && <Empty title="Nothing fitted yet">Import a recording, say what its columns are, and choose what to find.</Empty> : (<>
+      {!r ? !isActive(job) && <Coming title="Nothing fitted yet" kind="recording" sees="the recording and the fitted model on top of each other, and how sure every value is">Import a recording, say what its columns are, and choose what to find. A second recording tells how good the fit is.</Coming> : (<>
         <Panel title="What was found">
           <div className="table-wrap"><table className="grid" style={{ maxWidth: 860 }}><thead><tr><th>Parameter</th><th className="num">Value</th><th className="num">Standard error</th><th className="num">Searched between</th></tr></thead><tbody>
             {r.parameters.map((p) => { const unit = PARAMS[p.name]?.[2] ?? ""; return <tr key={p.name}><td>{words(p.name)} of {p.joint} {p.at_bound && <Badge kind="warn">at the edge of the range</Badge>}</td><td className="num"><b>{fmt(p.estimate, 4)}</b> {unit}</td><td className="num">{p.std_error == null ? "cannot be told" : `${fmt(p.std_error, 2)} ${unit}`}</td><td className="num muted">{fmt(p.lower)} and {fmt(p.upper)}</td></tr>; })}

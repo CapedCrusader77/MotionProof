@@ -205,3 +205,10 @@ def test_benchmark_listing_and_single_run(client: TestClient) -> None:
     res = client.get(f"{API}/artifacts/{j['result']}/benchmarks").json()
     assert res[0]["id"] == "B" and res[0]["status"] == "PASS"
     assert math.isfinite(res[0]["seconds"])
+    # one that is run alone does not hide the result of another
+    wait(client, client.post(f"{API}/benchmarks/run", json={"ids": ["C"]}).json())
+    after = client.get(f"{API}/benchmarks").json()
+    assert [r["id"] for r in after["latest"]] == ["B", "C"]
+    # the list and the results call a problem the same, by its title
+    names = {b["id"]: b["title"] for b in after["benchmarks"]}
+    assert all(names[r["id"]] == r["title"] != r["id"] for r in after["latest"])

@@ -6,6 +6,7 @@ import { useArtifactJob } from "../hooks/useArtifactJob";
 import { useExperiment, useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import { nameOf, plainName, unitText, words } from "../lib/names";
+import { Coming } from "../components/Sketch";
 import { Alert, Badge, Empty, Field, Load, MetricNum, NeedSelection, Num, Panel, Screen, Stat, cap, fmt, metricFmt, metricLabel, metricUnit, pct, signed } from "../components/ui";
 import { HBars, Lines, Points } from "../components/charts";
 import { EarlierRuns } from "../components/EarlierRuns";
@@ -70,7 +71,7 @@ export function AdaptiveScreen() {
       {job.busy && <Panel title="Running"><div className="grid4">
         <Stat label="True simulations" value={`${live?.done ?? 0} of ${live?.total ?? cfg.budget}`} /><Stat label="Simulated failures" value={live?.simulated_failures ?? "–"} />
         <Stat label="Predicted share that fails" value={live?.predicted_failure_fraction == null ? "–" : pct(live.predicted_failure_fraction)} /><Stat label="Still undecided" value={live?.uncertain_population_points ?? "–"} sub="predicted assemblies near the limit" /></div></Panel>}
-      {!r ? !job.busy && <Empty title="No run yet">Give a limit on the left and start.</Empty> : (<>
+      {!r ? !job.busy && <Coming title="No run yet" kind="boundary" sees="every simulation as a mark, crowded where passing turns into failing">Give a limit on the left and start. A pass rate of 99 % and more takes far fewer simulations this way than by drawing at random.</Coming> : (<>
         <div className="grid4">
           <Stat label="True simulations" value={r.simulations.total} sub={`${r.simulations.initial} spread out, ${r.simulations.adaptive} chosen`} />
           <Stat label="Simulated failures" value={r.simulations.failures_simulated} tone={r.simulations.failures_simulated ? "neg" : undefined} sub="each confirmed by a simulation" />
@@ -158,7 +159,7 @@ export function WorkspaceScreen() {
           <p className="note">{size} poses{source === "virtual" && ` of ${samples} assemblies`}.</p></Panel>
         <EarlierRuns kind="workspace" modelId={modelId} current={job.artifactId} title="Earlier maps" onPick={(id) => { job.load(id); setCell(null); }} /></>}
       leftFoot={<RunFoot a={{ job: job.job, busy: job.busy }} text="Compute" disabled={size === 0 || size > MAP_POSES || !joints.length} onRun={run} />}>
-      {!r ? !job.busy && <Empty title="No map yet">Say which poses to try and compute.</Empty> : (<>
+      {!r ? !job.busy && <Coming title="No map yet" kind="map" sees="a field for every pose, coloured by the error that 95 % of the assemblies stay below">Say on the left which poses to try. The map is quasi-static and quick; its worst poses are simulated in full afterwards.</Coming> : (<>
         <Panel title="Where the tool goes" actions={<div className="seg" role="group" aria-label="What the colour shows">{MAPS.map(([k, t]) => <button key={k} className={metricKey === k ? "on" : ""} aria-pressed={metricKey === k} onClick={() => setMetricKey(k)}>{t}</button>)}</div>}>
           <Points height={420} equal r={8} name="Workspace map" xLabel="x of the tool, m" yLabel="z of the tool, m" tone={length ? "fail" : "data"}
             points={cells.map((c, i) => ({ x: c.position[0], y: c.position[2], label: String(i), shade: c.reachable ? ((c[metricKey] ?? 0) - lo) / (hi - lo || 1) : 0, ring: !!c.near_singular }))}
@@ -239,7 +240,7 @@ export function DegradationScreen() {
           <Field label={`≤ limit${metricUnit(cons.metric)[1] ? ` (${metricUnit(cons.metric)[1]})` : ""}`}><MetricNum metric={cons.metric} value={cons.limit} onChange={(v) => setCons({ ...cons, limit: v })} /></Field></div></Panel>
         <EarlierRuns kind="degradation" modelId={modelId} current={job.artifactId} onPick={job.load} title="Earlier projections" /></>}
       leftFoot={<RunFoot a={{ job: job.job, busy: job.busy }} text="Project" disabled={!ok} onRun={run} />}>
-      {!r ? !job.busy && <Empty title="No projection yet">Add what changes with every cycle and give a limit.</Empty> : (<>
+      {!r ? !job.busy && <Coming title="No projection yet" kind="wear" sees="the error over the cycles with its spread, and where it crosses the limit">Say on the left what changes with every cycle, and give a limit. MotionProof knows no wear rates; they are yours.</Coming> : (<>
         <Panel title={`${label(c0.metric)} over the cycles`}>
           <Lines data={series.map((s) => ({ n: s.cycles, value: s.metrics[c0.metric] * ck, lo: s.band ? s.band[c0.metric][0] * ck : NaN, hi: s.band ? s.band[c0.metric][1] * ck : NaN }))} x="n" xLabel="Cycles" yLabel={`${label(c0.metric)}${cu ? `, ${cu}` : ""}`}
             series={[{ key: "value", name: "projection" }]} band={banded ? ["lo", "hi"] : undefined} limit={{ value: c0.limit * ck }} dots height={320} />
@@ -284,7 +285,7 @@ export function FidelityScreen() {
       {r ? <Panel title={`L1 versus L2 on ${r.variants} variants`}>
         <div className="table-wrap"><table className="grid"><thead><tr><th>Result</th><th className="num">Difference on average</th><th className="num">In 95 % at most</th><th className="num">At most</th><th className="num">In 95 %, of the value</th></tr></thead><tbody>
           {rows.map(([k, v]) => <tr key={k}><td>{label(k)}</td><td className="num">{metricFmt(k, v.mean_difference)}</td><td className="num">{metricFmt(k, v.p95_abs_difference)}</td><td className="num">{metricFmt(k, v.max_abs_difference)}</td><td className="num">{pct(v.p95_abs_relative)}</td></tr>)}</tbody></table></div>
-        {r.note && <p className="note">{cap(r.note)}</p>}</Panel> : !job.busy && <Empty title="No comparison yet">Choose a pose and compare.</Empty>}
+        {r.note && <p className="note">{cap(r.note)}</p>}</Panel> : !job.busy && <Coming title="No comparison yet" kind="curves" sees="both models over the same assemblies, and how far they are apart">Choose a pose on the left. If the quick model agrees with the full one, a map or a search can use it.</Coming>}
       <Panel title="The four levels"><div className="table-wrap"><table className="grid"><tbody>
         {LEVELS.map(([l, n, about, there]) => <tr key={l} className={there ? "" : "faint"}><td style={{ width: 80 }}>{l}</td><td style={{ width: 170 }}><b style={{ fontWeight: 600 }}>{n}</b></td><td>{about}</td></tr>)}</tbody></table></div></Panel>
     </Screen>

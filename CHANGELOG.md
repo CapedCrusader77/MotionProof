@@ -29,6 +29,14 @@
 * **More assemblies for a finished experiment** ([docs](docs/batch-forecast.md#more-assemblies-for-an-experiment)).
   Say how precisely the pass rate has to be known; only the assemblies that are missing are simulated.
   `motionproof experiment extend`.
+* **Links say what is open.** The address names the experiment and the assembly, so it can be kept, sent to
+  a colleague who uses the same workspace, or opened in a second tab, and *back* returns to the experiment
+  that was open before. *Copy link* in the study menu.
+* **Keys for the way around**: `1` to `7` for the stages, `[` and `]` for the screens of a stage, `?` for the
+  list.
+* **Screens without a result show a sketch of what they will answer**, instead of an empty page.
+* **Fixed: running one reference problem hid the results of the others**, and the list showed ids
+  (`two_link`) instead of titles.
 * **Experiments and models can be renamed, given a note and deleted**, projects renamed and described. So
   far only whole projects could be deleted. `motionproof experiment list`, `describe` and `delete`.
 * **Before and after** ([docs](docs/comparing-experiments.md)). One experiment against another: which

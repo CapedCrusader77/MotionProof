@@ -36,6 +36,8 @@ interface AppState {
   login: (email: string) => void;
   logout: () => void;
   go: (route: Route) => void;
+  /** the same without a new address */
+  show: (route: Route) => void;
   setProject: (id: string | null) => void;
   setModel: (id: string | null) => void;
   setExperiment: (id: string | null) => void;
@@ -72,10 +74,12 @@ const ROUTES: Route[] = ["projects", "import", "workbench", "features", "virtual
   "comparison", "calibration", "reports", "settings", "asbuilt", "process", "hardware", "adaptive",
   "workspace", "degradation", "fidelity", "investigate", "challenge", "trust", "benchmarks", "external", "parts",
   "gates", "budget", "versus"];
-const fromHash = (): Route => {
-  const h = window.location.hash.replace("#/", "") as Route;
+/** The screen an address names; what follows a question mark says what is open there (lib/links). */
+export const routeOf = (hash: string): Route => {
+  const h = hash.replace("#/", "").split("?")[0] as Route;
   return ROUTES.includes(h) ? h : "projects";
 };
+const fromHash = (): Route => routeOf(window.location.hash);
 
 let toastId = 1;
 const saved = load();
@@ -99,9 +103,10 @@ export const useApp = create<AppState>((set, get) => ({
   login: (user) => { set({ user }); save(get()); },
   logout: () => { set({ user: null }); save(get()); },
   go: (route) => {
-    window.location.hash = `#/${route}`;
-    set({ route, last: visited(get().last, route) }); save(get());
+    if (route !== routeOf(window.location.hash)) window.location.hash = `#/${route}`;
+    get().show(route);
   },
+  show: (route) => { set({ route, last: visited(get().last, route) }); save(get()); },
   setProject: (projectId) => {
     if (projectId !== get().projectId) set({ projectId, modelId: null, experimentId: null });
     save(get());

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { api } from "../lib/api";
+import { copyLink } from "../lib/links";
 import { useApp } from "../stores/app";
 import type { ProjectDetail } from "../lib/types";
 import { Badge, Spinner, pct } from "./ui";
@@ -42,7 +43,8 @@ export function StudySwitcher({ project }: { project: ProjectDetail | null }) {
             </div>))}
           <div className="pop-foot"><button className="btn small" onClick={() => { setOpen(false); go("projects"); }}>Manage projects</button>
             {projectId && <button className="btn small" onClick={() => { setOpen(false); go("import"); }}>Import a model</button>}
-            {modelId && <button className="btn small" onClick={() => { setOpen(false); go("builder"); }}>New experiment</button>}</div>
+            {modelId && <button className="btn small" onClick={() => { setOpen(false); go("builder"); }}>New experiment</button>}
+            <span className="spacer" /><button className="btn ghost small" onClick={() => { setOpen(false); void copyLink(); }}>Copy link</button></div>
         </div>)}
     </div>
   );

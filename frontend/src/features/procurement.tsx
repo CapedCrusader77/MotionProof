@@ -6,7 +6,8 @@ import { useExperiment, useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import type { Procurement, ProcurementRow } from "../lib/types";
 import { nameOf, plainName, words } from "../lib/names";
-import { Alert, Badge, Empty, Field, Num, Panel, Screen, Stat, cap, fmt, metricFmt, metricLabel, pct } from "../components/ui";
+import { Coming } from "../components/Sketch";
+import { Alert, Badge, Field, Num, Panel, Screen, Stat, cap, fmt, metricFmt, metricLabel, pct } from "../components/ui";
 import { HBars, Points, Rate } from "../components/charts";
 import { NoExperiment, RunFoot, useAnalysis } from "./analysis";
 
@@ -202,7 +203,7 @@ export function ProcurementScreen() {
           {!touched && lostBatches.length > 0 && <Alert kind="info">The last run used measurements for {lostBatches.join(", ")}. Attach the files again to run it the same way.</Alert>}</Panel>
         <Panel title="Effort"><div className="form"><Field label="Assemblies each"><Num value={samples} min={10} max={5000} step={10} onChange={setSamples} ariaLabel="Scenarios per option" /></Field><Field label="Seed"><Num value={seed} min={0} step={1} onChange={setSeed} /></Field></div></Panel></>}
       leftFoot={<RunFoot a={run} text="Run parts choice" disabled={!!problem} onRun={start}><span className="small muted">{problem ?? `${combos} ${combos === 1 ? "combination" : "combinations"} of ${samples} assemblies`}</span></RunFoot>}>
-      {!done ? !run.busy && <Empty title={r ? "The run was stopped" : "Nothing compared yet"}>{exampleFits ? "The elbow example fills in a catalogue of bearings and gearboxes with made-up costs." : "List the parts you could buy on the left."}</Empty> : (<>
+      {!done ? !run.busy && <Coming title={r ? "The run was stopped" : "Nothing compared yet"} kind="cost" sees="the cost of every combination against its pass rate, and the cheapest that surely meets the target">{exampleFits ? "The elbow example fills in a catalogue of bearings and gearboxes with made-up costs." : "List the parts you could buy on the left, each with what it delivers and what it costs."}</Coming> : (<>
         <Panel title="Every combination">
           <div className="table-wrap"><table className="grid"><thead><tr>{Object.keys(rows[0]?.parts ?? {}).map((k) => <th key={k}>{cap(k)}</th>)}<th className="num">Cost</th><th className="num">Pass</th><th className="wide-only" style={{ width: "22%", minWidth: 130 }}>{pct(from, 0)} to 100 %, target dashed</th><th>Result</th></tr></thead><tbody>
             {rows.map((x) => (<tr key={label(x)} className={`click ${sel && label(sel) === label(x) ? "selected" : ""}`} tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") setPick(label(x)); }} onClick={() => setPick(label(x))}>
