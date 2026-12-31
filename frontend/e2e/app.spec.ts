@@ -197,6 +197,14 @@ test("mechanical model runs a what-if stepper and a frequency response", async (
   await expect(page.getByText(/Closed-loop gain/).first()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("FRF bandwidth").first()).toBeVisible();
   await expect(page.locator(".toast.error, .toasts .error")).toHaveCount(0);
+  // how warm a stepper gets when the task is repeated: too warm, until it may rest
+  await page.getByLabel("Drive type").selectOption("stepper");
+  await page.getByText("Winding and heat").click();
+  await field(page, "Task").selectOption("reversal");
+  for (const [label, value] of [["Torque constant \\(N·m\\/A\\)", "0.3"], ["Resistance \\(Ω\\)", "2.4"], ["Thermal resistance \\(K\\/W\\)", "7"], ["Time constant \\(s\\)", "1500"], ["Winding up to \\(°C\\)", "60"]]) await field(page, label).fill(value);
+  await expect(page.getByRole("heading", { name: /^The winding passes 60 °C after \d+ min$/ })).toBeVisible();
+  await page.getByRole("button", { name: "Try it" }).click();
+  await expect(page.getByRole("heading", { name: /^The winding settles at 5\d °C, below its 60 °C$/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

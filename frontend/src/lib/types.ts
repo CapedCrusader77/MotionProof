@@ -55,6 +55,7 @@ export interface Motor {
   model?: string | null; continuous_torque: number; peak_torque: number; max_speed: number;
   torque_speed: [number, number][]; rotor_inertia: number; friction_torque: number;
   torque_constant?: number | null; winding_resistance?: number | null; supply_voltage?: number | null; thermal_resistance?: number | null; winding_inductance?: number | null;
+  thermal_time_constant?: number | null; winding_housing_resistance?: number | null; winding_time_constant?: number | null; max_winding_temperature?: number | null;
   source: string; confidence: string;
 }
 export interface Gearbox {
@@ -228,6 +229,11 @@ export interface ExperimentRow {
   id: string; project_id: string; model_id: string; name: string; status: string; created: string; note: string;
   summary: { scenarios: Summary["scenarios"]; all_constraints: Proportion; failure_categories: Dict } | null;
 }
+/** One motor that repeats a task; `missing` says which data its model lacks. */
+export type Heat = { missing: string } | {
+  missing?: undefined; loss: number; cycle: number; settled_peak: number | null; runs_away: boolean; limit: number | null; within_limit: boolean | null; two_bodies: boolean;
+  time_to_limit?: number; pause_needed?: number | null; curve: { t: number[]; winding: number[]; housing?: number[] };
+};
 export interface BatchForecast {
   size: number; of: number; passed: number; expected_failures: number; failures: [number, number]; all_good: number;
   distribution: { failures: number[]; step: number; probability: number[] }; good?: number; to_build?: number | null;

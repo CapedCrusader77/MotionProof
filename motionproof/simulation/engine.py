@@ -318,6 +318,11 @@ class _Drive:
         self.trim = 0.0  # set-point correction from the output loop, rad
         self.sum_tau2 = 0.0  # shaft torque squared, summed over steps
         self.tau_peak = 0.0
+        # a stepper's driver keeps the phase current up whatever the load is: the torque that this
+        # current could give, squared and summed, and its greatest value
+        self.sum_field2 = 0.0
+        self.field_peak = 0.0
+        self.heat_before = 0.0  # sum_heat2 at the last point of the trace
         self.speed_peak = 0.0  # output-referred rotor speed, rad/s
         self.motor_friction = self.motor.friction_torque * n
         self.available = torque_limit(self.motor, jv.torque_scale, jv.voltage_scale)
@@ -355,6 +360,11 @@ class _Drive:
         light = 1.0 / self.j_rotor + 1.0 / max(link_inertia, 1e-12)
         self.spring_step = math.sqrt(self.k * light) * dt
         self.damper_step = self.c * light * dt
+
+    @property
+    def sum_heat2(self) -> float:
+        """Squared torque that the winding current stands for, summed over steps."""
+        return self.sum_field2 if self.stepper else self.sum_tau2
 
     @property
     def mode_step(self) -> float:
@@ -993,6 +1003,11 @@ class Engine:
                     d.w_r += dt * (tau_m - tau_c - fric_m) / d.j_rotor
                     d.th_r += dt * d.w_r
                     d.work += dt * tau_m * d.w_r
+                else:
+                    field_tau = avail / d.n
+                    d.sum_field2 += field_tau * field_tau
+                    if field_tau > d.field_peak:
+                        d.field_peak = field_tau
 
                 shaft_tau = abs(tau_m) / d.n
                 d.sum_tau2 += shaft_tau * shaft_tau
@@ -1027,6 +1042,13 @@ class Engine:
                     col["tracking_error"].append(e_out)
                     if d.stepper:
                         col.setdefault("load_angle", []).append(d.last_load_angle)
+                    if d.motor.electrical:
+                        # the current that heats as much as the real one since the last point
+                        heat = d.sum_heat2 - d.heat_before
+                        d.heat_before = d.sum_heat2
+                        col.setdefault("current_rms", []).append(
+                            math.sqrt(heat / (stride if step else 1))
+                            / (d.motor.torque_constant or 1.0))
             if keep_trace and step % stride == 0:
                 ref = self.reference_tool(
                     dict(zip(self.driven, q_cmd, strict=True)), nominal)[0]
@@ -1114,9 +1136,9 @@ class Engine:
         electric = [d for d in drives if d.motor.electrical]
         if electric:
             # winding current from the torque constant; copper loss I^2 R averaged over the task
-            metrics["current_peak"] = max(d.tau_peak / (d.motor.torque_constant or 1.0)
-                                          for d in electric)
-            losses = [(d.motor.winding_resistance or 0.0) * d.sum_tau2 / steps
+            metrics["current_peak"] = max((d.field_peak if d.stepper else d.tau_peak)
+                                          / (d.motor.torque_constant or 1.0) for d in electric)
+            losses = [(d.motor.winding_resistance or 0.0) * d.sum_heat2 / steps
                       / (d.motor.torque_constant or 1.0) ** 2 for d in electric]
             metrics["copper_loss_mean"] = sum(losses)
             # steady winding temperature rise if the task were repeated without a pause

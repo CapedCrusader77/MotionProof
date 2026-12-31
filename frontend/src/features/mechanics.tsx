@@ -12,6 +12,7 @@ import { MotionReplay } from "../components/MotionReplay";
 import { TraceCharts } from "../components/TraceCharts";
 import { nameOf, words } from "../lib/names";
 import { TaskEditor } from "../components/TaskEditor";
+import { HeatPanel } from "./heat";
 import { MechanismBuilder, MechanismSummary, NoDynamics } from "./mechanism";
 
 /** Save a run's time series (every trace column sampled on its time grid) as CSV. */
@@ -231,6 +232,10 @@ export function MechanicsScreen() {
                         <OptNum label="Supply (V)" hint="With the two above: limits the torque at speed" value={drive.motor.supply_voltage} onChange={(v) => m({ supply_voltage: v })} />
                         <OptNum label="Inductance (H)" hint="Stepper: less torque at speed" value={drive.motor.winding_inductance} onChange={(v) => m({ winding_inductance: v })} />
                         <OptNum label="Thermal resistance (K/W)" hint="Winding to surroundings" value={drive.motor.thermal_resistance} onChange={(v) => m({ thermal_resistance: v })} />
+                        <OptNum label="Time constant (s)" hint="Of the motor as a whole: shows how fast it warms up" value={drive.motor.thermal_time_constant} onChange={(v) => m({ thermal_time_constant: v })} />
+                        <OptNum label="Winding to housing (K/W)" hint="Its part of the resistance above" value={drive.motor.winding_housing_resistance} onChange={(v) => m({ winding_housing_resistance: v })} />
+                        <OptNum label="Winding time constant (s)" hint="With the one before: short peaks" value={drive.motor.winding_time_constant} onChange={(v) => m({ winding_time_constant: v })} />
+                        <OptNum label="Winding up to (°C)" hint="Highest temperature it may reach" value={drive.motor.max_winding_temperature} onChange={(v) => m({ max_winding_temperature: v })} />
                         {drive.motor.torque_constant && drive.motor.winding_resistance ? <p className="small muted wide">Draws {fmt(drive.motor.peak_torque / drive.motor.torque_constant)} A at peak torque{drive.motor.supply_voltage ? ` and runs free at ${fmt(drive.motor.supply_voltage / drive.motor.torque_constant)} rad/s` : ""}.</p> : null}
                       </div></details>
                     <Field label="Source" wide><input className="input" value={drive.motor.source} onChange={(e) => m({ source: e.target.value })} /></Field>
@@ -307,6 +312,7 @@ export function MechanicsScreen() {
                 </div>
               </Panel>)}
             {drive && task && spec && active && <LoadsPanel key={md.id} modelId={modelId} task={task} drives={{ ...spec.drives, [active]: drive }} active={active} onPick={setJoint} onRatio={(v) => g({ ratio: v })} />}
+            {drive && task && spec && active && task.type !== "frequency_response" && <HeatPanel key={`${md.id}${active}`} modelId={modelId} task={task} drives={{ ...spec.drives, [active]: drive }} active={active} />}
             <MechanismSummary model={md} onEdit={() => setRebuilding(true)} />
             <div className="grid2">
               {acting.length > 0 && <Panel title="Which tolerances act on this drive" flush><table className="grid"><tbody>{acting.map(([x, y], i) => <tr key={i}><td>{x}</td><td className="muted">on {y}</td></tr>)}</tbody></table></Panel>}

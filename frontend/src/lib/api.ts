@@ -143,6 +143,9 @@ export const api = {
   budget: (modelId: string, task: T.Task, values: T.Dict = {}) => request<T.Job>("/tasks/budget", json("POST", { model_id: modelId, task, values })),
   taskLoads: (modelId: string, task: T.Task, drives?: Record<string, T.Drive>) =>
     request<{ joints: T.JointLoad[]; payload_mass: number; assumptions: string[] }>("/tasks/loads", json("POST", { model_id: modelId, task, ...(drives ? { drives } : {}) })),
+  /** How warm the motors get when the task is repeated for hours. */
+  heat: (modelId: string, task: T.Task, drives: Record<string, T.Drive>, use: { pause: number; hold: boolean; ambient: number; hours: number }) =>
+    request<{ joints: Record<string, T.Heat> }>("/tasks/heat", json("POST", { model_id: modelId, task, drives, ...use })),
   suggestDrives: (modelId: string, joints: string[]) =>
     request<Record<string, T.Drive>>("/mechanics/suggest", json("POST", { model_id: modelId, joints })),
 

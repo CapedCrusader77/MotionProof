@@ -146,6 +146,13 @@ class TaskRun(_Body):
     motion: bool = Field(False, description="also say where every body is along the run")
 
 
+class HeatRun(TaskRun):
+    pause: float = Field(0.0, ge=0, le=86_400, description="s between two runs")
+    hold: bool = Field(False, description="the motors go on holding the load during the pause")
+    ambient: float = Field(25.0, ge=-100, le=200, description="degC around the motors")
+    hours: float = Field(8.0, gt=0, le=1000)
+
+
 class DrivesIn(_Body):
     model_id: str
     joints: list[str] = Field(min_length=1)
@@ -636,6 +643,17 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         if body.drives is not None:
             model = model.with_drives(body.drives)
         return requirements(model, body.task)
+
+    @app.post(f"{API}/tasks/heat")
+    def task_heat(body: HeatRun) -> dict[str, Any]:
+        """How warm the motors get when the task is repeated for hours."""
+        from motionproof.transmissions.thermal import of_task
+
+        model = services.load_model(store, body.model_id)
+        if body.drives is not None:
+            model = model.with_drives(body.drives)
+        return of_task(model, body.task, body.values, body.pause, body.hold, body.ambient,
+                       body.hours)
 
     @app.post(f"{API}/mechanics/suggest")
     def mechanics_suggest(body: DrivesIn) -> dict[str, Any]:

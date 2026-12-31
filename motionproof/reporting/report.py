@@ -119,7 +119,9 @@ def drive_summary(joint: str, d: dict[str, Any]) -> dict[str, Any]:
     electrical = [f"{label} {motor[k]:g} {unit}" for k, label, unit in (
         ("torque_constant", "kt", "N*m/A"), ("winding_resistance", "R", "ohm"),
         ("winding_inductance", "L", "H"), ("supply_voltage", "V", "V"),
-        ("thermal_resistance", "Rth", "K/W")) if motor.get(k) is not None]
+        ("thermal_resistance", "Rth", "K/W"),
+        ("thermal_time_constant", "thermal time constant", "s"),
+        ("max_winding_temperature", "winding up to", "degC")) if motor.get(k) is not None]
     limits = d.get("limits")
     return {
         "joint": joint, "motor": motor.get("model") or "motor",

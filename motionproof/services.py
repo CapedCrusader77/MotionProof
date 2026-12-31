@@ -488,6 +488,18 @@ def drive_findings(name: str, d: Any) -> list[tuple[str, str]]:
     if m.thermal_resistance is not None and not m.electrical:
         out.append(("warning", f"{name}: thermal resistance needs the torque constant and the "
                                "winding resistance (copper loss); it is ignored"))
+    r1, tw = m.winding_housing_resistance, m.winding_time_constant
+    if m.thermal_resistance is None and (m.thermal_time_constant or r1 or tw):
+        out.append(("warning", f"{name}: the thermal time constants need the thermal resistance "
+                               "from winding to surroundings; they are ignored"))
+    elif (r1 is None) != (tw is None):
+        out.append(("warning", f"{name}: the winding warms up on its own only with both its "
+                               "thermal resistance to the housing and its time constant; motor "
+                               "and winding are taken as one body"))
+    elif r1 is not None and m.thermal_resistance is not None and r1 >= m.thermal_resistance:
+        out.append(("error", f"{name}: the thermal resistance from winding to housing must be "
+                             "smaller than the one from winding to surroundings, which "
+                             "contains it"))
     if m.winding_inductance is not None and not stepper:
         out.append(("info", f"{name}: winding inductance is used for steppers only; a servo's "
                             "current loop is taken as ideal"))

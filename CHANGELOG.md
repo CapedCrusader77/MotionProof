@@ -29,6 +29,13 @@
 * **More assemblies for a finished experiment** ([docs](docs/batch-forecast.md#more-assemblies-for-an-experiment)).
   Say how precisely the pass rate has to be known; only the assemblies that are missing are simulated.
   `motionproof experiment extend`.
+* **Winding temperature over time** ([docs](docs/dynamic-simulation.md#winding-temperature-over-time)). How warm
+  the motor gets when a task is repeated for hours, when it passes its limit, and which pause prevents that.
+  On the Mechanical model screen and as `motionproof model heat`.
+* **Fixed: the copper loss of open-loop steppers.** Their drivers keep the phase current up whatever the
+  load is; it was computed from the torque in use, so a stepper that stood still seemed to stay cold.
+  `current_peak`, `copper_loss_mean` and `winding_temperature_rise` change for steppers with a torque
+  constant and a winding resistance. **Rerun experiments that judge these.** Servos are not affected.
 * **Links say what is open.** The address names the experiment and the assembly, so it can be kept, sent to
   a colleague who uses the same workspace, or opened in a second tab, and *back* returns to the experiment
   that was open before. *Copy link* in the study menu.

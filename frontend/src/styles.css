@@ -638,3 +638,5 @@ table.grid tr.same td { border-top: none; } table.grid tr:has(+ tr.same) td { bo
 .sk-soft { fill: var(--border); } .sk-good { fill: var(--data-weak); } .sk-poor { fill: var(--fail-weak); } .sk-band { fill: var(--border); opacity: 0.7; }
 .sk-dot { fill: var(--data-weak); } .sk-dot.bad { fill: var(--fail-weak); } .sk-dot.strong { fill: var(--data); }
 .sk-whisker { stroke: var(--border-strong); stroke-width: 1.2; } .sk-ring { fill: none; stroke: var(--muted); stroke-width: 1.4; }
+.heat { display: grid; grid-template-columns: minmax(230px, 300px) minmax(0, 1fr); gap: 20px 40px; align-items: start; }
+@media (max-width: 860px) { .heat { grid-template-columns: minmax(0, 1fr); } }

@@ -410,6 +410,48 @@ def model_simulate(
     raise typer.Exit(0 if res.valid else 1)
 
 
+@model_app.command("heat")
+@guard
+def model_heat(
+        model_file: Path,
+        task_file: Annotated[Path, typer.Argument(help="JSON or YAML file with one task")],
+        pause: Annotated[float, typer.Option(min=0, help="seconds between two runs")] = 0.0,
+        hold: Annotated[bool, typer.Option(
+            "--hold", help="the motors hold the load during the pause")] = False,
+        ambient: Annotated[float, typer.Option(help="degC around the motors")] = 25.0,
+        hours: Annotated[float, typer.Option(help="time of use")] = 8.0) -> None:
+    """How warm the motors get when a task is repeated for hours.
+
+    Needs the torque constant, winding resistance, thermal resistance and thermal time constant of
+    the motor. Exit code 1 when a winding passes its highest temperature.
+    """
+    from pydantic import TypeAdapter
+
+    from motionproof.simulation.tasks import Task
+    from motionproof.transmissions.thermal import of_task
+
+    raw = yaml.safe_load(task_file.read_text(encoding="utf-8"))
+    task = TypeAdapter(Task).validate_python(raw.get("task", raw))
+    out = of_task(_model(model_file), task, None, pause, hold, ambient, hours)
+    hot = False
+    for name, j in out["joints"].items():
+        if "missing" in j:
+            console.print(f"{name}: [dim]{j['missing']}[/dim]")
+            continue
+        console.print(f"[bold]{name}[/bold]: {j['loss']:.3g} W of copper loss while it moves; "
+                      f"after {hours:g} h {j['curve']['winding'][-1]:.0f} degC, in the end " + (
+                          "[red]hotter and hotter[/red]" if j["runs_away"] else
+                          f"{j['settled_peak']:.0f} degC"))
+        if j["within_limit"] is False:
+            hot = True
+            need = j["pause_needed"]
+            console.print(f"  [red]passes {j['limit']:g} degC after "
+                          f"{j['time_to_limit'] / 60:.1f} min[/red]; " + (
+                              "no pause is long enough" if need is None else
+                              f"a pause of {need:.1f} s keeps it below"))
+    raise typer.Exit(1 if hot else 0)
+
+
 def _size(joints: dict[str, list[dict[str, object]]]) -> str:
     """How much of a mechanism the joints have: "6.8 mrad", "1500 N*m/rad, 0.05 N*m"."""
     small = {"rad": (1e3, "mrad"), "m": (1e6, "um")}
