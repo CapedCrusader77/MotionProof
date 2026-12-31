@@ -168,6 +168,10 @@ export const api = {
   deleteExperiment: (id: string) => request<{ deleted: string }>(`/experiments/${id}${qs({ confirm: id })}`, { method: "DELETE" }),
   /** The same experiment with more assemblies: a new one that starts with the results there are. */
   extendExperiment: (id: string, samples: number) => request<T.ExperimentRow>(`/experiments/${id}/extend`, json("POST", { samples })),
+  tighter: (id: string, scales: T.Dict) => request<T.Tighter>(`/experiments/${id}/tighter`, json("POST", { scales })),
+  rankTighter: (id: string, factor: number) => request<T.TighterRank>(`/experiments/${id}/tighter/rank${qs({ factor })}`),
+  /** The same assemblies against other requirements, as a new experiment. */
+  judge: (id: string, constraints: T.Constraint[], name: string) => request<T.ExperimentRow>(`/experiments/${id}/judge`, json("POST", { constraints, name })),
   promise: (id: string, share: number) => request<T.PromiseList>(`/experiments/${id}/promise${qs({ share })}`),
   /** What the simulated assemblies say about a batch that is to be built. */
   batch: (id: string, size: number, good?: number) => request<T.BatchForecast>(`/experiments/${id}/batch${qs({ size, good })}`),

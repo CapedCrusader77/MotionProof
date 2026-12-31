@@ -11,6 +11,7 @@ import { Alert, Badge, Empty, Load, NeedSelection, Panel, Screen, Spinner, cap, 
 import { Population, Rate, ZoneMark } from "../components/charts";
 import { Batch } from "./batch";
 import { Promises } from "./promise";
+import { Judge } from "../components/Judge";
 import { Extend } from "../components/Manage";
 import { MotionReplay } from "../components/MotionReplay";
 
@@ -25,7 +26,7 @@ export function RobustnessScreen() {
   if (!experimentId) return <NeedSelection what="experiment" />;
   if (exp.data && !exp.data.summary && state.error) return (
     <Screen title={exp.data.name} about="This experiment has no results yet."><div><button className="btn primary" onClick={() => go("monitor")}>Go to the run</button></div></Screen>);
-  return <Load state={state} label="Reading the results">{([a, pop]) => <Results key={experimentId} id={experimentId} s={a.summary} pop={pop} synthetic={!!exp.data?.manifest.model.synthetic} />}</Load>;
+  return <Load state={state} label="Reading the results">{([a, pop]) => <Results key={experimentId} id={experimentId} s={a.summary} metrics={a.metrics} pop={pop} synthetic={!!exp.data?.manifest.model.synthetic} />}</Load>;
 }
 
 function headline(s: Summary, pop: PopulationColumns): { title: string; about: string } {
@@ -38,7 +39,7 @@ function headline(s: Summary, pop: PopulationColumns): { title: string; about: s
     about: `That is ${pct(all.pass_fraction)}${all.interval ? `, with a 95 % interval from ${range(all.interval)}` : ""}. ${all.failed === 0 && all.interval ? `No failure in ${whole(n)} does not mean that none can happen.` : ""} ${!all.interval && all.note ? `${cap(all.note) as string}.` : ""} ${rest}` };
 }
 
-function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: PopulationColumns; synthetic: boolean }) {
+function Results({ id, s, metrics: stored, pop, synthetic }: { id: string; s: Summary; metrics: string[]; pop: PopulationColumns; synthetic: boolean }) {
   const { go, scenarioId, setScenario } = useApp();
   const cons = pop.constraints;
   // open on the requirement that fails most often
@@ -52,7 +53,7 @@ function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: Popul
   const [more, setMore] = useState(40);
   const [sort, setSort] = useState<{ key: string; down: boolean } | null>(null);
   const detail = useRef<HTMLDivElement>(null);
-  const [longer, setLonger] = useState(false);
+  const [longer, setLonger] = useState(false), [judging, setJudging] = useState(false);
   const row = useExperiment().data;
   const head = headline(s, pop);
   const c = cons.find((x) => x.name === shown);
@@ -74,8 +75,8 @@ function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: Popul
 
   return (
     <Screen title={head.title} about={<>{head.about}{canGrow && <> <button className="linkish" onClick={() => setLonger(true)}>Make it more certain</button>.</>}{synthetic && " The design is a synthetic reference with assumed tolerances: it shows the method, not a piece of hardware."}</>}
-      actions={<><button className="btn" onClick={() => go("sensitivity")}>What drives it</button>{s.scenarios.failed > 0 && <button className="btn" onClick={() => go("gates")}>What would help</button>}<button className="btn" onClick={() => go("reports")}>Report</button></>}>
-      <Panel title="Requirements" flush>
+      actions={<><button className="btn" onClick={() => go("sensitivity")}>What drives it</button>{s.scenarios.failed > 0 && <button className="btn" onClick={() => go("tighter")}>What would help</button>}<button className="btn" onClick={() => go("reports")}>Report</button></>}>
+      <Panel title="Requirements" flush actions={<button className="btn small" onClick={() => setJudging(true)}>Other requirements</button>}>
         <div className="table-wrap"><table className="grid"><thead><tr><th>Requirement</th><th>Limit</th><th className="num">Meet it</th><th className="wide-only" style={{ width: "26%", minWidth: 130 }}>with 95 % interval, 0 to 100 %</th><th className="num wide-only">Median</th><th className="num">Worst</th></tr></thead><tbody>
           {cons.map((x) => { const p = s.constraints[x.name], m = s.metrics[x.metric]; return (
             <tr key={x.name} className={`click ${x.name === shown ? "selected" : ""}`} aria-selected={x.name === shown} tabIndex={0} onClick={() => { setShown(x.name); setMoved(null); }} onKeyDown={(e) => { if (e.key === "Enter") { setShown(x.name); setMoved(null); } }}>
@@ -102,6 +103,7 @@ function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: Popul
           </tbody></table></div>
           {rows.length > more && <p className="small muted" style={{ padding: "10px 8px" }}>{more} of {whole(rows.length)} shown. <button className="linkish" onClick={() => setMore(more + 200)}>Show more</button></p>}</>)}
       </Panel>
+      {judging && row && <Judge id={id} name={row.name} constraints={cons} metrics={stored} onClose={() => setJudging(false)} />}
       {longer && row && <Extend exp={row} onClose={() => setLonger(false)} />}
     </Screen>
   );

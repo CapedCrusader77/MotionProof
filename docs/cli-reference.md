@@ -39,6 +39,8 @@ blocked); 2 usage or input error. `--home` selects the workspace.
 | `motionproof experiment extend ID SAMPLES` (or `--within POINTS`) | More assemblies, as a new experiment that keeps those already simulated ([batch forecast](batch-forecast.md#more-assemblies-for-an-experiment)) |
 | `motionproof experiment batch ID SIZE --good N` | How many machines of a batch will miss a requirement, and how many to build ([batch forecast](batch-forecast.md)) |
 | `motionproof experiment promise ID --share 99` | The value that a share of all machines will keep ([what you could promise](batch-forecast.md#what-you-could-promise)) |
+| `motionproof experiment tighter ID [--scale TOL=0.5]` | The pass rate with closer zones, from the stored assemblies; without `--scale` what each zone would gain alone ([closer tolerances](closer-tolerances.md)) |
+| `motionproof experiment judge ID --limit NAME=VALUE --require "METRIC<=VALUE" --drop NAME` | The same assemblies against other requirements ([other requirements](closer-tolerances.md#other-requirements)) |
 | `motionproof experiment versus BEFORE AFTER` | Two experiments side by side: the change of the pass rates with intervals, and what was changed ([comparing experiments](comparing-experiments.md)) |
 | `motionproof experiment budget EXP [--samples N]` | How many assemblies would pass without each mechanism |
 | `motionproof experiment gates EXP [--gate ID:LOW:HIGH ...] [--accept SHARE] [--check N]` | The pass rate behind inspection gates, or without `--gate` the ones that help most; `--check` simulates fresh assemblies made of accepted parts ([inspection gates](inspection-gates.md)) |

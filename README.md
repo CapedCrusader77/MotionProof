@@ -170,7 +170,7 @@ All of them: [engineering limitations](docs/engineering-limitations.md),
 | [Linear axes](docs/linear-axes.md) | Screws, belts and racks: lead error, nut play, warm screws, linear scales ([worked example](examples/linear_axis/results.md)) |
 | [Loads and drive sizing](docs/drive-sizing.md) | What a task asks of every joint, and whether motor and gear ratio can do it |
 | [Parts choice](docs/parts-choice.md) | Cheapest bearings and gearbox that still meet the motion target |
-| [Error budget](docs/error-budget.md) · [Inspection gates](docs/inspection-gates.md) · [Before and after](docs/comparing-experiments.md) · [Batch forecast](docs/batch-forecast.md) | Which physics makes the error, what sorting parts would buy, whether a change helped, and what to expect of a batch |
+| [Error budget](docs/error-budget.md) · [Inspection gates](docs/inspection-gates.md) · [Before and after](docs/comparing-experiments.md) · [Batch forecast](docs/batch-forecast.md) · [Closer tolerances](docs/closer-tolerances.md) | Which physics makes the error, what sorting parts would buy, whether a change helped, what to expect of a batch, and which tolerance is worth closing |
 | [Drive options](docs/dynamic-simulation.md#optional-drive-physics) | Steppers that lose steps, output encoders, friction, end stops, motor heating, frequency response ([worked example](examples/drive_options/results.md)) |
 | [Project files](docs/project-files.md) | A whole project as one file, to keep, send or open elsewhere |
 | [Python SDK](docs/python-sdk.md) | The same experiment from Python |

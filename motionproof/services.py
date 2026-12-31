@@ -60,11 +60,15 @@ def run_experiment(store: Store, experiment_id: str, exp: Experiment, **options:
     except Exception:
         store.update_experiment(experiment_id, "failed")
         raise
-    summary = summarise(exp.manifest, exp.results())
-    store.update_experiment(experiment_id, out["status"],
-                            {key: summary[key] for key in
-                             ("scenarios", "all_constraints", "failure_categories")})
+    record_summary(store, experiment_id, exp, out["status"])
     return out
+
+
+def record_summary(store: Store, experiment_id: str, exp: Experiment, status: str) -> None:
+    """The headline numbers of the stored results, for the lists of experiments."""
+    summary = summarise(exp.manifest, exp.results())
+    store.update_experiment(experiment_id, status, {
+        key: summary[key] for key in ("scenarios", "all_constraints", "failure_categories")})
 
 
 # the shape of examples/experiment_reversal_1000.yaml, small enough to finish in under a minute;

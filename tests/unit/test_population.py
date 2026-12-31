@@ -45,7 +45,8 @@ def made_up(tmp_path: Path, design: np.ndarray, names: list[str], ok: np.ndarray
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
     rows = [{"id": f"S{i + 1:06d}", "index": i, "replicate": 0, "valid": True, "passed": bool(p),
              "failures": [] if p else [{"category": "positioning", "severity": "x"}],
-             "metrics": {"ee_error_final": 0.5 if p else 2.0}, "values": {}, "out_of_spec": []}
+             "metrics": {"ee_error_final": 0.5 if p else 2.0}, "values": {}, "out_of_spec": [],
+             "constraints": {"error": {"passed": bool(p)}}}
             for i, p in enumerate(ok)]
     (tmp_path / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     return Experiment.open(tmp_path)

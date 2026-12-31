@@ -141,6 +141,27 @@ def apply_conditions(spec: MechanicalModelSpec, variant: Variant, operating: dic
                 jv.lead_error += growth * float(operating["temperature_change"])
 
 
+def judge(metrics: dict[str, float], config: ExperimentConfig
+          ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Every requirement against the metrics of one run: the checks, and those that fail."""
+    checks: dict[str, dict[str, Any]] = {}
+    failures: list[dict[str, Any]] = []
+    for c in config.constraints:
+        if c.metric not in metrics:
+            raise ExperimentError(
+                f"constraint {c.name!r}: metric {c.metric!r} is not produced by task "
+                f"{config.task.type!r}; available: {sorted(metrics)}")
+        value = metrics[c.metric]
+        ok, margin = c.check(value)
+        checks[c.name] = {"value": value, "passed": ok, "margin": margin}
+        if not ok:
+            failures.append({
+                "category": c.category, "severity": "requirement_violation",
+                "constraint": f"{c.metric} {c.op} {c.limit:g}", "name": c.name,
+                "value": value, "limit": c.limit, "evidence": "model_predicted"})
+    return checks, failures
+
+
 def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
                       row: dict[str, float], keep_trace: bool = False,
                       motion: bool = False,
@@ -157,22 +178,7 @@ def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
         variant = adjust(variant)
     result = model.engine.run(variant, apply_operating(config.task, operating),
                               keep_trace or motion)
-    checks: dict[str, dict[str, Any]] = {}
-    failures: list[dict[str, Any]] = []
-    if result.valid:
-        for c in config.constraints:
-            if c.metric not in result.metrics:
-                raise ExperimentError(
-                    f"constraint {c.name!r}: metric {c.metric!r} is not produced by task "
-                    f"{config.task.type!r}; available: {sorted(result.metrics)}")
-            value = result.metrics[c.metric]
-            ok, margin = c.check(value)
-            checks[c.name] = {"value": value, "passed": ok, "margin": margin}
-            if not ok:
-                failures.append({
-                    "category": c.category, "severity": "requirement_violation",
-                    "constraint": f"{c.metric} {c.op} {c.limit:g}", "name": c.name,
-                    "value": value, "limit": c.limit, "evidence": "model_predicted"})
+    checks, failures = judge(result.metrics, config) if result.valid else ({}, [])
     for v in variant.violations:
         failures.append({"category": v["category"], "severity": "assembly_violation",
                          "constraint": v["message"], "name": v["subject"],
@@ -342,6 +348,36 @@ class Experiment:
             "id": self.manifest["id"], "scenarios": len(done)})
         write_atomic(out.results_path, "".join(json.dumps(r) + "\n" for r in done))
         return out
+
+    def judged_by(self, constraints: list[Constraint], directory: str | Path,
+                  experiment_id: str | None = None, name: str | None = None) -> Experiment:
+        """The same assemblies held against other requirements, as a new experiment.
+
+        What a requirement judges is stored with every assembly, so nothing is simulated. What was
+        not run yet can be run in the new experiment as in this one."""
+        names = [c.name for c in constraints]
+        if len(set(names)) != len(names):
+            raise ExperimentError("two requirements have the same name")
+        config = self.config.model_copy(update={
+            "name": name or self.config.name, "constraints": list(constraints)})
+        out = Path(directory)
+        if (out / "manifest.json").exists():
+            raise ExperimentError(f"{out} already holds an experiment; manifests are immutable")
+        rows = []
+        for r in self.results():
+            checks, failures = judge(r["metrics"], config) if r["valid"] else ({}, [])
+            failures += [f for f in r["failures"] if f["severity"] == "assembly_violation"]
+            rows.append(r | {"constraints": checks, "failures": failures,
+                             "passed": bool(r["valid"] and not failures)})
+        manifest = self.manifest | {
+            "id": experiment_id or out.name, "name": config.name,
+            "created": datetime.now(UTC).isoformat(timespec="seconds"),
+            "config": config.model_dump(mode="json"),
+            "judged_from": {"id": self.manifest["id"], "scenarios": len(rows)}}
+        out.mkdir(parents=True, exist_ok=True)
+        write_atomic(out / "manifest.json", json.dumps(manifest, indent=1))
+        write_atomic(out / "results.jsonl", "".join(json.dumps(r) + "\n" for r in rows))
+        return Experiment(out, manifest)
 
     # ------------------------------------------------------------------ data
 

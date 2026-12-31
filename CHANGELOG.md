@@ -26,6 +26,12 @@
   where it helps and checks them with fresh assemblies.
 * **Inspection gates know the error of the gauge** ([docs](docs/inspection-gates.md#a-gauge-with-an-error)):
   how many bad parts it lets through, how many good ones it refuses, and what is left of the gain.
+* **Closer tolerances, at once** ([docs](docs/closer-tolerances.md)). Drag the width of any zone and see how
+  many assemblies would pass, from those already simulated, with what every zone would gain on its own. New
+  screen *Closer tolerances* and `motionproof experiment tighter`.
+* **Other requirements for a finished run** ([docs](docs/closer-tolerances.md#other-requirements)). Every result
+  is stored, so other limits need no new simulation. *Other requirements* on the Robustness screen,
+  `motionproof experiment judge`.
 * **A project as one file** ([docs](docs/project-files.md)). Models, experiments, analyses and measurements in
   one archive, to keep or to open in another workspace, where every experiment still replays to the last bit.
   *Save as a file* and *Open a project file* on the Projects screen, `motionproof project export` and

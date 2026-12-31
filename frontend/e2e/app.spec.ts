@@ -9,7 +9,7 @@ import { expect, test, type Page } from "@playwright/test";
 const ROUTES = ["projects", "import", "workbench", "features", "tolerances", "process", "virtual",
   "mechanics", "budget", "asbuilt", "hardware", "calibration", "builder", "monitor", "adaptive", "robustness",
   "sensitivity", "investigate", "worstcase", "workspace", "degradation", "fidelity", "challenge",
-  "gates", "optimisation", "parts", "comparison", "versus", "trust", "reports", "benchmarks", "external", "settings"];
+  "tighter", "gates", "optimisation", "parts", "comparison", "versus", "trust", "reports", "benchmarks", "external", "settings"];
 
 function watchErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -460,6 +460,24 @@ test("two dimensions are sorted into classes and mated", async ({ page }) => {
   const job = await post(`/experiments/${e.id}/run`, {});
   await expect.poll(async () => (await (await page.request.get(`/api/v1/jobs/${job.id}`)).json()).status, { timeout: 60_000 }).toBe("completed");
   await page.addInitScript((s) => localStorage.setItem("motionproof.ui", JSON.stringify({ ...s, user: "e2e@lab.org" })), { projectId: project.id, modelId: model.id, experimentId: e.id });
+  // closer zones from the stored assemblies, then with fresh ones
+  await page.goto("/#/tighter");
+  const zone = page.getByRole("slider", { name: "Width of Output friction" });
+  await zone.focus();
+  for (let i = 0; i < 8; i++) await page.keyboard.press("ArrowLeft");
+  await expect(zone).toHaveValue("60");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^With this zone closer [\d.]+.% would pass instead of [\d.]+.%$/);
+  await page.getByLabel("Assemblies each").fill("10");
+  await page.getByRole("button", { name: "Check with fresh assemblies" }).click();
+  await expect(page.getByText(/from 10 new assemblies/)).toBeVisible({ timeout: 60_000 });
+  // the same assemblies against a limit that all of them meet
+  await page.goto("/#/robustness");
+  await page.getByRole("button", { name: "Other requirements" }).click();
+  await page.getByLabel("Limit of Direction").fill("50");
+  await page.getByRole("button", { name: "Judge again" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "All 24 assemblies meet every requirement" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: /^\d+ of 24 assemblies/ })).toBeVisible();
   await page.goto("/#/gates");
   await page.getByLabel("Classes").selectOption("2");
   await expect(page.getByText(/too few to choose a pair for 2 classes/)).toBeVisible();

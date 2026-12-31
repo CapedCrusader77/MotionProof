@@ -44,6 +44,7 @@ from motionproof.calibration.fit import (
 from motionproof.core.files import write_atomic
 from motionproof.core.schema import Feature, MechanicalModelSpec, Tolerance
 from motionproof.experiments.runner import (
+    Constraint,
     Experiment,
     ExperimentConfig,
     ExperimentError,
@@ -63,7 +64,7 @@ from motionproof.sensitivity import analysis as sens
 from motionproof.sensitivity import mechanisms
 from motionproof.simulation.engine import SimulationError
 from motionproof.simulation.tasks import Task
-from motionproof.statistics import batch, population, promise, versus
+from motionproof.statistics import batch, population, promise, tighten, versus
 from motionproof.statistics.robustness import histogram, summarise
 from motionproof.tolerances import table as tolerance_tables
 from motionproof.tolerances.sampling import SamplingError, SamplingMethod, VariableSpace
@@ -95,6 +96,15 @@ class ExtendIn(_Body):
     samples: int = Field(ge=2, le=100_000, description="assemblies of the longer experiment, those "
                                                        "already simulated included")
     name: str | None = Field(None, min_length=1, max_length=200)
+
+
+class JudgeIn(_Body):
+    constraints: list[Constraint] = Field(max_length=100)
+    name: str | None = Field(None, min_length=1, max_length=200)
+
+
+class TighterIn(_Body):
+    scales: dict[str, float] = Field(description="tolerance -> share of its present width")
 
 
 class ModelRef(_Body):
@@ -769,6 +779,34 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         eid, directory = store.new_experiment_dir(row["project_id"])
         exp.extend(body.samples, directory, eid, name)
         return store.register_experiment(eid, row["project_id"], row["model_id"], name, directory)
+
+    @app.post(f"{API}/experiments/{{experiment_id}}/judge", status_code=201)
+    def experiment_judge(experiment_id: str, body: JudgeIn) -> dict[str, Any]:
+        """The same assemblies held against other requirements, as a new experiment. Nothing is
+        simulated."""
+        refuse_if_busy({experiment_id}, "on this experiment")
+        row = store.experiment(experiment_id)
+        name = body.name or f"{row['name']}, other requirements"
+        eid, directory = store.new_experiment_dir(row["project_id"])
+        exp = experiment(experiment_id).judged_by(body.constraints, directory, eid, name)
+        out = store.register_experiment(eid, row["project_id"], row["model_id"], name, directory)
+        results = exp.results()
+        if results:
+            services.record_summary(store, eid, exp, "completed" if len(results) == exp.total
+                                    else "interrupted")
+            out = store.experiment(eid)
+        return out
+
+    @app.post(f"{API}/experiments/{{experiment_id}}/tighter")
+    def experiment_tighter(experiment_id: str, body: TighterIn) -> dict[str, Any]:
+        """The pass rates with closer tolerances, from the assemblies that are simulated."""
+        return tighten.tighter(experiment(experiment_id), body.scales)
+
+    @app.get(f"{API}/experiments/{{experiment_id}}/tighter/rank")
+    def experiment_tighter_rank(experiment_id: str,
+                                factor: float = Query(0.8, ge=0.05, le=0.99)) -> dict[str, Any]:
+        """What closing each zone alone would gain."""
+        return tighten.rank(experiment(experiment_id), factor)
 
     @app.get(f"{API}/experiments/{{experiment_id}}/batch")
     def experiment_batch(experiment_id: str,

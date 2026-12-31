@@ -1123,6 +1123,90 @@ def experiment_extend(experiment: str, samples: Annotated[int | None, typer.Argu
     _run_and_record(store, eid, longer, workers)
 
 
+@experiment_app.command("judge")
+@guard
+def experiment_judge(
+        experiment: str,
+        limit: Annotated[list[str] | None, typer.Option(
+            help="NAME=VALUE: another limit for a requirement there is, in SI units")] = None,
+        require: Annotated[list[str] | None, typer.Option(
+            help="'METRIC<=VALUE' or 'METRIC>=VALUE': one more requirement")] = None,
+        drop: Annotated[list[str] | None, typer.Option(help="NAME of one to leave out")] = None,
+        name: Annotated[str | None, typer.Option(help="name of the new experiment")] = None,
+        home: HomeOpt = None) -> None:
+    """Hold the assemblies of an experiment against other requirements, without simulating."""
+    from motionproof.experiments.runner import Constraint
+    from motionproof.statistics.robustness import summarise
+
+    store = Store(home)
+    row = store.experiment(experiment)
+    exp = _experiment(home, experiment)
+    wanted = {c.name: c for c in exp.config.constraints}
+    for text in limit or []:
+        key, _, value = text.partition("=")
+        if key not in wanted:
+            fail(f"there is no requirement {key!r}; there are {sorted(wanted)}")
+        wanted[key] = wanted[key].model_copy(update={"limit": float(value)})
+    for key in drop or []:
+        if wanted.pop(key, None) is None:
+            fail(f"there is no requirement {key!r}; there are {sorted(wanted)}")
+    for text in require or []:
+        op = "<=" if "<=" in text else ">="
+        metric, found, value = (p.strip() for p in text.partition(op))
+        if not found:
+            fail(f"--require {text!r}: use METRIC<=VALUE or METRIC>=VALUE")
+        wanted[metric] = Constraint.model_validate(
+            {"name": metric, "metric": metric, "op": op, "limit": float(value)})
+    eid, directory = store.new_experiment_dir(row["project_id"])
+    title = name or f"{row['name']}, other requirements"
+    new = exp.judged_by(list(wanted.values()), directory, eid, title)
+    store.register_experiment(eid, row["project_id"], row["model_id"], title, directory)
+    results = new.results()
+    if results:
+        services.record_summary(store, eid, new, "completed" if len(results) == new.total
+                                else "interrupted")
+    console.print(f"experiment [bold]{eid}[/bold]: the {len(results)} assemblies of {experiment}")
+    _print_summary(summarise(new.manifest, results))
+
+
+@experiment_app.command("tighter")
+@guard
+def experiment_tighter(
+        experiment: str,
+        scale: Annotated[list[str] | None, typer.Option(
+            help="TOLERANCE=SHARE: close this zone to that share of its width, for example "
+                 "output_friction=0.5; repeat for several")] = None,
+        factor: Annotated[float, typer.Option(
+            min=0.05, max=0.99, help="without --scale: close each zone alone to this share")] = 0.8,
+        home: HomeOpt = None) -> None:
+    """What closer tolerances would do, from the assemblies already simulated."""
+    from motionproof.statistics import tighten
+
+    exp = _experiment(home, experiment)
+    if not scale:
+        r = tighten.rank(exp, factor)
+        console.print(f"{100 * r['without']:.1f} % pass; one zone closed to {factor:.0%}:")
+        table = Table("tolerance", "points", "95% interval")
+        for t in r["tolerances"][:15]:
+            table.add_row(t["tolerance"], f"{100 * t['gain']:+.1f}",
+                          f"{100 * t['interval'][0]:+.1f} .. {100 * t['interval'][1]:+.1f}")
+        console.print(table)
+        return
+    scales = {}
+    for text in scale:
+        key, _, value = text.partition("=")
+        scales[key] = float(value)
+    out = tighten.tighter(exp, scales)
+    if out["pass_fraction"] is None:
+        fail("no simulated assembly lies in zones this close; simulate them", 1)
+    lo, hi = out["interval"]
+    console.print(f"{100 * out['pass_fraction']:.1f} % would pass ({100 * lo:.1f} .. "
+                  f"{100 * hi:.1f}) instead of {100 * out['without']['pass_fraction']:.1f} %; as "
+                  f"sure as {out['effective']:.0f} assemblies make it")
+    for n in out["notes"]:
+        console.print(f"[yellow]{n}[/yellow]")
+
+
 @experiment_app.command("batch")
 @guard
 def experiment_batch(experiment: str, size: Annotated[int, typer.Argument(

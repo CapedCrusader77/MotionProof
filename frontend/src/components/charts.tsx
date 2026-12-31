@@ -367,10 +367,10 @@ export function Left(props: { rows: { name: string; left: number | null; alone: 
 }
 
 /** A change around zero with its interval, to the right when it is for the better. */
-export function Shift({ value, interval, reach }: { value: number | null; interval: [number, number] | null; reach: number }) {
+export function Shift({ value, interval, reach, open }: { value: number | null; interval: [number, number] | null; reach: number; /** may be chance although the interval lies beside zero */ open?: boolean }) {
   if (value === null) return <span className="faint">–</span>;
   const at = (v: number) => `${50 + 48 * Math.max(-1, Math.min(1, v / reach))}%`, sure = !!interval && interval[0] * interval[1] > 0;
-  const tone = value === 0 || (interval && !sure) ? "open" : value > 0 ? "" : "fails";
+  const tone = value === 0 || open || (interval && !sure) ? "open" : value > 0 ? "" : "fails";
   return <span className={`rate shift ${tone}`} role="img" aria-label={`${(100 * value).toFixed(1)} points${interval ? `, between ${(100 * interval[0]).toFixed(1)} and ${(100 * interval[1]).toFixed(1)}` : ""}`}>
     <em style={{ left: "50%" }} />{interval && <i style={{ left: at(interval[0]), width: `calc(${at(interval[1])} - ${at(interval[0])})` }} />}<b style={{ left: at(value) }} /></span>;
 }
