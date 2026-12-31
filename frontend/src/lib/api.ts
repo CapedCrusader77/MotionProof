@@ -168,7 +168,8 @@ export const api = {
   /** Every assembly of an experiment as columns; `values` adds its dimensions. */
   versus: (id: string, before: string) => request<T.Versus>(`/experiments/${id}/versus/${before}`),
   population: (id: string, values = false) => request<T.PopulationColumns>(`/experiments/${id}/population${values ? "?values=true" : ""}`),
-  gates: (id: string, gates: T.Gate[]) => request<T.GateResult>(`/experiments/${id}/gates`, json("POST", { gates })),
+  gates: (id: string, gates: T.Gate[], matches: T.Match[] = []) => request<T.GateResult>(`/experiments/${id}/gates`, json("POST", { gates, matches })),
+  suggestMatches: (id: string, classes: number) => request<T.MatchSuggestions>(`/experiments/${id}/matches/suggest?classes=${classes}`),
   suggestGates: (id: string, accept: number) => request<T.GateSuggestions>(`/experiments/${id}/gates/suggest?accept=${accept}`),
   optimise: (id: string, body: Record<string, unknown>) => request<T.Job>(`/experiments/${id}/optimise`, json("POST", body)),
   analysisFile: <R,>(id: string, name: string) => request<T.AnalysisFile<R>>(`/experiments/${id}/analyses/${name}`),

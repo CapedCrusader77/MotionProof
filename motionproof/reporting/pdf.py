@@ -327,19 +327,35 @@ def _budget(s: Sheets, b: dict[str, Any]) -> None:
 
 
 def _gates(s: Sheets, g: dict[str, Any], units: dict[str, str]) -> None:
-    if not g.get("gates") or g.get("pass_fraction") is None:
+    gates, matches = g.get("gates") or [], g.get("matches") or []
+    if not (gates or matches) or g.get("pass_fraction") is None:
         return
-    s.heading(f"With these inspection limits {share(g['pass_fraction'])} of the assemblies pass",
-              keep=30)
-    s.paragraph(f"Checked with {g['scenarios']:,} fresh assemblies made only of parts inside the "
-                f"limits ({between(g['interval'])} with 95{NB}% confidence).", 8.5, GREY)
+    how = " and ".join((["these inspection limits"] if gates else [])
+                       + (["matched parts"] if matches else []))
+    s.heading(f"With {how} {share(g['pass_fraction'])} of the assemblies pass", keep=30)
+    s.paragraph(f"Checked with {g['scenarios']:,} fresh assemblies made only of parts that were "
+                f"{'accepted' if gates else 'sorted'} ({between(g['interval'])} with 95{NB}% "
+                "confidence).", 8.5, GREY)
+    if matches:
+        s.table([Col("Sorted by", 62), Col("mated with", 62), Col("Classes", 16, "right"),
+                 Col("Order", 34)],
+                [[*(sentence(plain_name(t)) for t in m["tolerances"]),
+                  str(m["classes"]), "large with small" if m["opposed"] else "large with large"]
+                 for m in matches], size=8.5)
+    if not gates:
+        return
 
     def edge(gate: dict[str, Any], side: str) -> str:
         v = gate[side]
         return "no limit" if v is None else f"{number(v)} {units.get(gate['tolerance'], '')}"
-    s.table([Col("Dimension", 94), Col("Accept from", 40, "right"), Col("to", 40, "right")],
-            [[sentence(plain_name(x["tolerance"])), edge(x, "low"), edge(x, "high")]
-             for x in g["gates"]], size=8.5)
+
+    def gauge(gate: dict[str, Any]) -> str:
+        u = gate.get("uncertainty")
+        return f"{number(u)} {units.get(gate['tolerance'], '')}" if u else "exact"
+    s.table([Col("Dimension", 74), Col("Accept from", 34, "right"), Col("to", 34, "right"),
+             Col("Gauge, U (k = 2)", 32, "right")],
+            [[sentence(plain_name(x["tolerance"])), edge(x, "low"), edge(x, "high"), gauge(x)]
+             for x in gates], size=8.5)
 
 
 def _worst(s: Sheets, w: dict[str, Any], units: dict[str, str]) -> None:

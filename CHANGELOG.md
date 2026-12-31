@@ -21,6 +21,11 @@
 * **A batch that is going to be built** ([docs](docs/batch-forecast.md)). How many of twenty machines will
   miss a requirement, and how many to build to have twenty good ones. On the Robustness screen and as
   `motionproof experiment batch`.
+* **Matched parts** ([docs](docs/inspection-gates.md#matched-parts)). Selective assembly: sort two parts into
+  classes and mate large with large, or large with small, without refusing any. MotionProof finds the pairs
+  where it helps and checks them with fresh assemblies.
+* **Inspection gates know the error of the gauge** ([docs](docs/inspection-gates.md#a-gauge-with-an-error)):
+  how many bad parts it lets through, how many good ones it refuses, and what is left of the gain.
 * **More assemblies for a finished experiment** ([docs](docs/batch-forecast.md#more-assemblies-for-an-experiment)).
   Say how precisely the pass rate has to be known; only the assemblies that are missing are simulated.
   `motionproof experiment extend`.

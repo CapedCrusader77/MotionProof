@@ -1132,7 +1132,13 @@ def experiment_gates(
         experiment: str,
         gate: Annotated[list[str] | None, typer.Option(
             help="band of parts that are accepted, as TOLERANCE:LOW:HIGH in the unit of the "
-                 "tolerance; leave a side empty for no limit there; repeat for several")] = None,
+                 "tolerance; leave a side empty for no limit there; add :U for a gauge with the "
+                 "expanded uncertainty U (k = 2); repeat for several")] = None,
+        match: Annotated[list[str] | None, typer.Option(
+            help="sort the parts by two dimensions into classes and mate class by class, as "
+                 "A,B:CLASSES; A,-B:CLASSES mates large with small; repeat for several")] = None,
+        pairs: Annotated[int, typer.Option(
+            min=0, max=10, help="suggest pairs of dimensions to match in this many classes")] = 0,
         accept: Annotated[float, typer.Option(
             min=0.05, max=0.99, help="share of the parts a suggested gate must let through")] = 0.8,
         check: Annotated[int, typer.Option(
@@ -1143,7 +1149,14 @@ def experiment_gates(
     Without ``--gate`` it suggests the dimensions where sorting helps most. ``--check 200``
     simulates 200 new assemblies built only from accepted parts.
     """
-    from motionproof.statistics.population import Gate, behind_gates, suggest, verify
+    from motionproof.statistics.population import (
+        Gate,
+        Match,
+        behind_gates,
+        suggest,
+        suggest_matches,
+        verify,
+    )
 
     exp = _experiment(home, experiment)
 
@@ -1153,7 +1166,17 @@ def experiment_gates(
     def percent(interval: list[float]) -> str:
         return f"{100 * interval[0]:.1f} .. {100 * interval[1]:.1f}"
 
-    if not gate:
+    if pairs:
+        got = suggest_matches(exp, max(2, pairs))
+        console.print(f"unsorted parts: {100 * got['without']:.1f} % pass")
+        table = Table("match", "with", "order", "then pass", "95% interval")
+        for m in got["matches"]:
+            table.add_row(*m["tolerances"], "opposed" if m["opposed"] else "alike",
+                          f"{100 * m['pass_fraction']:.1f} %", percent(m["interval"]))
+        console.print(table)
+        console.print(f"[dim]best of {got['tried']} pairs; {got['method']}[/dim]")
+        return
+    if not gate and not match:
         found = suggest(exp, accept)
         console.print(f"without a gate {100 * found['without']:.1f} % pass")
         table = Table("sort by", "accept", "unit", "parts used", "then pass", "95% interval")
@@ -1165,19 +1188,36 @@ def experiment_gates(
         console.print("[dim]each band was chosen on one half of the assemblies and judged on the "
                       "other[/dim]")
         return
-    gates = []
-    for text in gate:
-        name, _, rest = text.partition(":")
-        low, _, high = rest.partition(":")
+    gates, matches = [], []
+    for text in gate or []:
+        name, low, high, error, *more = [*text.split(":"), "", "", ""]
         try:
+            if any(more):
+                raise ValueError("too many parts")
             gates.append(Gate(tolerance=name, low=float(low) if low else None,
-                              high=float(high) if high else None))
+                              high=float(high) if high else None,
+                              uncertainty=float(error) if error else 0.0))
         except ValueError as exc:
             raise typer.BadParameter(f"--gate {text!r}: use TOLERANCE:LOW:HIGH ({exc})") from exc
-    out = behind_gates(exp, gates)
+    for text in match or []:
+        both, _, count = text.partition(":")
+        first, _, second = both.partition(",")
+        try:
+            matches.append(Match(tolerances=(first, second.removeprefix("-")),
+                                 opposed=second.startswith("-"), classes=int(count or 3)))
+        except ValueError as exc:
+            raise typer.BadParameter(f"--match {text!r}: use A,B:CLASSES ({exc})") from exc
+    out = behind_gates(exp, gates, matches)
     for g in out["gates"]:
         console.print(f"{g['tolerance']} {band(g['low'], g['high'])} lets "
                       f"{100 * g['accepted']:.0f} % of the parts through")
+        if g["uncertainty"]:
+            console.print(f"  the gauge accepts {100 * g['wrongly_accepted']:.1f} % of all parts "
+                          f"although they lie outside, and refuses "
+                          f"{100 * g['wrongly_refused']:.1f} % that lie inside")
+    for m in out["matches"]:
+        console.print(f"{m['tolerances'][0]} mated with {m['tolerances'][1]} in {m['classes']} "
+                      f"classes, {'large with small' if m['opposed'] else 'large with large'}")
     if out["pass_fraction"] is None:
         console.print("[yellow]no simulated assembly lies inside these bands[/yellow]")
     else:
@@ -1188,7 +1228,7 @@ def experiment_gates(
         console.print(f"[yellow]{n}[/yellow]")
     if check:
         with console.status("fresh assemblies") as status:
-            new = verify(exp, gates, check, seed, progress=lambda p: status.update(
+            new = verify(exp, gates, check, seed, matches, progress=lambda p: status.update(
                 f"{p['done']} of {p['total']} assemblies"))
         (exp.directory / "gates.json").write_text(json.dumps(new, indent=1), encoding="utf-8")
         console.print(f"checked with {new['scenarios']} fresh assemblies: "

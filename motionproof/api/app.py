@@ -180,10 +180,13 @@ class OptimiseIn(_Body):
         None, description="'slot/option' -> CSV text of a measured batch for that option")
     gates: list[population.Gate] | None = Field(
         None, max_length=40, description="bands of the parts that a verification run accepts")
+    matches: list[population.Match] | None = Field(
+        None, max_length=20, description="dimensions by which parts are sorted and mated")
 
 
 class GatesIn(_Body):
-    gates: list[population.Gate] = Field(max_length=40)
+    gates: list[population.Gate] = Field(default_factory=list, max_length=40)
+    matches: list[population.Match] = Field(default_factory=list, max_length=20)
 
 
 class TableIn(_Body):
@@ -758,12 +761,18 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     @app.post(f"{API}/experiments/{{experiment_id}}/gates")
     def experiment_gates(experiment_id: str, body: GatesIn) -> dict[str, Any]:
         """Pass rate behind inspection gates, from the scenarios that are already simulated."""
-        return population.behind_gates(experiment(experiment_id), body.gates)
+        return population.behind_gates(experiment(experiment_id), body.gates, body.matches)
 
     @app.get(f"{API}/experiments/{{experiment_id}}/gates/suggest")
     def experiment_gates_suggest(experiment_id: str,
                                  accept: float = Query(0.8, gt=0, lt=1)) -> dict[str, Any]:
         return population.suggest(experiment(experiment_id), accept)
+
+    @app.get(f"{API}/experiments/{{experiment_id}}/matches/suggest")
+    def experiment_matches_suggest(experiment_id: str,
+                                   classes: int = Query(3, ge=2, le=10)) -> dict[str, Any]:
+        """The pairs of dimensions whose matching in classes helps most."""
+        return population.suggest_matches(experiment(experiment_id), classes)
 
     @app.get(f"{API}/experiments/{{experiment_id}}/versus/{{before}}")
     def experiment_versus(experiment_id: str, before: str) -> dict[str, Any]:
@@ -811,8 +820,9 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             raise ValueError("allocation needs an allocation configuration")
         if body.kind == "comparison" and not body.variants:
             raise ValueError("comparison needs at least one variant")
-        if body.kind == "gates" and not body.gates:
-            raise ValueError("a verification needs at least one gate")
+        if body.kind == "gates" and not body.gates and not body.matches:
+            raise ValueError("a verification needs at least one gate or one pair of matched "
+                             "dimensions")
         if body.kind == "procurement":
             if body.procurement is None:
                 raise ValueError("procurement needs an options configuration")
@@ -883,7 +893,7 @@ def create_app(home: str | Path | None = None) -> FastAPI:
                 out = mechanisms.over_population(exp, body.samples, progress, cancel)
             elif body.kind == "gates":
                 out = population.verify(exp, body.gates or [], body.samples, body.seed,
-                                        progress=progress, cancel=cancel)
+                                        body.matches, progress=progress, cancel=cancel)
             else:
                 out = alloc.compare_specs(model, cfg, body.variants or {}, body.samples,
                                                body.seed)

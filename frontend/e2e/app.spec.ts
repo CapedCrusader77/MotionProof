@@ -331,6 +331,10 @@ test("every analysis of an experiment is launched from its screen", async ({ pag
   await page.getByRole("slider", { name: /^Upper end of the band/ }).focus();
   for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowLeft");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Behind this gate");
+  // a gauge that may be wrong
+  await page.getByLabel(/^Uncertainty of the gauge/).fill("0.002");
+  await expect(page.getByText(/because of the gauge/)).toBeVisible();
+  await expect(page.getByText("Where matching parts helps most")).toHaveCount(0); // one dimension has no partner
   await page.getByLabel("Assemblies to simulate").fill("10");
   await page.getByRole("button", { name: "Check with fresh assemblies" }).click();
   await expect(page.getByText(/from 10 new assemblies/)).toBeVisible({ timeout: 60_000 });
@@ -419,6 +423,32 @@ test("an experiment is made longer, noted, predicts a batch and is deleted", asy
   await expect(page.getByRole("row", { name: /Lead error, longer/ })).toHaveCount(0);
   expect((await all()).map((x) => x.id)).not.toContain(longer.id);
   expect((await all()).map((x) => x.id)).toContain(e.id);
+  expect(errors).toEqual([]);
+});
+
+test("two dimensions are sorted into classes and mated", async ({ page }) => {
+  const errors = watchErrors(page);
+  const projects = await (await page.request.get("/api/v1/projects")).json();
+  const project = projects.find((p: { name: string }) => p.name === "E2E project");
+  const model = (await (await page.request.get(`/api/v1/projects/${project.id}`)).json()).models.find((m: { kind: string }) => m.kind === "reference_design");
+  const post = async (path: string, data: unknown) => (await page.request.post(`/api/v1${path}`, { data })).json();
+  const e = await post("/experiments", { model_id: model.id, config: { name: "To match", sampling: { samples: 24, seed: 2 }, task: { type: "reversal", joint: "shoulder", target: { shoulder: 1.5708 } },
+    constraints: [{ name: "direction", metric: "direction_error_ee", op: "<=", limit: 0.0018 }] } });
+  const job = await post(`/experiments/${e.id}/run`, {});
+  await expect.poll(async () => (await (await page.request.get(`/api/v1/jobs/${job.id}`)).json()).status, { timeout: 60_000 }).toBe("completed");
+  await page.addInitScript((s) => localStorage.setItem("motionproof.ui", JSON.stringify({ ...s, user: "e2e@lab.org" })), { projectId: project.id, modelId: model.id, experimentId: e.id });
+  await page.goto("/#/gates");
+  await page.getByLabel("Classes").selectOption("2");
+  await expect(page.getByText(/too few to choose a pair for 2 classes/)).toBeVisible();
+  await page.getByLabel("Dimension to sort by").selectOption("output_shaft_diameter");
+  await page.getByLabel("Dimension to mate it with").selectOption("bearing_bore_diameter");
+  await page.getByRole("button", { name: "Match these" }).click();
+  await expect(page.getByText("2 classes, large with large")).toBeVisible();
+  await expect(page.getByText(/^Sort output shaft diameter at [\d.]+ mm and bearing bore diameter at [\d.]+ mm\.$/)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("With matched parts");
+  await page.getByLabel("Assemblies to simulate").fill("10");
+  await page.getByRole("button", { name: "Check with fresh assemblies" }).click();
+  await expect(page.getByText(/from 10 new assemblies/)).toBeVisible({ timeout: 60_000 });
   expect(errors).toEqual([]);
 });
 

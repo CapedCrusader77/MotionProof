@@ -247,15 +247,21 @@ def to_markdown(rep: dict[str, Any]) -> str:
                   f"{_pct(r['interval'][1])} | {r['fixed']} | {r['broken']} | {r['cure']} |"
                   for r in budget["mechanisms"]]
     gates = rep["analyses"].get("gates")
-    if gates and gates.get("gates"):
+    if gates and (gates.get("gates") or gates.get("matches")) and gates.get("interval"):
         lines += ["", "## Inspection gates", "",
                   f"{gates['passed']} of {gates['scenarios']} fresh assemblies made of accepted "
                   f"parts pass: {_pct(gates['pass_fraction'])} (interval "
                   f"{_pct(gates['interval'][0])} to {_pct(gates['interval'][1])}).", "",
-                  "| Dimension | Accept from | to |", "|---|---|---|"]
+                  ]
+        if gates["gates"]:
+            lines += ["| Dimension | Accept from | to | Gauge, U (k = 2) |", "|---|---|---|---|"]
         lines += [f"| {g['tolerance']} | " + " | ".join(
-            "no limit" if g[k] is None else f"{g[k]:g}" for k in ("low", "high")) + " |"
-            for g in gates["gates"]]
+            "no limit" if g[k] is None else f"{g[k]:g}" for k in ("low", "high"))
+            + f" | {g.get('uncertainty') or 'exact'} |" for g in gates["gates"]]
+        lines += [f"\nParts are sorted by {m['tolerances'][0]} and {m['tolerances'][1]} into "
+                  f"{m['classes']} classes and mated large with "
+                  f"{'small' if m['opposed'] else 'large'}."
+                  for m in gates.get("matches") or []]
     lines += ["", "## Manufacturing inputs", "",
               "| Tolerance | Nominal | Limits | Unit | Distribution | Confidence |",
               "|---|---|---|---|---|---|"]

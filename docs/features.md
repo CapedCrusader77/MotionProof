@@ -17,7 +17,8 @@
 | **Growing an experiment** | says how many assemblies a wanted precision takes and simulates only those that are missing |
 | **Before and after** | one experiment against another: the change of every pass rate with its interval, the assemblies that changed sides, and a list of what differs between the two ([details](comparing-experiments.md)) |
 | **Playback** | a stored assembly moves in 3D next to the nominal machine, its deviation drawn larger, in step with the charts of the run |
-| **Inspection gates** | what the pass rate becomes when a dimension is inspected and only a narrower band accepted; finds the gate that helps most and checks it with fresh assemblies ([details](inspection-gates.md)) |
+| **Inspection gates** | what the pass rate becomes when a dimension is inspected and only a narrower band accepted; finds the gate that helps most and checks it with fresh assemblies; the gauge may have an error ([details](inspection-gates.md)) |
+| **Matched parts** | selective assembly: two parts sorted into classes and mated class by class; finds the pairs where that helps ([details](inspection-gates.md#matched-parts)) |
 | **Optimisation** | Engineering Challenge: least-cost tolerances under a verified reliability bound, with a yield (scrap) cost model; [parts choice](parts-choice.md): cheapest catalogue combination (bearing grade, gearbox supplier, output encoder, motor, ...) that meets a motion target, or none |
 | **As-built** | point-cloud import, cleaning, ICP or datum registration, deviation maps, feature fits |
 | **Manufacturing** | hierarchical process variation (batch, setup, tool, part), drift, variance components, measured-dimension import |

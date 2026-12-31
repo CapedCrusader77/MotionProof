@@ -275,17 +275,25 @@ export interface Versus {
 export interface TableRow { line: number; id: string; status: "new" | "changed" | "same"; changes: { field: string; before: unknown; after: unknown }[]; notes: string[] }
 /** What reading a table of tolerances back would do. */
 export interface TablePlan { rows: TableRow[]; errors: { line: number; id: string; message: string }[]; ignored_columns: string[]; untouched: string[]; applied: boolean }
-export interface Gate { tolerance: string; low: number | null; high: number | null }
+/** `uncertainty` is that of the gauge, expanded with a coverage factor of 2 */
+export interface Gate { tolerance: string; low: number | null; high: number | null; uncertainty: number }
+/** Two dimensions by which parts are sorted into classes and mated: alike, or large with small. */
+export interface Match { tolerances: [string, string]; classes: number; opposed: boolean }
+export interface MatchSuggestions {
+  classes: number; without: number; judged_on: number; tried: number;
+  matches: (Match & { fit: boolean; scenarios: number; passed: number; pass_fraction: number; interval: [number, number]; gain: number })[];
+}
 export interface GateResult {
-  gates: (Gate & { accepted: number; unit: string })[]; scenarios: number; of: number; passed: number; pass_fraction: number | null;
+  gates: (Gate & { accepted: number; unit: string; wrongly_accepted?: number; wrongly_refused?: number })[];
+  matches: (Match & { edges: Dict<number[]> })[]; scenarios: number; of: number; passed: number; pass_fraction: number | null;
   interval: [number, number] | null; without: { scenarios: number; passed: number; pass_fraction: number; interval: [number, number] };
   confidence: number; notes: string[]; method: string;
 }
 export interface GateSuggestions {
   accept: number; without: number; judged_on: number; method: string; confidence: number;
-  gates: (Gate & { unit: string; accepted: number; scenarios: number; passed: number; pass_fraction: number; interval: [number, number]; gain: number })[];
+  gates: (Omit<Gate, "uncertainty"> & { unit: string; accepted: number; scenarios: number; passed: number; pass_fraction: number; interval: [number, number]; gain: number })[];
 }
-export interface GateCheck { status: string; gates: Gate[]; scenarios: number; passed: number; invalid: number; pass_fraction: number | null; interval: [number, number] | null; seed: number; notes: string[]; method: string }
+export interface GateCheck { status: string; gates: Gate[]; matches?: Match[]; scenarios: number; passed: number; invalid: number; pass_fraction: number | null; interval: [number, number] | null; seed: number; notes: string[]; method: string }
 /** What the error of a task is made of: the results without each mechanism, and with each alone. */
 export interface BudgetRow { key: string; title: string; cure: string; joints: Dict<{ name: string; value: number; unit: string }[]>; without: Dict | null; alone: Dict | null; range: BudgetRange }
 /** The smallest and the greatest result over all paces of the move. */

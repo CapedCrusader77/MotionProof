@@ -20,8 +20,8 @@ import numpy as np
 from scipy import stats
 
 
-def wilson_interval(successes: int, n: int, confidence: float = 0.95) -> tuple[float, float]:
-    """Wilson score interval for a binomial proportion."""
+def wilson_interval(successes: float, n: float, confidence: float = 0.95) -> tuple[float, float]:
+    """Wilson score interval for a binomial proportion. The counts may be effective ones."""
     if n <= 0:
         return 0.0, 1.0
     z = float(stats.norm.ppf(0.5 + confidence / 2))

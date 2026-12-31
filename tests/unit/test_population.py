@@ -18,7 +18,14 @@ import pytest
 from motionproof.experiments.runner import Experiment, ExperimentConfig, ExperimentError
 from motionproof.model import MechanicalModel
 from motionproof.statistics import population
-from motionproof.statistics.population import Gate, behind_gates, suggest, verify
+from motionproof.statistics.population import (
+    Gate,
+    Match,
+    behind_gates,
+    suggest,
+    suggest_matches,
+    verify,
+)
 from tests.conftest import single_joint_dict
 
 
@@ -206,3 +213,109 @@ def test_the_motion_of_a_run_shows_the_lost_motion(single_joint: Any) -> None:
     tool = np.array(out["actual"]["tool"][-1]) - np.array(out["nominal"]["tool"][-1])
     assert np.linalg.norm(tool) == pytest.approx(res.trace["ee_error"][-1], rel=1e-4)
     assert np.linalg.norm(tool) > 1e-3  # millimetres, not rounding
+
+
+def _phi(z: float) -> float:
+    return math.exp(-z * z / 2) / math.sqrt(2 * math.pi)
+
+
+def _area(z: float) -> float:
+    """The integral of the normal distribution function from minus infinity to z."""
+    return z * 0.5 * (1 + math.erf(z / math.sqrt(2))) + _phi(z)
+
+
+def test_a_gauge_with_an_error_by_formula(tmp_path: Path, spec) -> None:
+    """Parts uniform from 0 to 1, good up to 0.7, and a gate exactly there. A part of size x is
+    accepted with probability F((0.7 - x) / s), whose integrals are known."""
+    s = 0.05
+    design = np.random.default_rng(1).random((40_000, 2))
+    exp = made_up(tmp_path, design, ["x", "y"], design[:, 0] <= 0.7, spec)
+    out = behind_gates(exp, [Gate(tolerance="x", high=0.7, uncertainty=2 * s)])
+    accepted = s * (_area(0.7 / s) - _area(-0.3 / s))
+    good = s * (_area(0.7 / s) - _area(0.0))
+    gate = out["gates"][0]
+    assert gate["accepted"] == pytest.approx(accepted, abs=1e-4)
+    assert gate["wrongly_accepted"] == pytest.approx(accepted - good, abs=1e-4)
+    assert gate["wrongly_refused"] == pytest.approx(0.7 - good, abs=1e-4)
+    assert good / accepted == pytest.approx(0.9716, abs=1e-3)
+    assert out["pass_fraction"] == pytest.approx(good / accepted, abs=0.003)
+    assert out["interval"][0] < good / accepted < out["interval"][1]
+    # the effective number: (sum w)^2 / sum w^2, where the integral of F^2 is 0.7 - s / sqrt(pi)
+    assert out["scenarios"] == pytest.approx(
+        40_000 * 0.7**2 / (0.7 - s / math.sqrt(math.pi)), rel=0.01)
+    exact = behind_gates(exp, [Gate(tolerance="x", high=0.7)])
+    assert exact["pass_fraction"] == 1.0 and "wrongly_accepted" not in exact["gates"][0]
+
+
+def test_matched_classes_by_geometry(tmp_path: Path, spec) -> None:
+    """Shaft and bore uniform over the same zone, good when they differ by at most a third of it.
+    At random 1 - (2/3)^2 = 5/9 are. In three classes, like with like, all are. Mated the wrong way
+    round only the middle class is good: one third."""
+    design = np.random.default_rng(2).random((20_000, 2))
+    exp = made_up(tmp_path, design, ["x", "y"], np.abs(design[:, 0] - design[:, 1]) <= 1 / 3, spec)
+    alike = behind_gates(exp, [], [Match(tolerances=("x", "y"), classes=3)])
+    assert alike["without"]["pass_fraction"] == pytest.approx(5 / 9, abs=0.01)
+    assert alike["pass_fraction"] == 1.0
+    assert alike["scenarios"] == pytest.approx(20_000 / 3, rel=0.03)
+    assert alike["matches"][0]["edges"]["x"] == pytest.approx([1 / 3, 2 / 3])
+    wrong = behind_gates(exp, [], [Match(tolerances=("x", "y"), classes=3, opposed=True)])
+    assert wrong["pass_fraction"] == pytest.approx(1 / 3, abs=0.02)
+
+
+def test_the_pair_that_matters_is_found_with_its_order(tmp_path: Path, spec) -> None:
+    raw = spec | {"tolerances": [tolerance(n, 0.0, 1.0) for n in "xyzw"]}
+    design = np.random.default_rng(3).random((3000, 4))
+    # x and z add up; y and w have nothing to do with it
+    exp = made_up(tmp_path, design, list("xyzw"), design[:, 0] + design[:, 2] <= 4 / 3, raw)
+    out = suggest_matches(exp, 3)
+    best = out["matches"][0]
+    assert best["tolerances"] == ["x", "z"] and best["opposed"] and not best["fit"]
+    assert best["pass_fraction"] == 1.0 and out["without"] == pytest.approx(7 / 9, abs=0.03)
+    assert all(abs(m["gain"]) < 0.09 for m in out["matches"][1:])
+    with pytest.raises(ExperimentError, match="too few"):
+        suggest_matches(made_up(tmp_path, design[:100], list("xyzw"), np.ones(100, bool), raw), 3)
+
+
+def test_what_cannot_be_matched_is_refused(tmp_path: Path, spec) -> None:
+    raw = spec | {"tolerances": [
+        tolerance("x", 0.0, 1.0), tolerance("y", 0.0, 1.0),
+        tolerance("d", 0.0, 1.0, {"type": "discrete", "values": [0.0, 1.0]})]}
+    exp = made_up(tmp_path, np.random.default_rng(0).random((60, 3)), ["x", "y", "d"],
+                  np.ones(60, dtype=bool), raw)
+    with pytest.raises(ValueError, match="two different"):
+        Match(tolerances=("x", "x"))
+    with pytest.raises(ExperimentError, match="too few different values"):
+        behind_gates(exp, [], [Match(tolerances=("x", "d"), classes=3)])
+    with pytest.raises(ExperimentError, match="not a tolerance"):
+        behind_gates(exp, [], [Match(tolerances=("x", "nothing"))])
+    with pytest.raises(ExperimentError, match="either gated or matched"):
+        behind_gates(exp, [Gate(tolerance="x", high=0.5)], [Match(tolerances=("x", "y"))])
+    with pytest.raises(ExperimentError, match="one other only"):
+        behind_gates(exp, [], [Match(tolerances=("x", "y")), Match(tolerances=("y", "x"))])
+
+
+def test_fresh_assemblies_of_matched_parts_and_a_poor_gauge(tmp_path: Path) -> None:
+    """Two contributions to the backlash, each uniform from 0 to 9 mrad, allowed 12 together:
+    7/9 pass at random, all of them when large is mated with small in three classes."""
+    from tests.conftest import SINGLE_XML
+
+    raw = single_joint_dict()
+    one = raw["tolerances"][0] | {"upper": 0.009,
+                                  "distribution": {"type": "uniform", "low": 0.0, "high": 0.009}}
+    raw["tolerances"] = [one | {"id": n} for n in ("a", "b")]
+    raw["effects"] = [{"tolerance": n, "joint": "j", "target": "backlash"} for n in ("a", "b")]
+    (tmp_path / "single.xml").write_text(SINGLE_XML, encoding="utf-8")
+    config = ExperimentConfig.model_validate({
+        "name": "match", "task": {"type": "static_hold", "pose": {"j": 0.0}, "duration": 0.05},
+        "sampling": {"samples": 90, "seed": 4},
+        "constraints": [{"name": "play", "metric": "backlash", "op": "<=", "limit": 0.012}]})
+    exp = Experiment.create(MechanicalModel.from_dict(raw, tmp_path), config, tmp_path / "exp")
+    exp.run(workers=1)
+    pair = [Match(tolerances=("a", "b"), opposed=True)]
+    assert behind_gates(exp, [], pair)["pass_fraction"] == 1.0
+    fresh = verify(exp, [], 40, 1, pair)
+    assert fresh["passed"] == fresh["scenarios"] == 40 and fresh["matches"][0]["opposed"]
+    # a gauge as wide as the zone sorts nothing: about as many pass as without a gate
+    blind = verify(exp, [Gate(tolerance="a", high=0.003, uncertainty=10.0)], 90, 1)
+    sharp = verify(exp, [Gate(tolerance="a", high=0.003)], 90, 1)
+    assert sharp["pass_fraction"] == 1.0 and blind["interval"][0] < 7 / 9 < blind["interval"][1]

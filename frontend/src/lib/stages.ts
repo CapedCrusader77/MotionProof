@@ -35,7 +35,7 @@ export const STAGES: Stage[] = [
     s("versus", "Before and after", "experiment", "one experiment against another"),
     s("reports", "Reports", "project", "PDF, Markdown, JSON, CSV")] },
   { key: "improve", label: "Improve", screens: [
-    s("gates", "Inspection gates", "experiment", "sort the parts that decide"),
+    s("gates", "Inspection gates", "experiment", "sort or match the parts that decide"),
     s("optimisation", "Tolerance optimisation", "experiment", "cost against pass rate"),
     s("parts", "Parts choice", "experiment", "cheapest parts that still pass"),
     s("comparison", "Design comparison", "experiment", "two specifications on the same draws"),
