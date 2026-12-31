@@ -66,6 +66,7 @@ from motionproof.simulation.engine import SimulationError
 from motionproof.simulation.tasks import Task
 from motionproof.statistics import batch, population, promise, tighten, versus
 from motionproof.statistics.robustness import histogram, summarise
+from motionproof.tolerances import iso286
 from motionproof.tolerances import table as tolerance_tables
 from motionproof.tolerances.sampling import SamplingError, SamplingMethod, VariableSpace
 
@@ -575,6 +576,15 @@ def create_app(home: str | Path | None = None) -> FastAPI:
                                                                    exclude_none=True))
         services.edit_spec(store, model_id, mutate)
         return tolerance_list(model_id)
+
+    @app.get(f"{API}/tolerances/iso")
+    def tolerance_class(size: float = Query(gt=0, le=500, description="nominal size, mm"),
+                        code: str = Query(max_length=12, description="for example g6 or H7")
+                        ) -> dict[str, Any]:
+        """The limits of a size in an ISO 286 tolerance class, in mm."""
+        found = iso286.limits(size, code)
+        return {"nominal": found.nominal, "lower": found.lower, "upper": found.upper,
+                "name": found.name, "hole": found.hole}
 
     @app.get(f"{API}/tolerances/table")
     def tolerance_table(model_id: str) -> Response:

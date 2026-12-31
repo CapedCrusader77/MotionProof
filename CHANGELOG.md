@@ -26,6 +26,9 @@
   where it helps and checks them with fresh assemblies.
 * **Inspection gates know the error of the gauge** ([docs](docs/inspection-gates.md#a-gauge-with-an-error)):
   how many bad parts it lets through, how many good ones it refuses, and what is left of the gain.
+* **ISO tolerance classes** ([docs](docs/tolerance-modelling.md)). Type `g6` or `H7` as it stands on the drawing
+  and take its limits; `motionproof tolerance iso "20 H7" "20 p6"` names the fit. Mean and spread can be taken
+  from the Cp and Cpk that a supplier states.
 * **Run it again after a change.** An experiment can be run again on the model as it is now, with the same
   task, requirements and seed, so that *Before and after* compares every assembly with itself; Robustness says
   when the model has changed since. A new experiment can start from the set-up of another one.

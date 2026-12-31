@@ -783,6 +783,28 @@ def tolerance_inspect(model_file: Path) -> None:
         console.print(f"[{colour}]{f['severity']}[/] {f['tolerance'] or '-'}: {f['message']}")
 
 
+@tolerance_app.command("iso")
+@guard
+def tolerance_iso(size: Annotated[list[str], typer.Argument(
+        help="nominal sizes with their classes, for example '8 g6' '22 H7'")]) -> None:
+    """The limits of ISO 286 tolerance classes; of a hole and a shaft of one size also the fit."""
+    from motionproof.tolerances.iso286 import parse
+
+    found = [parse(text) for text in size]
+    table = Table("size", "upper mm", "lower mm", "from mm", "to mm")
+    for f in found:
+        table.add_row(f"{f.nominal:g} {f.name}", f"{f.upper:+.4g}", f"{f.lower:+.4g}",
+                      f"{f.nominal + f.lower:.7g}", f"{f.nominal + f.upper:.7g}")
+    console.print(table)
+    holes, shafts = [f for f in found if f.hole], [f for f in found if not f.hole]
+    if len(holes) == len(shafts) == 1 and holes[0].nominal == shafts[0].nominal:
+        low, high = (1000 * (holes[0].lower - shafts[0].upper),
+                     1000 * (holes[0].upper - shafts[0].lower))
+        kind = "clearance" if low >= 0 else "interference" if high <= 0 else "transition"
+        console.print(f"{holes[0].name}/{shafts[0].name}: {kind} fit, clearance {low:+.1f} to "
+                      f"{high:+.1f} um")
+
+
 @tolerance_app.command("export")
 @guard
 def tolerance_export(model_file: Path, output: Annotated[Path | None, typer.Option(

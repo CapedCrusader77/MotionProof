@@ -130,6 +130,8 @@ export const api = {
   configureMechanics: (body: { model_id: string } & Record<string, unknown>) =>
     request<T.ModelDetail>("/mechanics/configure", json("POST", body)),
 
+  /** The limits of a nominal size (mm) in an ISO 286 class such as g6 or H7. */
+  isoClass: (size: number, code: string) => request<{ nominal: number; lower: number; upper: number; name: string; hole: boolean }>(`/tolerances/iso${qs({ size, code })}`),
   toleranceTableUrl: (modelId: string) => `${BASE}/tolerances/table${qs({ model_id: modelId })}`,
   toleranceTable: (modelId: string, text: string, apply: boolean) => request<T.TablePlan>(`/tolerances/table${qs({ model_id: modelId })}`, json("POST", { text, apply })),
   tolerances: (modelId: string) => request<T.ToleranceList>(`/tolerances${qs({ model_id: modelId })}`),

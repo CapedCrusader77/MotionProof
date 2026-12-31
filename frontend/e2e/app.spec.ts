@@ -714,6 +714,29 @@ test("invalid tolerance input is reported, not accepted", async ({ page }) => {
   expect(r.status()).toBeLessThan(500);
 });
 
+test("limits come from an ISO class and the spread from Cp and Cpk", async ({ page }) => {
+  const errors = watchErrors(page);
+  await selectReferenceModel(page);
+  await page.goto("/#/tolerances");
+  await page.locator("tr.click").filter({ hasText: "output_shaft_diameter" }).click();
+  await page.getByLabel(/^ISO class/).fill("k6");
+  await page.getByRole("button", { name: "Take its limits" }).click();
+  await expect(page.getByText("8 k6, a shaft: +10 / +1 µm.")).toBeVisible();
+  await expect(page.getByLabel("Upper deviation")).toHaveValue("0.01");
+  await expect(page.getByLabel("Lower truncation")).toHaveValue("8.001");
+  await page.getByText("From Cp and Cpk").click();
+  await page.getByLabel("Cp", { exact: true }).fill("1.5");
+  await page.getByLabel("Cpk", { exact: true }).fill("1");
+  await page.getByLabel("Mean lies").selectOption("high");
+  await page.getByRole("button", { name: "Take them" }).click();
+  await expect(page.getByLabel("Mean", { exact: true })).toHaveValue("8.007"); // 5.5 + (1 - 1 / 1.5) 4.5 um
+  await expect(page.getByLabel("Standard deviation")).toHaveValue("0.001");
+  await page.getByLabel(/^ISO class/).fill("k99");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/There is no grade 99/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("a saved change is found in the history and undone", async ({ page }) => {
   const errors = watchErrors(page);
   await selectReferenceModel(page);

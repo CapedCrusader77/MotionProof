@@ -13,6 +13,13 @@ those scenarios are flagged `out_of_spec` and still evaluated.
 **Nominal assembly:** uses the nominal size when it lies inside the limits, otherwise the middle
 of the zone (an 8 g6 shaft is never exactly 8.000 mm).
 
+**ISO classes:** a dimension in mm takes its limits from a tolerance class of ISO 286-1 as it stands on the
+drawing: *8 g6* gives −0.005 / −0.014 mm. Sizes up to 500 mm, grades 01 to 16, the letters C to H, JS and K to
+S for holes and the same for shafts. The distribution follows the new limits. `motionproof tolerance iso "20 H7"
+"20 p6"` also names the fit. The tables (`motionproof/tolerances/iso286.py`) are entered by hand;
+`tests/unit/test_iso286.py` checks every entry against the formulas that the standard gives for them, and 24
+common classes one by one. They were not compared with the text of the standard: check a class that matters.
+
 **Correlation:** pairwise coefficients applied through a Gaussian copula; the coefficient is the
 correlation of the normal scores. Each pair records whether it is measured or assumed.
 Inconsistent sets of coefficients are rejected. Nothing is correlated unless you say so.
@@ -21,6 +28,10 @@ Inconsistent sets of coefficients are rejected. Nothing is correlated unless you
 (checked against a circular zone), runout as a total indicator reading plus a phase, and
 perpendicularity/parallelism/angularity as an angle. Flatness and circularity are stored but
 have no propagation model, and the validation panel says so.
+
+**From Cp and Cpk:** a normal distribution takes its mean and spread from the indices a supplier states: the
+spread is the width of the zone over 6 Cp, and the mean lies `(1 - Cpk / Cp)` of half the width off the middle,
+to the side you say.
 
 **Capability:** with process mean and standard deviation, Cp and Cpk are reported with warnings
 for assumed data, fewer than 30 measurements and Cpk below 1.0 or 1.33. The indices assume a
