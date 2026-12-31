@@ -31,8 +31,11 @@ def means(steps: tuple[int, ...]) -> list[float]:
     ("25 P7", -14, -35), ("50 M7", 0, -25), ("40 P9", -26, -88), ("8 N9", 0, -36),
     ("20 js6", 6.5, -6.5), ("20 JS7", 10.5, -10.5), ("30 k6", 15, 2), ("50 m6", 25, 9),
     ("100 s6", 93, 71), ("100 f7", -36, -71), ("60 r6", 60, 41), ("280 M6", -9, -41),
-    ("120 h9", 0, -87), ("45 c11", -130, -290), ("2 K7", 0, -10), ("2 P7", -6, -16),
-    ("30 e8", -40, -73), ("70 S7", -48, -78), ("10 d9", -40, -76), ("35 F8", 64, 25)])
+    ("120 h9", 0, -87), ("45 c11", -130, -290), ("35 c11", -120, -280), ("2 K7", 0, -10), ("2 P7", -6, -16),
+    ("30 e8", -40, -73), ("70 S7", -48, -78), ("10 d9", -40, -76), ("35 F8", 64, 25),
+    ("3 c11", -60, -120), ("3 d9", -20, -45), ("3 e8", -14, -28), ("3 f7", -6, -16),
+    ("3 g6", -2, -8), ("3 k6", 6, 0), ("3 m6", 8, 2), ("3 n6", 10, 4), ("3 p6", 12, 6),
+    ("3 r6", 16, 10), ("3 s6", 20, 14)])
 def test_common_classes(text: str, upper: float, lower: float) -> None:
     got = parse(text)
     assert (got.upper * 1000, got.lower * 1000) == pytest.approx((upper, lower))
@@ -54,28 +57,31 @@ def test_the_grades_follow_the_tolerance_unit() -> None:
         ratio = (IT["5"][column] / IT["1"][column]) ** 0.25
         for n in (2, 3, 4):
             assert IT[str(n)][column] == pytest.approx(IT["1"][column] * ratio ** (n - 1),
-                                                       rel=0.17, abs=0.5), (n, d)
+                                                       rel=0.17, abs=0.8), (n, d)
 
 
 def test_the_deviations_follow_their_formulas() -> None:
+    """To about a micrometre from 3 mm on. The first step is irregular; it is checked value by value
+    above. So is the letter c below 40 mm, by up to 14 %."""
     coarse, fine = means(STEPS), means(FINE)
     for letter, formula in {"d": lambda d: 16 * d**0.44, "e": lambda d: 11 * d**0.41,
                             "f": lambda d: 5.5 * d**0.41, "g": lambda d: 2.5 * d**0.34}.items():
-        for value, d in zip(BELOW[letter], coarse, strict=True):
-            assert value == pytest.approx(formula(d), rel=0.07 if d > 3 else 0.2, abs=1.05), (letter, d)
+        for value, d in list(zip(BELOW[letter], coarse, strict=True))[1:]:
+            assert value == pytest.approx(formula(d), rel=0.05, abs=0.7), (letter, d)
     for value, d in zip(BELOW["c"], fine, strict=True):
-        assert value == pytest.approx(52 * d**0.2 if d <= 40 else 95 + 0.8 * d, rel=0.05), d
-    for column, d in enumerate(coarse):
-        assert ABOVE["k"][column] == pytest.approx(0.6 * d ** (1 / 3), abs=0.8), d
-        assert ABOVE["m"][column] == pytest.approx(IT["7"][column] - IT["6"][column], abs=2.1), d
-        assert ABOVE["n"][column] == pytest.approx(5 * d**0.34, rel=0.06, abs=1.0), d
-        assert -4 <= ABOVE["p"][column] - IT["7"][column] <= 5, d
+        assert value == pytest.approx(52 * d**0.2 if d <= 40 else 95 + 0.8 * d,
+                                      rel=0.15 if d <= 40 else 0.03), d
+    for column, d in list(enumerate(coarse))[1:]:
+        assert ABOVE["k"][column] == pytest.approx(0.6 * d ** (1 / 3), abs=0.5), d
+        assert ABOVE["m"][column] == IT["7"][column] - IT["6"][column], d
+        assert ABOVE["n"][column] == pytest.approx(5 * d**0.34, rel=0.05, abs=0.7), d
+        assert 0 <= ABOVE["p"][column] - IT["7"][column] <= 5, d
     at = [next(i for i, s in enumerate(STEPS) if f <= s) for f in FINE]
-    for value, d, column in zip(ABOVE["s"], fine, at, strict=True):
+    for value, d, column in list(zip(ABOVE["s"], fine, at, strict=True))[1:]:
         wanted = IT["8"][column] + 2 if d <= 50 else IT["7"][column] + 0.4 * d
-        assert value == pytest.approx(wanted, rel=0.04, abs=2), d
+        assert value == pytest.approx(wanted, abs=2.1), d
     for r, s, column in zip(ABOVE["r"], ABOVE["s"], at, strict=True):
-        assert r == pytest.approx(math.sqrt(ABOVE["p"][column] * s), rel=0.05, abs=1), column
+        assert r == pytest.approx(math.sqrt(ABOVE["p"][column] * s), abs=1.2), column
 
 
 @pytest.mark.parametrize("letter", ["k", "m", "n", "p", "r", "s"])

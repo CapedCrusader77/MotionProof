@@ -17,7 +17,7 @@ of the zone (an 8 g6 shaft is never exactly 8.000 mm).
 drawing: *8 g6* gives −0.005 / −0.014 mm. Sizes up to 500 mm, grades 01 to 16, the letters C to H, JS and K to
 S for holes and the same for shafts. The distribution follows the new limits. `motionproof tolerance iso "20 H7"
 "20 p6"` also names the fit. The tables (`motionproof/tolerances/iso286.py`) are entered by hand;
-`tests/unit/test_iso286.py` checks every entry against the formulas that the standard gives for them, and 24
+`tests/unit/test_iso286.py` checks every entry against the formulas that the standard gives for them, and 36
 common classes one by one. They were not compared with the text of the standard: check a class that matters.
 
 **Correlation:** pairwise coefficients applied through a Gaussian copula; the coefficient is the
