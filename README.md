@@ -11,7 +11,7 @@
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2f6f4f"></a>
   <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3b5b92">
   <img alt="MuJoCo 3.14" src="https://img.shields.io/badge/physics-MuJoCo%203.14-555">
-  <img alt="tests" src="https://img.shields.io/badge/tests-692%20%2B%2022%20e2e-2f6f4f">
+  <img alt="tests" src="https://img.shields.io/badge/tests-817%20%2B%2027%20e2e-2f6f4f">
   <img alt="benchmarks" src="https://img.shields.io/badge/benchmarks-13%2F14%20pass-2f6f4f">
 </p>
 
@@ -104,7 +104,7 @@ flowchart LR
 
 <p align="center"><img src="docs/images/workflow-tour.gif" alt="Tour of the app: project, assembly in 3D, tolerances, virtual assemblies, robustness, sensitivity, error budget, inspection gates, parts choice and the sheets of the report" width="100%"></p>
 
-33 screens along six stages of work, drawn like an engineering drawing: what conforms is blue, what does
+35 screens along six stages of work, drawn like an engineering drawing: what conforms is blue, what does
 not is red, and a limit is a line hatched on the side that is not allowed. A REST API, a CLI and a
 [Python SDK](docs/python-sdk.md) do the same. Dark and light themes. Accounts keep their own workspaces.
 [All features](docs/features.md).

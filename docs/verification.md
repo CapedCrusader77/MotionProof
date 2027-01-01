@@ -7,7 +7,7 @@ What has been checked, how, and what has not.
   [`reference_calculations.py`](../benchmarks/reference_calculations.py), which uses only NumPy
   and SciPy and never imports MotionProof. Published outputs are reproducible byte for byte.
   Results: [`BENCHMARK_RESULTS.md`](../BENCHMARK_RESULTS.md).
-* **Tests.** 692 backend tests, including analytic physics checks, changed CAD solids against
+* **Tests.** 817 backend tests, including analytic physics checks, changed CAD solids against
   closed formulas, an API contract that no route answers 5xx to bad input, account isolation, and
   22 Playwright end-to-end tests against the real backend.
 * **External experimental validation.** Public measurements of other robots (Stäubli TX2-40,

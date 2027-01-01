@@ -1,6 +1,22 @@
 # Development status
 
-Updated 2026-12-25. Version 0.4.0.
+Updated 2027-01-01. Version 0.4.0.
+
+## Studies, decisions about parts and predictions for production (unreleased)
+
+| Item | State | Evidence | Limits |
+|---|---|---|---|
+| Rename, note and delete; history of a model with undo; a project as one file | Done | tests/integration/test_study_management.py, test_model_history.py, test_project_archive.py (foreign and damaged archives refused); E2E | a project file is limited to 1 GB packed and 4 GB unpacked |
+| A longer experiment that keeps what is simulated; other requirements without simulating; run again on a changed model | Done | identical to a run asked for at once (test_study_management.py, test_other_requirements.py); E2E | only random (not Latin hypercube) designs can grow |
+| Batch forecast and what could be promised | Done | tests/unit/test_batch.py, test_promise.py: by hand, published sample sizes, coverage over thousands of made-up experiments | machines are taken to be independent of each other |
+| Gates with a gauge error; matched parts | Done | tests/unit/test_population.py against integrals of the normal distribution and a geometric case | gauge error normal without bias; sorting into classes exact |
+| Closer tolerances from stored assemblies | Done | tests/unit/test_tighten.py: formulas, 400,000 new draws, coverage; one check of the published run with 900 fresh assemblies | closer zones only; uniform and normal kinds |
+| Winding temperature over time | Done | tests/physics/test_thermal.py: closed formulas and a separate integration | copper loss only, lumped bodies |
+| ISO 286 classes | Done | tests/unit/test_iso286.py: formulas of the standard and 36 common classes | not compared with the text of the standard |
+| Explore, links, keyboard shortcuts | Done | E2E; axe-core audit of the screens without findings when run (Explore was added after it) | seen at 1440 and 390 px |
+
+Not redone for these changes: the pictures in the README, the docs and the homepage still show the app
+without the screens *Closer tolerances* and *Explore*.
 
 ## Redesign, error budget, inspection gates and reports (unreleased)
 
