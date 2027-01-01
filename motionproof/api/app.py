@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.background import BackgroundTask
 
 import motionproof
 from motionproof import services
@@ -43,25 +44,29 @@ from motionproof.calibration.fit import (
 from motionproof.core.files import write_atomic
 from motionproof.core.schema import Feature, MechanicalModelSpec, Tolerance
 from motionproof.experiments.runner import (
+    Constraint,
     Experiment,
     ExperimentConfig,
     ExperimentError,
     default_workers,
     evaluate_scenario,
+    longer_name,
     versions,
 )
 from motionproof.model import ModelError
 from motionproof.optimisation import allocation as alloc
 from motionproof.optimisation import procurement as proc
 from motionproof.optimisation import worst_case
+from motionproof.persistence import archive, history
 from motionproof.persistence.store import NotFound, Store, default_home
 from motionproof.reporting import report as reporting
 from motionproof.sensitivity import analysis as sens
 from motionproof.sensitivity import mechanisms
 from motionproof.simulation.engine import SimulationError
 from motionproof.simulation.tasks import Task
-from motionproof.statistics import population, versus
+from motionproof.statistics import batch, population, promise, tighten, versus
 from motionproof.statistics.robustness import histogram, summarise
+from motionproof.tolerances import iso286
 from motionproof.tolerances import table as tolerance_tables
 from motionproof.tolerances.sampling import SamplingError, SamplingMethod, VariableSpace
 
@@ -76,6 +81,31 @@ class _Body(BaseModel):
 class ProjectIn(_Body):
     name: str = Field(min_length=1, max_length=120)
     description: str = ""
+
+
+class ProjectEdit(_Body):
+    name: str | None = Field(None, min_length=1, max_length=120)
+    description: str | None = Field(None, max_length=4000)
+
+
+class Description(_Body):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    note: str | None = Field(None, max_length=4000)
+
+
+class ExtendIn(_Body):
+    samples: int = Field(ge=2, le=100_000, description="assemblies of the longer experiment, those "
+                                                       "already simulated included")
+    name: str | None = Field(None, min_length=1, max_length=200)
+
+
+class JudgeIn(_Body):
+    constraints: list[Constraint] = Field(max_length=100)
+    name: str | None = Field(None, min_length=1, max_length=200)
+
+
+class TighterIn(_Body):
+    scales: dict[str, float] = Field(description="tolerance -> share of its present width")
 
 
 class ModelRef(_Body):
@@ -129,6 +159,13 @@ class TaskRun(_Body):
     motion: bool = Field(False, description="also say where every body is along the run")
 
 
+class HeatRun(TaskRun):
+    pause: float = Field(0.0, ge=0, le=86_400, description="s between two runs")
+    hold: bool = Field(False, description="the motors go on holding the load during the pause")
+    ambient: float = Field(25.0, ge=-100, le=200, description="degC around the motors")
+    hours: float = Field(8.0, gt=0, le=1000)
+
+
 class DrivesIn(_Body):
     model_id: str
     joints: list[str] = Field(min_length=1)
@@ -146,7 +183,7 @@ class ReplayIn(_Body):
 
 class OptimiseIn(_Body):
     kind: Literal["worst_case", "minimise", "allocation", "sobol", "one_at_a_time", "comparison",
-                  "procurement", "gates", "budget"]
+                  "procurement", "gates", "budget", "closer"]
     metric: str | None = None
     direction: Literal["maximise", "minimise"] = "maximise"
     algorithm: worst_case.Algorithm = "differential_evolution"
@@ -163,10 +200,13 @@ class OptimiseIn(_Body):
         None, description="'slot/option' -> CSV text of a measured batch for that option")
     gates: list[population.Gate] | None = Field(
         None, max_length=40, description="bands of the parts that a verification run accepts")
+    matches: list[population.Match] | None = Field(
+        None, max_length=20, description="dimensions by which parts are sorted and mated")
 
 
 class GatesIn(_Body):
-    gates: list[population.Gate] = Field(max_length=40)
+    gates: list[population.Gate] = Field(default_factory=list, max_length=40)
+    matches: list[population.Match] = Field(default_factory=list, max_length=20)
 
 
 class TableIn(_Body):
@@ -224,7 +264,16 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         app.add_exception_handler(exc_type, handler)
 
     def experiment(eid: str) -> Experiment:
-        return Experiment.open(store.experiment(eid)["directory"])
+        row = store.experiment(eid)
+        exp = Experiment.open(row["directory"])
+        exp.manifest["name"] = row["name"]  # it may have been renamed; the file stays as it was
+        return exp
+
+    def refuse_if_busy(ids: set[str], what: str) -> None:
+        busy = [j for j in jobs.active() if j["subject"] in ids]
+        if busy:
+            raise HTTPException(409, f"a job ({busy[0]['kind'].replace('_', ' ')}) is still "
+                                     f"running {what}; stop it or wait for it first")
 
     def measurement_path(project_id: str, name: str) -> Path:
         root = store.home / "projects" / project_id / "measurements"
@@ -278,6 +327,11 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         return store.project(project_id) | {
             "models": store.models(project_id), "experiments": store.experiments(project_id)}
 
+    @app.patch(f"{API}/projects/{{project_id}}")
+    def project_edit(project_id: str, body: ProjectEdit) -> dict[str, Any]:
+        store.describe("projects", project_id, name=body.name, description=body.description)
+        return store.project(project_id)
+
     @app.delete(f"{API}/projects/{{project_id}}")
     def project_delete(project_id: str, confirm: str = Query(...)) -> dict[str, Any]:
         if confirm != project_id:
@@ -285,12 +339,38 @@ def create_app(home: str | Path | None = None) -> FastAPI:
         mine = {project_id} | {row["id"] for rows in (
             store.models(project_id), store.experiments(project_id),
             store.artifacts(project_id=project_id)) for row in rows}
-        busy = [j for j in jobs.active() if j["subject"] in mine]
-        if busy:
-            raise HTTPException(409, f"a job ({busy[0]['kind'].replace('_', ' ')}) is still "
-                                     "running in this project; stop it or wait for it first")
+        refuse_if_busy(mine, "in this project")
         store.delete_project(project_id)
         return {"deleted": project_id}
+
+    @app.get(f"{API}/projects/{{project_id}}/archive")
+    def project_archive(project_id: str) -> FileResponse:
+        """The whole project as one file, to keep, to send or to open in another workspace."""
+        project = store.project(project_id)
+        with tempfile.NamedTemporaryFile(prefix="mp_archive_", suffix=".zip", delete=False) as tmp:
+            path = Path(tmp.name)
+        try:
+            archive.write(store, project_id, path)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
+        return FileResponse(path, media_type="application/zip",
+                            filename=archive.file_name(project),
+                            background=BackgroundTask(path.unlink, missing_ok=True))
+
+    @app.post(f"{API}/projects/import", status_code=201)
+    async def project_import(file: UploadFile = File(...)) -> dict[str, Any]:
+        """A project from a file that ``GET /projects/{id}/archive`` made, as a new one."""
+        with tempfile.TemporaryDirectory(prefix="mp_archive_") as tmp:
+            path, total = Path(tmp) / "project.zip", 0
+            with path.open("wb") as f:
+                while chunk := await file.read(1 << 20):
+                    total += len(chunk)
+                    if total > archive.MAX_PACKED:
+                        raise HTTPException(413, "the file exceeds the "
+                                                 f"{archive.MAX_PACKED >> 20} MB limit")
+                    f.write(chunk)
+            return await run_in_threadpool(archive.read, store, path)
 
     # ------------------------------------------------------------------ models
 
@@ -361,9 +441,37 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     def model_get(model_id: str) -> dict[str, Any]:
         return services.model_detail(store, model_id)
 
+    @app.patch(f"{API}/models/{{model_id}}")
+    def model_describe(model_id: str, body: Description) -> dict[str, Any]:
+        store.describe("models", model_id, name=body.name, note=body.note)
+        return store.model(model_id)
+
+    @app.delete(f"{API}/models/{{model_id}}")
+    def model_delete(model_id: str, confirm: str = Query(...)) -> dict[str, Any]:
+        """A model with all experiments and analyses that were made from it."""
+        if confirm != model_id:
+            raise HTTPException(400, "confirm must equal the model id")
+        row = store.model(model_id)
+        gone = {e["id"] for e in store.experiments(row["project_id"])
+                if e["model_id"] == model_id}
+        refuse_if_busy({model_id} | gone | {a["id"] for a in store.artifacts(model_id=model_id)},
+                       "on this model")
+        store.delete_model(model_id)
+        return {"deleted": model_id, "experiments": sorted(gone)}
+
     @app.put(f"{API}/models/{{model_id}}/spec")
     def model_put_spec(model_id: str, spec: dict[str, Any]) -> dict[str, Any]:
         services.save_spec(store, model_id, spec)
+        return services.model_detail(store, model_id)
+
+    @app.get(f"{API}/models/{{model_id}}/history")
+    def model_history(model_id: str) -> list[dict[str, Any]]:
+        """The edits of a model, the latest first, with what each of them changed."""
+        return history.versions(Path(store.model(model_id)["directory"]))
+
+    @app.post(f"{API}/models/{{model_id}}/history/{{number}}/restore")
+    def model_restore(model_id: str, number: int) -> dict[str, Any]:
+        services.restore_spec(store, model_id, number)
         return services.model_detail(store, model_id)
 
     @app.post(f"{API}/models/{{model_id}}/validate")
@@ -468,6 +576,15 @@ def create_app(home: str | Path | None = None) -> FastAPI:
                                                                    exclude_none=True))
         services.edit_spec(store, model_id, mutate)
         return tolerance_list(model_id)
+
+    @app.get(f"{API}/tolerances/iso")
+    def tolerance_class(size: float = Query(gt=0, le=500, description="nominal size, mm"),
+                        code: str = Query(max_length=12, description="for example g6 or H7")
+                        ) -> dict[str, Any]:
+        """The limits of a size in an ISO 286 tolerance class, in mm."""
+        found = iso286.limits(size, code)
+        return {"nominal": found.nominal, "lower": found.lower, "upper": found.upper,
+                "name": found.name, "hole": found.hole}
 
     @app.get(f"{API}/tolerances/table")
     def tolerance_table(model_id: str) -> Response:
@@ -588,6 +705,17 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             model = model.with_drives(body.drives)
         return requirements(model, body.task)
 
+    @app.post(f"{API}/tasks/heat")
+    def task_heat(body: HeatRun) -> dict[str, Any]:
+        """How warm the motors get when the task is repeated for hours."""
+        from motionproof.transmissions.thermal import of_task
+
+        model = services.load_model(store, body.model_id)
+        if body.drives is not None:
+            model = model.with_drives(body.drives)
+        return of_task(model, body.task, body.values, body.pause, body.hold, body.ambient,
+                       body.hours)
+
     @app.post(f"{API}/mechanics/suggest")
     def mechanics_suggest(body: DrivesIn) -> dict[str, Any]:
         """Invented drives, sized for the joints, to start with. Nothing is saved."""
@@ -637,6 +765,75 @@ def create_app(home: str | Path | None = None) -> FastAPI:
                          if p.stem not in ("manifest",)],
         }
 
+    @app.patch(f"{API}/experiments/{{experiment_id}}")
+    def experiment_describe(experiment_id: str, body: Description) -> dict[str, Any]:
+        store.describe("experiments", experiment_id, name=body.name, note=body.note)
+        return store.experiment(experiment_id)
+
+    @app.delete(f"{API}/experiments/{{experiment_id}}")
+    def experiment_delete(experiment_id: str, confirm: str = Query(...)) -> dict[str, Any]:
+        if confirm != experiment_id:
+            raise HTTPException(400, "confirm must equal the experiment id")
+        store.experiment(experiment_id)
+        refuse_if_busy({experiment_id}, "on this experiment")
+        store.delete_experiment(experiment_id)
+        return {"deleted": experiment_id}
+
+    @app.post(f"{API}/experiments/{{experiment_id}}/extend", status_code=201)
+    def experiment_extend(experiment_id: str, body: ExtendIn) -> dict[str, Any]:
+        """The same experiment with more assemblies: a new one that starts with these results."""
+        refuse_if_busy({experiment_id}, "on this experiment")
+        row = store.experiment(experiment_id)
+        exp = experiment(experiment_id)
+        name = body.name or longer_name(row["name"], exp.total, body.samples)
+        eid, directory = store.new_experiment_dir(row["project_id"])
+        exp.extend(body.samples, directory, eid, name)
+        return store.register_experiment(eid, row["project_id"], row["model_id"], name, directory)
+
+    @app.post(f"{API}/experiments/{{experiment_id}}/judge", status_code=201)
+    def experiment_judge(experiment_id: str, body: JudgeIn) -> dict[str, Any]:
+        """The same assemblies held against other requirements, as a new experiment. Nothing is
+        simulated."""
+        refuse_if_busy({experiment_id}, "on this experiment")
+        row = store.experiment(experiment_id)
+        name = body.name or f"{row['name']}, other requirements"
+        eid, directory = store.new_experiment_dir(row["project_id"])
+        exp = experiment(experiment_id).judged_by(body.constraints, directory, eid, name)
+        out = store.register_experiment(eid, row["project_id"], row["model_id"], name, directory)
+        results = exp.results()
+        if results:
+            services.record_summary(store, eid, exp, "completed" if len(results) == exp.total
+                                    else "interrupted")
+            out = store.experiment(eid)
+        return out
+
+    @app.post(f"{API}/experiments/{{experiment_id}}/tighter")
+    def experiment_tighter(experiment_id: str, body: TighterIn) -> dict[str, Any]:
+        """The pass rates with closer tolerances, from the assemblies that are simulated."""
+        return tighten.tighter(experiment(experiment_id), body.scales)
+
+    @app.get(f"{API}/experiments/{{experiment_id}}/tighter/rank")
+    def experiment_tighter_rank(experiment_id: str,
+                                factor: float = Query(0.8, ge=0.05, le=0.99)) -> dict[str, Any]:
+        """What closing each zone alone would gain."""
+        return tighten.rank(experiment(experiment_id), factor)
+
+    @app.get(f"{API}/experiments/{{experiment_id}}/batch")
+    def experiment_batch(experiment_id: str,
+                         size: int = Query(20, ge=1, le=batch.MAX_BATCH),
+                         good: int | None = Query(None, ge=1, le=batch.MAX_BATCH)
+                         ) -> dict[str, Any]:
+        """What the simulated assemblies say about a batch of machines that is to be built."""
+        exp = experiment(experiment_id)
+        return batch.of_experiment(exp.manifest, exp.results(), size, good)
+
+    @app.get(f"{API}/experiments/{{experiment_id}}/promise")
+    def experiment_promise(experiment_id: str, share: float = Query(0.95, ge=0.5, le=0.9999)
+                           ) -> dict[str, Any]:
+        """The value of every judged metric that this share of all machines will keep."""
+        exp = experiment(experiment_id)
+        return promise.of_experiment(exp.manifest, exp.results(), share)
+
     @app.get(f"{API}/experiments/{{experiment_id}}/progress")
     def experiment_progress(experiment_id: str) -> dict[str, Any]:
         row = store.experiment(experiment_id)
@@ -678,12 +875,18 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     @app.post(f"{API}/experiments/{{experiment_id}}/gates")
     def experiment_gates(experiment_id: str, body: GatesIn) -> dict[str, Any]:
         """Pass rate behind inspection gates, from the scenarios that are already simulated."""
-        return population.behind_gates(experiment(experiment_id), body.gates)
+        return population.behind_gates(experiment(experiment_id), body.gates, body.matches)
 
     @app.get(f"{API}/experiments/{{experiment_id}}/gates/suggest")
     def experiment_gates_suggest(experiment_id: str,
                                  accept: float = Query(0.8, gt=0, lt=1)) -> dict[str, Any]:
         return population.suggest(experiment(experiment_id), accept)
+
+    @app.get(f"{API}/experiments/{{experiment_id}}/matches/suggest")
+    def experiment_matches_suggest(experiment_id: str,
+                                   classes: int = Query(3, ge=2, le=10)) -> dict[str, Any]:
+        """The pairs of dimensions whose matching in classes helps most."""
+        return population.suggest_matches(experiment(experiment_id), classes)
 
     @app.get(f"{API}/experiments/{{experiment_id}}/versus/{{before}}")
     def experiment_versus(experiment_id: str, before: str) -> dict[str, Any]:
@@ -729,10 +932,11 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             raise ValueError(f"{body.kind} needs a metric")
         if body.kind == "allocation" and body.allocation is None:
             raise ValueError("allocation needs an allocation configuration")
-        if body.kind == "comparison" and not body.variants:
+        if body.kind in ("comparison", "closer") and not body.variants:
             raise ValueError("comparison needs at least one variant")
-        if body.kind == "gates" and not body.gates:
-            raise ValueError("a verification needs at least one gate")
+        if body.kind == "gates" and not body.gates and not body.matches:
+            raise ValueError("a verification needs at least one gate or one pair of matched "
+                             "dimensions")
         if body.kind == "procurement":
             if body.procurement is None:
                 raise ValueError("procurement needs an options configuration")
@@ -803,10 +1007,14 @@ def create_app(home: str | Path | None = None) -> FastAPI:
                 out = mechanisms.over_population(exp, body.samples, progress, cancel)
             elif body.kind == "gates":
                 out = population.verify(exp, body.gates or [], body.samples, body.seed,
-                                        progress=progress, cancel=cancel)
+                                        body.matches, progress=progress, cancel=cancel)
             else:
-                out = alloc.compare_specs(model, cfg, body.variants or {}, body.samples,
-                                               body.seed)
+                # a check of closer zones must not meet the assemblies it was judged on
+                seed = body.seed + (cfg.sampling.seed + 104_729 if body.kind == "closer" else 0)
+                out = alloc.compare_specs(model, cfg, body.variants or {}, body.samples, seed,
+                                          progress, cancel)
+                if out.get("status") == "cancelled":
+                    return {"kind": body.kind, "status": "cancelled"}
             write_atomic(exp.directory / f"{body.kind}.json", json.dumps(out, default=float))
             return {"kind": body.kind, "status": out.get("status", "completed")}
         return jobs.submit(body.kind, experiment_id, work)
@@ -814,7 +1022,7 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     @app.get(f"{API}/experiments/{{experiment_id}}/analyses/{{name}}")
     def experiment_analysis_file(experiment_id: str, name: str) -> Any:
         if name not in ("worst_case", "minimise", "allocation", "sobol", "one_at_a_time",
-                        "comparison", "procurement", "gates", "budget"):
+                        "comparison", "procurement", "gates", "budget", "closer"):
             raise NotFound(f"unknown analysis {name!r}")
         path = experiment(experiment_id).directory / f"{name}.json"
         job_state = jobs.latest(experiment_id, name)

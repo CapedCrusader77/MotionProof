@@ -4,16 +4,18 @@ import { api } from "../lib/api";
 import { useAsync } from "../hooks/useAsync";
 import { useExperiment } from "../hooks/useModel";
 import { useApp } from "../stores/app";
-import type { Constraint, PopulationColumns, SetupChange, Versus, VersusPart } from "../lib/types";
-import { nameOf, plainName, unitText, words } from "../lib/names";
-import { Alert, Empty, Load, NeedSelection, Panel, Screen, cap, fmt, metricFmt, metricLabel, metricUnit, pct, signed } from "../components/ui";
+import type { Constraint, PopulationColumns, Versus, VersusPart } from "../lib/types";
+import { rerun } from "../lib/rerun";
+import { nameOf } from "../lib/names";
+import { Alert, Empty, Load, NeedSelection, Panel, Screen, cap, fmt, metricFmt, metricLabel, metricUnit, pct } from "../components/ui";
 import { Population, Shift } from "../components/charts";
+import { Changes } from "../components/Changes";
 
 const whole = (n: number) => n.toLocaleString("en-GB");
 const points = (v: number, digits = 1) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(100 * v).toFixed(digits)}`;
 
 export function VersusScreen() {
-  const { projectId, experimentId, go } = useApp();
+  const { projectId, experimentId } = useApp();
   const exp = useExperiment();
   const list = useAsync(projectId ? () => api.experiments(projectId) : null, [projectId, experimentId]);
   const others = useMemo(() => (list.data ?? []).filter((e) => e.id !== experimentId && e.summary && e.summary.scenarios.valid > 0).sort((a, b) => b.created.localeCompare(a.created) || b.id.localeCompare(a.id)), [list.data, experimentId]);
@@ -31,7 +33,7 @@ export function VersusScreen() {
       <Load state={list}>{() => others.length === 0 ? <p className="muted" style={{ padding: "4px 18px" }}>There is no other finished experiment in this project.</p> : (
         <div className="list">{others.map((e) => <button key={e.id} className={`list-item ${e.id === other?.id ? "selected" : ""}`} aria-current={e.id === other?.id} onClick={() => setChosen(e.id)}>
           <span className="name">{e.name}<small>{whole(e.summary!.scenarios.completed)} assemblies, {pct(e.summary!.all_constraints.pass_fraction, 0)} pass</small></span></button>)}</div>)}</Load></>}>
-      {!other ? list.data && <Empty title="Nothing to compare with yet" action={<button className="btn" onClick={() => go("builder")}>Build another experiment</button>}>Change a tolerance, a drive or a part, and run the same experiment again. With the same seed both have the same assemblies, and every one can be compared with itself.</Empty>
+      {!other ? list.data && <Empty title="Nothing to compare with yet" action={experimentId ? <button className="btn" onClick={() => void rerun(experimentId)}>Run it again on the model as it is now</button> : undefined}>Change a tolerance, a drive or a part, and run the same experiment again. With the same seed both have the same assemblies, and every one can be compared with itself.</Empty>
         : v.error ? <Alert kind="warn">{cap(v.error)}.</Alert> : <Load state={v} label="Comparing">{(x) => <Result key={`${x.before.id}${x.after.id}`} d={x} />}</Load>}
     </Screen>
   );
@@ -86,29 +88,5 @@ function Both({ c, a, b, names }: { c: Constraint; a: PopulationColumns; b: Popu
       <h3 className="muted" style={{ fontWeight: 500, marginTop: 14 }}>{names[1]}</h3>
       <Population items={y} limit={c.limit * k} op={c.op} unit={u} label={label} height={190} range={range} beside={x.map((q) => q.v)} />
     </Panel>
-  );
-}
-
-const show = (v: unknown): string => (typeof v === "number" ? fmt(v, 6) : v === null || v === undefined ? "none" : typeof v === "string" ? unitText(v) || v : typeof v === "boolean" ? (v ? "yes" : "no") : JSON.stringify(v));
-const KINDS: Record<string, string> = { tolerance: "", drive: "Drive of ", operating: "Operation: ", requirement: "Requirement: ", "gear stage": "Gear stage ", fit: "Fit ", "held joint": "Held joint ", fixed: "Held at a value: " };
-interface Zone { nominal: number; lower: number; upper: number; unit: string; distribution: Record<string, unknown> }
-/** A tolerance as on a drawing, and how the parts lie in it. */
-function Size({ of }: { of: Zone | null }) {
-  if (!of) return <>none</>;
-  const even = of.lower === -of.upper, d = of.distribution as { type: string; low?: number; high?: number; std?: number };
-  const parts = [d.type === "truncated_normal" ? "normal, cut" : words(d.type).toLowerCase(), d.std !== undefined ? `standard deviation ${fmt(d.std, 3)}` : "", d.low !== undefined && d.high !== undefined ? `${fmt(d.low, 6)} to ${fmt(d.high, 6)}` : ""].filter(Boolean);
-  return <>{fmt(of.nominal, 6)} {even ? `±${fmt(of.upper, 4)}` : `${signed(of.upper, 4)} / ${signed(of.lower, 4)}`} {unitText(of.unit)}<small>{parts.join(", ")}</small></>;
-}
-
-/** Everything that differs, one row per dimension, drive or setting. */
-function Changes({ rows, names }: { rows: SetupChange[]; names: [string, string] }) {
-  const things = useMemo(() => { const m = new Map<string, SetupChange[]>(); for (const r of rows) { const key = `${r.kind}|${r.name}`; m.set(key, [...(m.get(key) ?? []), r]); } return [...m.values()]; }, [rows]);
-  return (
-    <div className="table-wrap"><table className="grid"><thead><tr><th>What</th><th><span className="sr-only">Details</span></th><th className="num">{names[0] === names[1] ? "Before" : names[0]}</th><th className="num">{names[0] === names[1] ? "Now" : names[1]}</th></tr></thead><tbody>
-      {things.flatMap((same) => same.map((r, i) => (
-        <tr key={`${r.kind}${r.name}${r.field}`} className={i ? "same" : ""}><td>{i === 0 && <b style={{ fontWeight: 600 }}>{cap(`${KINDS[r.kind] ?? words(r.kind)}${r.name ? (KINDS[r.kind] ? plainName(r.name) : nameOf(r.name)) : ""}`)}</b>}</td>
-          <td className="muted">{cap(r.field.replace("distribution.", "").replace(/^std$/, "standard deviation").replace(/[._]/g, " "))}</td>{r.kind === "tolerance" ? <><td className="num"><Size of={r.before as Zone | null} /></td><td className="num"><Size of={r.after as Zone | null} /></td></>
-            : <><td className="num">{show(r.before)}</td><td className="num">{show(r.after)}</td></>}</tr>)))}
-    </tbody></table></div>
   );
 }

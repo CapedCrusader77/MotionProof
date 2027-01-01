@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -140,6 +141,27 @@ def apply_conditions(spec: MechanicalModelSpec, variant: Variant, operating: dic
                 jv.lead_error += growth * float(operating["temperature_change"])
 
 
+def judge(metrics: dict[str, float], config: ExperimentConfig
+          ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Every requirement against the metrics of one run: the checks, and those that fail."""
+    checks: dict[str, dict[str, Any]] = {}
+    failures: list[dict[str, Any]] = []
+    for c in config.constraints:
+        if c.metric not in metrics:
+            raise ExperimentError(
+                f"constraint {c.name!r}: metric {c.metric!r} is not produced by task "
+                f"{config.task.type!r}; available: {sorted(metrics)}")
+        value = metrics[c.metric]
+        ok, margin = c.check(value)
+        checks[c.name] = {"value": value, "passed": ok, "margin": margin}
+        if not ok:
+            failures.append({
+                "category": c.category, "severity": "requirement_violation",
+                "constraint": f"{c.metric} {c.op} {c.limit:g}", "name": c.name,
+                "value": value, "limit": c.limit, "evidence": "model_predicted"})
+    return checks, failures
+
+
 def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
                       row: dict[str, float], keep_trace: bool = False,
                       motion: bool = False,
@@ -156,22 +178,7 @@ def evaluate_scenario(model: MechanicalModel, config: ExperimentConfig,
         variant = adjust(variant)
     result = model.engine.run(variant, apply_operating(config.task, operating),
                               keep_trace or motion)
-    checks: dict[str, dict[str, Any]] = {}
-    failures: list[dict[str, Any]] = []
-    if result.valid:
-        for c in config.constraints:
-            if c.metric not in result.metrics:
-                raise ExperimentError(
-                    f"constraint {c.name!r}: metric {c.metric!r} is not produced by task "
-                    f"{config.task.type!r}; available: {sorted(result.metrics)}")
-            value = result.metrics[c.metric]
-            ok, margin = c.check(value)
-            checks[c.name] = {"value": value, "passed": ok, "margin": margin}
-            if not ok:
-                failures.append({
-                    "category": c.category, "severity": "requirement_violation",
-                    "constraint": f"{c.metric} {c.op} {c.limit:g}", "name": c.name,
-                    "value": value, "limit": c.limit, "evidence": "model_predicted"})
+    checks, failures = judge(result.metrics, config) if result.valid else ({}, [])
     for v in variant.violations:
         failures.append({"category": v["category"], "severity": "assembly_violation",
                          "constraint": v["message"], "name": v["subject"],
@@ -226,6 +233,12 @@ def versions() -> dict[str, str]:
             "python": platform.python_version(), "platform": platform.platform()}
 
 
+def longer_name(name: str, before: int, now: int) -> str:
+    """The name of an extended experiment: the number of assemblies in it, if there is one."""
+    changed = re.sub(rf"(?<![\d.,]){before}(?![\d.,]*\d)", str(now), name)
+    return changed if changed != name else f"{name}, {now} assemblies"
+
+
 class Experiment:
     """An experiment bound to a directory. Create with ``Experiment.create`` or ``open``."""
 
@@ -239,7 +252,8 @@ class Experiment:
 
     @classmethod
     def create(cls, model: MechanicalModel, config: ExperimentConfig, directory: str | Path,
-               experiment_id: str | None = None) -> Experiment:
+               experiment_id: str | None = None, extends: dict[str, Any] | None = None
+               ) -> Experiment:
         out = Path(directory)
         if (out / "manifest.json").exists():
             raise ExperimentError(f"{out} already holds an experiment; manifests are immutable")
@@ -281,7 +295,7 @@ class Experiment:
                 "correlation": None if space.correlation is None else space.correlation.tolist(),
             },
             "versions": versions(),
-        }
+        } | ({"extends": extends} if extends else {})
         out.mkdir(parents=True, exist_ok=True)
         write_atomic(out / "manifest.json", json.dumps(manifest, indent=1))
         return cls(out, manifest)
@@ -292,6 +306,78 @@ class Experiment:
         if not path.is_file():
             raise ExperimentError(f"no experiment manifest in {directory}")
         return cls(Path(directory), json.loads(path.read_text(encoding="utf-8")))
+
+    def extend(self, samples: int, directory: str | Path, experiment_id: str | None = None,
+               name: str | None = None) -> Experiment:
+        """The same experiment with more assemblies, as a new one: this one stays as it is.
+
+        A random sequence with the same seed starts with the same draws, so the assemblies that are
+        already simulated are the first ones of the longer experiment and their results are taken
+        over. That is only done when they really are the same: the first rows of the new design must
+        equal the old ones exactly, and stored assemblies, simulated again, must give what is
+        stored."""
+        cfg, old = self.config, self.manifest["design"]["values"]
+        if cfg.sampling.replicates != 1:
+            raise ExperimentError("an experiment of several replicates cannot be extended; create "
+                                  "one with more assemblies in each")
+        if samples <= len(old):
+            raise ExperimentError(f"the experiment already has {len(old)} assemblies; ask for more")
+        model = self.model()
+        if model.fingerprint != self.manifest["model"]["fingerprint"]:
+            raise ExperimentError("the model was changed since this experiment was created, so new "
+                                  "assemblies would not belong to the old ones; create a new "
+                                  "experiment")
+        config = ExperimentConfig.model_validate(cfg.model_dump() | {
+            "name": name or cfg.name,
+            "sampling": cfg.sampling.model_dump() | {"samples": samples}})
+        space = VariableSpace.from_model(model.spec, config.operating)
+        design = space.design(cfg.sampling.method, samples, cfg.sampling.seed)
+        if design.values[:len(old)].tolist() != old:
+            raise ExperimentError(
+                f"with {cfg.sampling.method.replace('_', ' ')} sampling a longer design does not "
+                "start with the assemblies of this one, so none of them can be kept; create a new "
+                "experiment")
+        done = self.results()
+        for r in {len(done) // 2: None, len(done) - 1: None} if done else ():
+            if not self.replay(done[r]["id"], model)["reproduced"]:
+                raise ExperimentError(f"{done[r]['id']} simulated again does not give its stored "
+                                      "result (another version of MotionProof or MuJoCo?), so old "
+                                      "and new assemblies must not be mixed; create a new "
+                                      "experiment")
+        out = Experiment.create(model, config, directory, experiment_id, extends={
+            "id": self.manifest["id"], "scenarios": len(done)})
+        write_atomic(out.results_path, "".join(json.dumps(r) + "\n" for r in done))
+        return out
+
+    def judged_by(self, constraints: list[Constraint], directory: str | Path,
+                  experiment_id: str | None = None, name: str | None = None) -> Experiment:
+        """The same assemblies held against other requirements, as a new experiment.
+
+        What a requirement judges is stored with every assembly, so nothing is simulated. What was
+        not run yet can be run in the new experiment as in this one."""
+        names = [c.name for c in constraints]
+        if len(set(names)) != len(names):
+            raise ExperimentError("two requirements have the same name")
+        config = self.config.model_copy(update={
+            "name": name or self.config.name, "constraints": list(constraints)})
+        out = Path(directory)
+        if (out / "manifest.json").exists():
+            raise ExperimentError(f"{out} already holds an experiment; manifests are immutable")
+        rows = []
+        for r in self.results():
+            checks, failures = judge(r["metrics"], config) if r["valid"] else ({}, [])
+            failures += [f for f in r["failures"] if f["severity"] == "assembly_violation"]
+            rows.append(r | {"constraints": checks, "failures": failures,
+                             "passed": bool(r["valid"] and not failures)})
+        manifest = self.manifest | {
+            "id": experiment_id or out.name, "name": config.name,
+            "created": datetime.now(UTC).isoformat(timespec="seconds"),
+            "config": config.model_dump(mode="json"),
+            "judged_from": {"id": self.manifest["id"], "scenarios": len(rows)}}
+        out.mkdir(parents=True, exist_ok=True)
+        write_atomic(out / "manifest.json", json.dumps(manifest, indent=1))
+        write_atomic(out / "results.jsonl", "".join(json.dumps(r) + "\n" for r in rows))
+        return Experiment(out, manifest)
 
     # ------------------------------------------------------------------ data
 

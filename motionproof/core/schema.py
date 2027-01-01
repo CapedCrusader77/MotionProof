@@ -293,6 +293,16 @@ class Motor(_Model):
     supply_voltage: float | None = Field(default=None, gt=0, description="V at the winding")
     thermal_resistance: float | None = Field(
         default=None, gt=0, description="K/W, winding to ambient (steady state)")
+    # how fast it warms up (see transmissions.thermal); without these only the end state is known
+    thermal_time_constant: float | None = Field(
+        default=None, gt=0, description="s, of the motor as a whole")
+    winding_housing_resistance: float | None = Field(
+        default=None, gt=0, description="K/W, the part of the thermal resistance that lies "
+                                        "between winding and housing")
+    winding_time_constant: float | None = Field(
+        default=None, gt=0, description="s, of the winding against the housing")
+    max_winding_temperature: float | None = Field(
+        default=None, description="degC, highest temperature the winding may reach")
     winding_inductance: float | None = Field(
         default=None, gt=0, description="H, phase; with the resistance, the electrical time "
                                         "constant that rolls stepper torque off at speed")

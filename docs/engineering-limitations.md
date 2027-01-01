@@ -14,7 +14,8 @@ reliability.
   friction is optional; there is no pre-sliding displacement.
 * The motor is a position-controlled torque source within its torque-speed limit, or optionally
   an open-loop stepper that can lose steps, with cogging and an inductive torque roll-off.
-  The thermal model is a steady-state winding temperature rise; no thermal transients.
+  The winding temperature follows copper loss through one or two lumped bodies; no iron losses, no
+  heat from the gearbox, and the torque does not fall when the magnets are warm.
 * Geometric tolerances are scalar deviations, not full GD&T zones.
 * Real geometry varies per part for the parametric reference design (Level A) and for cylindrical
   features of STEP imports (Level B). Planes, gear teeth and free-form surfaces of imported parts

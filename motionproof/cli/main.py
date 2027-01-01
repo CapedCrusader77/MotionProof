@@ -11,7 +11,7 @@ import math
 import os
 import tempfile
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 
 import typer
 import yaml
@@ -27,14 +27,16 @@ from motionproof.persistence.store import NotFound, Store
 
 app = typer.Typer(help="MotionProof: tolerance-to-dynamics verification for mechanical "
                        "assemblies.", no_args_is_help=True, add_completion=False)
+project_app = typer.Typer(help="Projects of the workspace.", no_args_is_help=True)
 model_app = typer.Typer(help="Mechanical model files.", no_args_is_help=True)
 tolerance_app = typer.Typer(help="Tolerance specifications.", no_args_is_help=True)
 assembly_app = typer.Typer(help="Virtual as-manufactured assemblies.", no_args_is_help=True)
 experiment_app = typer.Typer(help="Virtual manufacturing experiments.", no_args_is_help=True)
 calibration_app = typer.Typer(help="Calibration against measurements.", no_args_is_help=True)
 reference_app = typer.Typer(help="Synthetic reference design.", no_args_is_help=True)
-for name, sub in (("model", model_app), ("tolerance", tolerance_app),
-                  ("assembly", assembly_app), ("experiment", experiment_app),
+for name, sub in (("project", project_app), ("model", model_app),
+                  ("tolerance", tolerance_app), ("assembly", assembly_app),
+                  ("experiment", experiment_app),
                   ("calibration", calibration_app), ("reference", reference_app)):
     app.add_typer(sub, name=name)
 
@@ -44,7 +46,7 @@ HomeOpt = Annotated[Path | None, typer.Option("--home", help="Workspace director
                                               "(default: ./workspace or $MOTIONPROOF_HOME).")]
 
 
-def fail(message: str, code: int = 2) -> None:
+def fail(message: str, code: int = 2) -> NoReturn:
     err.print(f"[red]error:[/red] {message}")
     raise typer.Exit(code)
 
@@ -95,6 +97,45 @@ def main(version: Annotated[bool, typer.Option("--version", help="Show the versi
     if version:
         console.print(f"motionproof {motionproof.__version__}")
         raise typer.Exit
+
+
+@project_app.command("list")
+@guard
+def project_list(home: HomeOpt = None) -> None:
+    """The projects of the workspace."""
+    store = Store(home)
+    table = Table("id", "name", "models", "experiments", "description")
+    for p in store.projects():
+        table.add_row(p["id"], p["name"], str(len(store.models(p["id"]))),
+                      str(len(store.experiments(p["id"]))), p["description"] or "")
+    console.print(table)
+
+
+@project_app.command("export")
+@guard
+def project_export(project: str, output: Annotated[Path | None, typer.Argument(
+        help="file to write; by default named after the project")] = None,
+        home: HomeOpt = None) -> None:
+    """Pack a project with its models, experiments and analyses into one file."""
+    from motionproof.persistence import archive
+
+    store = Store(home)
+    target = output or Path(archive.file_name(store.project(project)))
+    if target.exists():
+        fail(f"{target} exists already")
+    said = archive.write(store, project, target)
+    console.print(f"{target}: {said['models']} models, {said['experiments']} experiments, "
+                  f"{said['bytes'] / 1e6:.1f} MB")
+
+
+@project_app.command("import")
+@guard
+def project_import(file: Path, home: HomeOpt = None) -> None:
+    """Read a project file as a new project."""
+    from motionproof.persistence import archive
+
+    row = archive.read(Store(home), file)
+    console.print(f"[bold]{row['id']}[/bold] {row['name']}")
 
 
 @app.command()
@@ -410,6 +451,71 @@ def model_simulate(
     raise typer.Exit(0 if res.valid else 1)
 
 
+@model_app.command("heat")
+@guard
+def model_heat(
+        model_file: Path,
+        task_file: Annotated[Path, typer.Argument(help="JSON or YAML file with one task")],
+        pause: Annotated[float, typer.Option(min=0, help="seconds between two runs")] = 0.0,
+        hold: Annotated[bool, typer.Option(
+            "--hold", help="the motors hold the load during the pause")] = False,
+        ambient: Annotated[float, typer.Option(help="degC around the motors")] = 25.0,
+        hours: Annotated[float, typer.Option(help="time of use")] = 8.0) -> None:
+    """How warm the motors get when a task is repeated for hours.
+
+    Needs the torque constant, winding resistance, thermal resistance and thermal time constant of
+    the motor. Exit code 1 when a winding passes its highest temperature.
+    """
+    from pydantic import TypeAdapter
+
+    from motionproof.simulation.tasks import Task
+    from motionproof.transmissions.thermal import of_task
+
+    raw = yaml.safe_load(task_file.read_text(encoding="utf-8"))
+    task = TypeAdapter(Task).validate_python(raw.get("task", raw))
+    out = of_task(_model(model_file), task, None, pause, hold, ambient, hours)
+    hot = False
+    for name, j in out["joints"].items():
+        if "missing" in j:
+            console.print(f"{name}: [dim]{j['missing']}[/dim]")
+            continue
+        now = "" if j["runs_away"] or not j["curve"]["winding"] else (
+            f"after {hours:g} h {j['curve']['winding'][-1]:.0f} degC, ")
+        console.print(f"[bold]{name}[/bold]: {j['loss']:.3g} W of copper loss while it moves; "
+                      f"{now}" + (
+                          "[red]the winding gets hotter and hotter[/red]" if j["runs_away"] else
+                          f"in the end {j['settled_peak']:.0f} degC"))
+        hot = hot or j["runs_away"]
+        if j["within_limit"] is False:
+            hot = True
+            need = j["pause_needed"]
+            console.print(f"  [red]passes {j['limit']:g} degC after "
+                          f"{j['time_to_limit'] / 60:.1f} min[/red]; " + (
+                              "no pause is long enough" if need is None else
+                              f"a pause of {need:.1f} s keeps it below"))
+    raise typer.Exit(1 if hot else 0)
+
+
+@model_app.command("history")
+@guard
+def model_history(model: str, restore: Annotated[int | None, typer.Option(
+        help="make this version the current one again")] = None, home: HomeOpt = None) -> None:
+    """The edits of a model of the workspace, the latest first. MODEL is its id."""
+    from motionproof.persistence.history import versions
+
+    store = Store(home)
+    if restore is not None:
+        services.restore_spec(store, model, restore)
+        console.print(f"{model} is as it was in version {restore}; the one it replaces is kept")
+        return
+    table = Table("version", "replaced", "by changing")
+    for v in versions(Path(store.model(model)["directory"])):
+        names = list(dict.fromkeys(f"{c['kind']} {c['name']}".strip() for c in v["changes"]))
+        table.add_row(str(v["number"]), v["at"], ", ".join(names[:6])
+                      + (f" and {len(names) - 6} more" if len(names) > 6 else "") or "nothing")
+    console.print(table)
+
+
 def _size(joints: dict[str, list[dict[str, object]]]) -> str:
     """How much of a mechanism the joints have: "6.8 mrad", "1500 N*m/rad, 0.05 N*m"."""
     small = {"rad": (1e3, "mrad"), "m": (1e6, "um")}
@@ -677,6 +783,28 @@ def tolerance_inspect(model_file: Path) -> None:
         console.print(f"[{colour}]{f['severity']}[/] {f['tolerance'] or '-'}: {f['message']}")
 
 
+@tolerance_app.command("iso")
+@guard
+def tolerance_iso(size: Annotated[list[str], typer.Argument(
+        help="nominal sizes with their classes, for example '8 g6' '22 H7'")]) -> None:
+    """The limits of ISO 286 tolerance classes; of a hole and a shaft of one size also the fit."""
+    from motionproof.tolerances.iso286 import parse
+
+    found = [parse(text) for text in size]
+    table = Table("size", "upper mm", "lower mm", "from mm", "to mm")
+    for f in found:
+        table.add_row(f"{f.nominal:g} {f.name}", f"{f.upper:+.4g}", f"{f.lower:+.4g}",
+                      f"{f.nominal + f.lower:.7g}", f"{f.nominal + f.upper:.7g}")
+    console.print(table)
+    holes, shafts = [f for f in found if f.hole], [f for f in found if not f.hole]
+    if len(holes) == len(shafts) == 1 and holes[0].nominal == shafts[0].nominal:
+        low, high = (1000 * (holes[0].lower - shafts[0].upper),
+                     1000 * (holes[0].upper - shafts[0].lower))
+        kind = "clearance" if low >= 0 else "interference" if high <= 0 else "transition"
+        console.print(f"{holes[0].name}/{shafts[0].name}: {kind} fit, clearance {low:+.1f} to "
+                      f"{high:+.1f} um")
+
+
 @tolerance_app.command("export")
 @guard
 def tolerance_export(model_file: Path, output: Annotated[Path | None, typer.Option(
@@ -929,6 +1057,228 @@ def _print_summary(summary: dict[str, Any]) -> None:
         console.print(f"failure category {cat}: {n} scenarios")
 
 
+@experiment_app.command("list")
+@guard
+def experiment_list(home: HomeOpt = None) -> None:
+    """The experiments of the workspace, newest first."""
+    store = Store(home)
+    projects = {p["id"]: p["name"] for p in store.projects()}
+    table = Table("id", "name", "project", "assemblies", "pass", "status", "note")
+    for e in store.experiments():
+        s = e["summary"]
+        share = s["all_constraints"]["pass_fraction"] if s else None
+        table.add_row(e["id"], e["name"], projects.get(e["project_id"], ""),
+                      str(s["scenarios"]["completed"]) if s else "-",
+                      "-" if share is None else f"{100 * share:.1f}%", e["status"], e["note"])
+    console.print(table)
+
+
+@experiment_app.command("describe")
+@guard
+def experiment_describe(experiment: str,
+                        name: Annotated[str | None, typer.Option(help="a new name")] = None,
+                        note: Annotated[str | None, typer.Option(
+                            help="what this experiment was for, or what it showed")] = None,
+                        home: HomeOpt = None) -> None:
+    """Rename an experiment or write a note on it. The stored manifest is not touched."""
+    store = Store(home)
+    if name is None and note is None:
+        fail("give --name or --note")
+    store.describe("experiments", experiment, name=name, note=note)
+    row = store.experiment(experiment)
+    console.print(f"[bold]{row['id']}[/bold] {row['name']}" + (f"\n{row['note']}" if row["note"]
+                                                             else ""))
+
+
+@experiment_app.command("delete")
+@guard
+def experiment_delete(experiment: str, yes: Annotated[bool, typer.Option(
+        "--yes", help="do not ask")] = False, home: HomeOpt = None) -> None:
+    """Delete an experiment with its results and analyses. This cannot be undone."""
+    store = Store(home)
+    row = store.experiment(experiment)
+    if not yes and not typer.confirm(f"Delete {experiment}, {row['name']!r}, with all its results?"
+                                     ):
+        raise typer.Exit(1)
+    store.delete_experiment(experiment)
+    console.print(f"deleted {experiment}")
+
+
+@experiment_app.command("extend")
+@guard
+def experiment_extend(experiment: str, samples: Annotated[int | None, typer.Argument(
+        help="assemblies of the longer experiment, those already simulated included")] = None,
+        within: Annotated[float | None, typer.Option(
+            help="instead of SAMPLES: as many as the pass rate needs to be known to within this "
+                 "many points to both sides")] = None,
+        name: Annotated[str | None, typer.Option(help="name of the new experiment")] = None,
+        workers: Annotated[int | None, typer.Option(min=1, help="worker processes")] = None,
+        home: HomeOpt = None) -> None:
+    """More assemblies for an experiment, as a new one that keeps those already simulated."""
+    from motionproof.experiments.runner import longer_name
+    from motionproof.statistics.batch import assemblies_for
+
+    if (samples is None) == (within is None):
+        fail("give either SAMPLES or --within")
+    store = Store(home)
+    row = store.experiment(experiment)
+    exp = _experiment(home, experiment)
+    if within is not None:
+        valid = [r for r in exp.results() if r["valid"]]
+        need = assemblies_for(sum(r["passed"] for r in valid), len(valid), within / 100)
+        if need is None:
+            fail("that would take more than a million assemblies")
+        if need <= len(valid):
+            console.print(f"{experiment} already is that precise: {len(valid)} assemblies, "
+                          f"{need} would do")
+            return
+        # those that cannot be simulated do not count
+        samples = math.ceil(need * len(exp.results()) / len(valid))
+    assert samples is not None
+    eid, directory = store.new_experiment_dir(row["project_id"])
+    title = name or longer_name(row["name"], exp.total, samples)
+    longer = exp.extend(samples, directory, eid, title)
+    store.register_experiment(eid, row["project_id"], row["model_id"], title, directory)
+    kept = len(longer.results())
+    console.print(f"experiment [bold]{eid}[/bold]: {longer.total} scenarios, {kept} taken over "
+                  f"from {experiment}, {longer.total - kept} to run")
+    _run_and_record(store, eid, longer, workers)
+
+
+@experiment_app.command("judge")
+@guard
+def experiment_judge(
+        experiment: str,
+        limit: Annotated[list[str] | None, typer.Option(
+            help="NAME=VALUE: another limit for a requirement there is, in SI units")] = None,
+        require: Annotated[list[str] | None, typer.Option(
+            help="'METRIC<=VALUE' or 'METRIC>=VALUE': one more requirement")] = None,
+        drop: Annotated[list[str] | None, typer.Option(help="NAME of one to leave out")] = None,
+        name: Annotated[str | None, typer.Option(help="name of the new experiment")] = None,
+        home: HomeOpt = None) -> None:
+    """Hold the assemblies of an experiment against other requirements, without simulating."""
+    from motionproof.experiments.runner import Constraint
+    from motionproof.statistics.robustness import summarise
+
+    store = Store(home)
+    row = store.experiment(experiment)
+    exp = _experiment(home, experiment)
+    wanted = {c.name: c for c in exp.config.constraints}
+    for text in limit or []:
+        key, _, value = text.partition("=")
+        if key not in wanted:
+            fail(f"there is no requirement {key!r}; there are {sorted(wanted)}")
+        wanted[key] = wanted[key].model_copy(update={"limit": float(value)})
+    for key in drop or []:
+        if wanted.pop(key, None) is None:
+            fail(f"there is no requirement {key!r}; there are {sorted(wanted)}")
+    for text in require or []:
+        op = "<=" if "<=" in text else ">="
+        metric, found, value = (p.strip() for p in text.partition(op))
+        if not found:
+            fail(f"--require {text!r}: use METRIC<=VALUE or METRIC>=VALUE")
+        key, n = metric, 2
+        while key in wanted:  # one more requirement, never another in its place
+            key, n = f"{metric} {n}", n + 1
+        wanted[key] = Constraint.model_validate(
+            {"name": key, "metric": metric, "op": op, "limit": float(value)})
+    eid, directory = store.new_experiment_dir(row["project_id"])
+    title = name or f"{row['name']}, other requirements"
+    new = exp.judged_by(list(wanted.values()), directory, eid, title)
+    store.register_experiment(eid, row["project_id"], row["model_id"], title, directory)
+    results = new.results()
+    if results:
+        services.record_summary(store, eid, new, "completed" if len(results) == new.total
+                                else "interrupted")
+    console.print(f"experiment [bold]{eid}[/bold]: the {len(results)} assemblies of {experiment}")
+    _print_summary(summarise(new.manifest, results))
+
+
+@experiment_app.command("tighter")
+@guard
+def experiment_tighter(
+        experiment: str,
+        scale: Annotated[list[str] | None, typer.Option(
+            help="TOLERANCE=SHARE: close this zone to that share of its width, for example "
+                 "output_friction=0.5; repeat for several")] = None,
+        factor: Annotated[float, typer.Option(
+            min=0.05, max=0.99, help="without --scale: close each zone alone to this share")] = 0.8,
+        home: HomeOpt = None) -> None:
+    """What closer tolerances would do, from the assemblies already simulated."""
+    from motionproof.statistics import tighten
+
+    exp = _experiment(home, experiment)
+    if not scale:
+        r = tighten.rank(exp, factor)
+        console.print(f"{100 * r['without']:.1f} % pass; one zone closed to {factor:.0%}:")
+        table = Table("tolerance", "points", "95% interval")
+        for t in r["tolerances"][:15]:
+            table.add_row(t["tolerance"], f"{100 * t['gain']:+.1f}",
+                          f"{100 * t['interval'][0]:+.1f} .. {100 * t['interval'][1]:+.1f}")
+        console.print(table)
+        return
+    scales = {}
+    for text in scale:
+        key, _, value = text.partition("=")
+        scales[key] = float(value)
+    out = tighten.tighter(exp, scales)
+    if out["pass_fraction"] is None:
+        fail("no simulated assembly lies in zones this close; simulate them", 1)
+    lo, hi = out["interval"]
+    console.print(f"{100 * out['pass_fraction']:.1f} % would pass ({100 * lo:.1f} .. "
+                  f"{100 * hi:.1f}) instead of {100 * out['without']['pass_fraction']:.1f} %; as "
+                  f"sure as {out['effective']:.0f} assemblies make it")
+    for n in out["notes"]:
+        console.print(f"[yellow]{n}[/yellow]")
+
+
+@experiment_app.command("batch")
+@guard
+def experiment_batch(experiment: str, size: Annotated[int, typer.Argument(
+        help="machines that are to be built")] = 20,
+        good: Annotated[int | None, typer.Option(
+            help="also say how many to build for this many good ones")] = None,
+        home: HomeOpt = None) -> None:
+    """How many machines of a batch will miss a requirement, as far as the simulation knows."""
+    from motionproof.statistics.batch import of_experiment
+
+    exp = _experiment(home, experiment)
+    r = of_experiment(exp.manifest, exp.results(), size, good)
+    lo, hi = r["failures"]
+    console.print(f"of {size} machines {lo} to {hi} will miss a requirement "
+                  f"({r['confidence']:.0%}; {r['expected_failures']:.1f} expected)")
+    console.print(f"all {size} are good with a probability of {100 * r['all_good']:.1f}%")
+    if good is not None:
+        console.print(f"for {good} good ones build " + (
+            f"{r['to_build']} ({r['confidence']:.0%} sure)" if r["to_build"] else
+            "more than 10000"))
+    console.print(f"from {r['passed']} of {r['of']} simulated assemblies that pass; "
+                  f"{r['method']}")
+
+
+@experiment_app.command("promise")
+@guard
+def experiment_promise(experiment: str, share: Annotated[float, typer.Option(
+        help="percent of all machines the promise must hold for")] = 95.0,
+        home: HomeOpt = None) -> None:
+    """What could go on a data sheet: the value that a share of all machines will keep."""
+    from motionproof.statistics.promise import of_experiment
+
+    exp = _experiment(home, experiment)
+    r = of_experiment(exp.manifest, exp.results(), share / 100)
+    table = Table("metric", "could be promised", "required", "")
+    for p in r["promises"]:
+        table.add_row(p["metric"], "nothing" if p["promise"] is None else
+                      f"{p['op']} {metric_text(p['metric'], p['promise'])}",
+                      f"{p['op']} {metric_text(p['metric'], p['limit'])}",
+                      "[green]keeps it[/green]" if p["holds"] else "[red]does not[/red]")
+    console.print(table)
+    if r["assemblies"] < r["needed"]:
+        console.print(f"[yellow]this takes {r['needed']} assemblies; there are "
+                      f"{r['assemblies']}[/yellow]")
+    console.print(f"[dim]holds for {share:g} % of all machines, 95 % sure; {r['method']}[/dim]")
+
+
 @experiment_app.command("inspect")
 @guard
 def experiment_inspect(experiment: str, home: HomeOpt = None) -> None:
@@ -1020,7 +1370,13 @@ def experiment_gates(
         experiment: str,
         gate: Annotated[list[str] | None, typer.Option(
             help="band of parts that are accepted, as TOLERANCE:LOW:HIGH in the unit of the "
-                 "tolerance; leave a side empty for no limit there; repeat for several")] = None,
+                 "tolerance; leave a side empty for no limit there; add :U for a gauge with the "
+                 "expanded uncertainty U (k = 2); repeat for several")] = None,
+        match: Annotated[list[str] | None, typer.Option(
+            help="sort the parts by two dimensions into classes and mate class by class, as "
+                 "A,B:CLASSES; A,-B:CLASSES mates large with small; repeat for several")] = None,
+        pairs: Annotated[int, typer.Option(
+            min=0, max=10, help="suggest pairs of dimensions to match in this many classes")] = 0,
         accept: Annotated[float, typer.Option(
             min=0.05, max=0.99, help="share of the parts a suggested gate must let through")] = 0.8,
         check: Annotated[int, typer.Option(
@@ -1031,7 +1387,14 @@ def experiment_gates(
     Without ``--gate`` it suggests the dimensions where sorting helps most. ``--check 200``
     simulates 200 new assemblies built only from accepted parts.
     """
-    from motionproof.statistics.population import Gate, behind_gates, suggest, verify
+    from motionproof.statistics.population import (
+        Gate,
+        Match,
+        behind_gates,
+        suggest,
+        suggest_matches,
+        verify,
+    )
 
     exp = _experiment(home, experiment)
 
@@ -1041,7 +1404,17 @@ def experiment_gates(
     def percent(interval: list[float]) -> str:
         return f"{100 * interval[0]:.1f} .. {100 * interval[1]:.1f}"
 
-    if not gate:
+    if pairs:
+        got = suggest_matches(exp, max(2, pairs))
+        console.print(f"unsorted parts: {100 * got['without']:.1f} % pass")
+        table = Table("match", "with", "order", "then pass", "95% interval")
+        for m in got["matches"]:
+            table.add_row(*m["tolerances"], "opposed" if m["opposed"] else "alike",
+                          f"{100 * m['pass_fraction']:.1f} %", percent(m["interval"]))
+        console.print(table)
+        console.print(f"[dim]best of {got['tried']} pairs; {got['method']}[/dim]")
+        return
+    if not gate and not match:
         found = suggest(exp, accept)
         console.print(f"without a gate {100 * found['without']:.1f} % pass")
         table = Table("sort by", "accept", "unit", "parts used", "then pass", "95% interval")
@@ -1053,19 +1426,36 @@ def experiment_gates(
         console.print("[dim]each band was chosen on one half of the assemblies and judged on the "
                       "other[/dim]")
         return
-    gates = []
-    for text in gate:
-        name, _, rest = text.partition(":")
-        low, _, high = rest.partition(":")
+    gates, matches = [], []
+    for text in gate or []:
+        name, low, high, error, *more = [*text.split(":"), "", "", ""]
         try:
+            if any(more):
+                raise ValueError("too many parts")
             gates.append(Gate(tolerance=name, low=float(low) if low else None,
-                              high=float(high) if high else None))
+                              high=float(high) if high else None,
+                              uncertainty=float(error) if error else 0.0))
         except ValueError as exc:
             raise typer.BadParameter(f"--gate {text!r}: use TOLERANCE:LOW:HIGH ({exc})") from exc
-    out = behind_gates(exp, gates)
+    for text in match or []:
+        both, _, count = text.partition(":")
+        first, _, second = both.partition(",")
+        try:
+            matches.append(Match(tolerances=(first, second.removeprefix("-")),
+                                 opposed=second.startswith("-"), classes=int(count or 3)))
+        except ValueError as exc:
+            raise typer.BadParameter(f"--match {text!r}: use A,B:CLASSES ({exc})") from exc
+    out = behind_gates(exp, gates, matches)
     for g in out["gates"]:
         console.print(f"{g['tolerance']} {band(g['low'], g['high'])} lets "
                       f"{100 * g['accepted']:.0f} % of the parts through")
+        if g["uncertainty"]:
+            console.print(f"  the gauge accepts {100 * g['wrongly_accepted']:.1f} % of all parts "
+                          f"although they lie outside, and refuses "
+                          f"{100 * g['wrongly_refused']:.1f} % that lie inside")
+    for m in out["matches"]:
+        console.print(f"{m['tolerances'][0]} mated with {m['tolerances'][1]} in {m['classes']} "
+                      f"classes, {'large with small' if m['opposed'] else 'large with large'}")
     if out["pass_fraction"] is None:
         console.print("[yellow]no simulated assembly lies inside these bands[/yellow]")
     else:
@@ -1076,7 +1466,7 @@ def experiment_gates(
         console.print(f"[yellow]{n}[/yellow]")
     if check:
         with console.status("fresh assemblies") as status:
-            new = verify(exp, gates, check, seed, progress=lambda p: status.update(
+            new = verify(exp, gates, check, seed, matches, progress=lambda p: status.update(
                 f"{p['done']} of {p['total']} assemblies"))
         (exp.directory / "gates.json").write_text(json.dumps(new, indent=1), encoding="utf-8")
         console.print(f"checked with {new['scenarios']} fresh assemblies: "

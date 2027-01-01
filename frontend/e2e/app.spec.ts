@@ -9,7 +9,7 @@ import { expect, test, type Page } from "@playwright/test";
 const ROUTES = ["projects", "import", "workbench", "features", "tolerances", "process", "virtual",
   "mechanics", "budget", "asbuilt", "hardware", "calibration", "builder", "monitor", "adaptive", "robustness",
   "sensitivity", "investigate", "worstcase", "workspace", "degradation", "fidelity", "challenge",
-  "gates", "optimisation", "parts", "comparison", "versus", "trust", "reports", "benchmarks", "external", "settings"];
+  "tighter", "explore", "gates", "optimisation", "parts", "comparison", "versus", "trust", "reports", "benchmarks", "external", "settings"];
 
 function watchErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -197,6 +197,14 @@ test("mechanical model runs a what-if stepper and a frequency response", async (
   await expect(page.getByText(/Closed-loop gain/).first()).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("FRF bandwidth").first()).toBeVisible();
   await expect(page.locator(".toast.error, .toasts .error")).toHaveCount(0);
+  // how warm a stepper gets when the task is repeated: too warm, until it may rest
+  await page.getByLabel("Drive type").selectOption("stepper");
+  await page.getByText("Winding and heat").click();
+  await field(page, "Task").selectOption("reversal");
+  for (const [label, value] of [["Torque constant \\(N·m\\/A\\)", "0.3"], ["Resistance \\(Ω\\)", "2.4"], ["Thermal resistance \\(K\\/W\\)", "7"], ["Time constant \\(s\\)", "1500"], ["Winding up to \\(°C\\)", "60"]]) await field(page, label).fill(value);
+  await expect(page.getByRole("heading", { name: /^The winding passes 60 °C after \d+ min$/ })).toBeVisible();
+  await page.getByRole("button", { name: "Try it" }).click();
+  await expect(page.getByRole("heading", { name: /^The winding settles at 5\d °C, below its 60 °C$/ })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -331,6 +339,10 @@ test("every analysis of an experiment is launched from its screen", async ({ pag
   await page.getByRole("slider", { name: /^Upper end of the band/ }).focus();
   for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowLeft");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Behind this gate");
+  // a gauge that may be wrong
+  await page.getByLabel(/^Uncertainty of the gauge/).fill("0.002");
+  await expect(page.getByText(/because of the gauge/)).toBeVisible();
+  await expect(page.getByText("Where matching parts helps most")).toHaveCount(0); // one dimension has no partner
   await page.getByLabel("Assemblies to simulate").fill("10");
   await page.getByRole("button", { name: "Check with fresh assemblies" }).click();
   await expect(page.getByText(/from 10 new assemblies/)).toBeVisible({ timeout: 60_000 });
@@ -380,6 +392,167 @@ test("every analysis of an experiment is launched from its screen", async ({ pag
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
   await expect(page.locator(".toast.error, .toasts .error")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("an experiment is made longer, noted, predicts a batch and is deleted", async ({ page }) => {
+  const errors = watchErrors(page);
+  const get = async (path: string) => (await page.request.get(`/api/v1${path}`)).json();
+  const all = async () => (await get("/experiments")) as { id: string; name: string; note: string; project_id: string; model_id: string; summary: { scenarios: { completed: number } } }[];
+  const e = (await all()).find((x) => x.name === "Lead error")!;
+  const n = e.summary.scenarios.completed;
+  await page.addInitScript((s) => { if (!localStorage.getItem("motionproof.ui")?.includes("experimentId")) localStorage.setItem("motionproof.ui", JSON.stringify({ ...s, user: "e2e@lab.org" })); }, { projectId: e.project_id, modelId: e.model_id, experimentId: e.id });
+
+  await page.goto("/#/robustness");
+  await page.getByLabel("Machines to build").fill("8");
+  await expect(page.getByText(/^\d+( to \d+)? of 8 will miss a requirement/)).toBeVisible();
+  await page.getByLabel("Good ones needed").fill("3");
+  await expect(page.getByText(/to have 3 good ones/)).toBeVisible();
+  await expect(page.getByText(/takes at least 59 assemblies; there are 30/)).toBeVisible();
+  await page.getByRole("button", { name: "Make it more certain" }).click();
+  await field(page, "Assemblies in all").fill(String(n + 5));
+  await page.getByRole("button", { name: "Simulate 5 more" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: `All ${n + 5} assemblies are simulated` })).toBeVisible({ timeout: 60_000 });
+  // the header follows the run to its end
+  await expect(page.getByRole("navigation", { name: "Main navigation" }).getByText(`${n + 5} assemblies`)).toBeVisible();
+  const longer = (await all()).find((x) => x.name === `Lead error, ${n + 5} assemblies`)!;
+  const [a, b] = await Promise.all([e, longer].map(async (x) => (await get(`/experiments/${x.id}/results`)).results));
+  expect(b.slice(0, n)).toEqual(a);
+
+  // the project as a file, opened again as another project
+  await page.goto("/#/projects");
+  await page.getByRole("button", { name: "Change this project" }).click();
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem", { name: "Save as a file" }).click()]);
+  expect(file.suggestedFilename()).toMatch(/\.motionproof\.zip$/);
+  const projects = (await get("/projects")).length;
+  await page.getByLabel("Project file").setInputFiles(await file.path());
+  await expect(page.getByText(/is opened as a new project/)).toBeVisible({ timeout: 60_000 });
+  const copies = (await all()).filter((x) => x.name === e.name);
+  expect([(await get("/projects")).length - projects, copies.length]).toEqual([1, 2]);
+  const copy = copies.find((x) => x.id !== e.id)!;
+  expect((await get(`/experiments/${copy.id}/results`)).results).toEqual(a);
+  await page.request.delete(`/api/v1/projects/${copy.project_id}?confirm=${copy.project_id}`);
+  await page.evaluate((s) => localStorage.setItem("motionproof.ui", JSON.stringify({ ...s, user: "e2e@lab.org" })), { projectId: e.project_id, modelId: e.model_id, experimentId: e.id });
+  await page.goto(`/?back#/projects?experiment=${longer.id}`);
+  await page.getByRole("button", { name: `Change ${longer.name}` }).click();
+  await page.keyboard.press("Enter"); // the first entry has the keyboard
+  await page.getByLabel("Name").fill("Lead error, longer");
+  await page.getByLabel("Note (optional)").fill("five more");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("row", { name: /Lead error, longer/ }).getByText("five more")).toBeVisible();
+  await page.getByRole("button", { name: "Change Lead error, longer" }).click();
+  await page.getByRole("menuitem", { name: "Delete experiment" }).click();
+  await page.getByRole("button", { name: "Delete permanently" }).click();
+  await expect(page.getByRole("row", { name: /Lead error, longer/ })).toHaveCount(0);
+  expect((await all()).map((x) => x.id)).not.toContain(longer.id);
+  expect((await all()).map((x) => x.id)).toContain(e.id);
+  expect(errors).toEqual([]);
+});
+
+test("two dimensions are sorted into classes and mated", async ({ page }) => {
+  const errors = watchErrors(page);
+  const projects = await (await page.request.get("/api/v1/projects")).json();
+  const project = projects.find((p: { name: string }) => p.name === "E2E project");
+  const model = (await (await page.request.get(`/api/v1/projects/${project.id}`)).json()).models.find((m: { kind: string }) => m.kind === "reference_design");
+  const post = async (path: string, data: unknown) => (await page.request.post(`/api/v1${path}`, { data })).json();
+  const e = await post("/experiments", { model_id: model.id, config: { name: "To match", sampling: { samples: 24, seed: 2 }, task: { type: "reversal", joint: "shoulder", target: { shoulder: 1.5708 } },
+    constraints: [{ name: "direction", metric: "direction_error_ee", op: "<=", limit: 0.0018 }] } });
+  const job = await post(`/experiments/${e.id}/run`, {});
+  await expect.poll(async () => (await (await page.request.get(`/api/v1/jobs/${job.id}`)).json()).status, { timeout: 60_000 }).toBe("completed");
+  await page.addInitScript((s) => localStorage.setItem("motionproof.ui", JSON.stringify({ ...s, user: "e2e@lab.org" })), { projectId: project.id, modelId: model.id, experimentId: e.id });
+  // any two against each other, and the assembly behind a mark
+  await page.goto("/#/explore");
+  await expect(page.getByRole("img", { name: /^Direction error at the end effector, mm against .*, 24 points$/ })).toBeVisible();
+  await page.getByLabel("What goes across").selectOption("d:output_friction");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Direction error at the end effector against output friction");
+  await page.getByRole("button", { name: "Share that passes" }).click();
+  await expect(page.getByRole("img", { name: /^Share of assemblies that pass by Output friction, N·m/ })).toBeVisible();
+  // closer zones from the stored assemblies, then with fresh ones
+  await page.goto("/#/tighter");
+  const zone = page.getByRole("slider", { name: "Width of Output friction" });
+  await zone.focus();
+  for (let i = 0; i < 8; i++) await page.keyboard.press("ArrowLeft");
+  await expect(zone).toHaveValue("60");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^With this zone closer [\d.]+.% would pass instead of [\d.]+.%$/);
+  await page.getByLabel("Assemblies each").fill("10");
+  await page.getByRole("button", { name: "Check with fresh assemblies" }).click();
+  await expect(page.getByText(/from 10 new assemblies/)).toBeVisible({ timeout: 60_000 });
+  // the same assemblies against a limit that all of them meet
+  await page.goto("/#/robustness");
+  await page.getByRole("button", { name: "Other requirements" }).click();
+  await page.getByLabel("Limit of Direction").fill("50");
+  await page.getByRole("button", { name: "Judge again" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "All 24 assemblies meet every requirement" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: /^\d+ of 24 assemblies/ })).toBeVisible();
+  // the machine is changed: the same experiment once more, each assembly against itself
+  const spec = (await (await page.request.get(`/api/v1/models/${model.id}`)).json()).spec;
+  spec.drives.shoulder.friction = 0.1;
+  await post("/mechanics/configure", { model_id: model.id, drives: spec.drives });
+  await page.goto("/?changed#/robustness");
+  await page.getByRole("button", { name: "Run it again on the model as it is now" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "All 24 assemblies are simulated" })).toBeVisible({ timeout: 60_000 });
+  await page.goto("/?changed#/versus");
+  await expect(page.getByText(/^Both have the same 24 assemblies/)).toBeVisible();
+  await expect(page.getByRole("row", { name: /Drive of shoulder/ }).first()).toContainText("0.1");
+  spec.drives.shoulder.friction = 0.05;
+  await post("/mechanics/configure", { model_id: model.id, drives: spec.drives });
+  // a new experiment that starts from this one
+  await page.goto("/#/builder");
+  await page.getByLabel("Start from an experiment").selectOption({ label: "To match" });
+  await expect(page.getByLabel("Experiment name")).toHaveValue(/^To match, run 3$/);
+  await expect(page.getByLabel("Samples")).toHaveValue("24");
+  await expect(page.getByLabel("Limit", { exact: true })).toHaveValue("1.8");
+  await page.goto(`/#/gates?experiment=${e.id}`);
+  await page.getByLabel("Classes").selectOption("2");
+  await expect(page.getByText(/too few to choose a pair for 2 classes/)).toBeVisible();
+  await page.getByLabel("Dimension to sort by").selectOption("output_shaft_diameter");
+  await page.getByLabel("Dimension to mate it with").selectOption("bearing_bore_diameter");
+  await page.getByRole("button", { name: "Match these" }).click();
+  await expect(page.getByText("2 classes, large with large")).toBeVisible();
+  await expect(page.getByText(/^Sort output shaft diameter at [\d.]+ mm and bearing bore diameter at [\d.]+ mm\.$/)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("With matched parts");
+  await page.getByLabel("Assemblies to simulate").fill("10");
+  await page.getByRole("button", { name: "Check with fresh assemblies" }).click();
+  await expect(page.getByText(/from 10 new assemblies/)).toBeVisible({ timeout: 60_000 });
+  expect(errors).toEqual([]);
+});
+
+test("links say what is open, and the keyboard finds its way", async ({ page }) => {
+  const errors = watchErrors(page);
+  const e = ((await (await page.request.get("/api/v1/experiments")).json()) as { id: string; name: string }[]).find((x) => x.name === "Lead error")!;
+  // nothing remembered: the address alone has to do
+  await page.goto(`/#/robustness?experiment=${e.id}`);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("of 30 assemblies meet every requirement");
+  await page.locator("tr.click").filter({ hasText: /S\d{6}/ }).first().click();
+  await expect(page).toHaveURL(new RegExp(`experiment=${e.id}&assembly=S\\d{6}$`));
+  const assembly = page.url().slice(-7);
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await expect(other.getByRole("heading", { level: 2, name: new RegExp(`^Assembly ${assembly}`) })).toBeVisible();
+  await other.close();
+  // back closes the assembly again
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`experiment=${e.id}$`));
+  await expect(page.getByRole("heading", { level: 2, name: /^Assembly S/ })).toHaveCount(0);
+  // another study in between: back returns to the one before
+  await page.keyboard.press("]");
+  await expect(page).toHaveURL(new RegExp(`#/sensitivity\\?experiment=${e.id}$`));
+  await page.getByRole("button", { name: /Lead error/ }).first().click();
+  await page.locator(".study-row").filter({ hasNotText: "Lead error" }).first().click();
+  await expect(page).not.toHaveURL(new RegExp(`experiment=${e.id}`));
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`#/sensitivity\\?experiment=${e.id}$`));
+  await expect(page.locator(".study-button")).toContainText("Lead error");
+  await page.keyboard.press("2");
+  await expect(page).toHaveURL(/#\/workbench\?experiment=/);
+  await page.keyboard.press("?");
+  await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // a link into another workspace
+  await page.goto("/?far#/robustness?experiment=EXP_999");
+  await expect(page.getByText(/EXP_999, which is not in this workspace/)).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -546,6 +719,48 @@ test("invalid tolerance input is reported, not accepted", async ({ page }) => {
   const r = await page.request.post("/api/v1/tolerances", { data: { not_a_field: 1 } });
   expect(r.status()).toBeGreaterThanOrEqual(400);
   expect(r.status()).toBeLessThan(500);
+});
+
+test("limits come from an ISO class and the spread from Cp and Cpk", async ({ page }) => {
+  const errors = watchErrors(page);
+  await selectReferenceModel(page);
+  await page.goto("/#/tolerances");
+  await page.locator("tr.click").filter({ hasText: "output_shaft_diameter" }).click();
+  await page.getByLabel(/^ISO class/).fill("k6");
+  await page.getByRole("button", { name: "Take its limits" }).click();
+  await expect(page.getByText("8 k6, a shaft: +10 / +1 µm.")).toBeVisible();
+  await expect(page.getByLabel("Upper deviation")).toHaveValue("0.01");
+  await expect(page.getByLabel("Lower truncation")).toHaveValue("8.001");
+  await page.getByText("From Cp and Cpk").click();
+  await page.getByLabel("Cp", { exact: true }).fill("1.5");
+  await page.getByLabel("Cpk", { exact: true }).fill("1");
+  await page.getByLabel("Mean lies").selectOption("high");
+  await page.getByRole("button", { name: "Take them" }).click();
+  await expect(page.getByLabel("Mean", { exact: true })).toHaveValue("8.007"); // 5.5 + (1 - 1 / 1.5) 4.5 um
+  await expect(page.getByLabel("Standard deviation")).toHaveValue("0.001");
+  await expect(page.getByLabel("Lower truncation")).toHaveCount(0); // the indices speak of parts outside the limits
+  await page.getByLabel(/^ISO class/).fill("k99");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/There is no grade 99/)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("a saved change is found in the history and undone", async ({ page }) => {
+  const errors = watchErrors(page);
+  await selectReferenceModel(page);
+  await page.goto("/#/mechanics");
+  const stiffness = field(page, "Stiffness \\(N·m\\/rad\\)");
+  const before = await stiffness.inputValue();
+  await stiffness.fill("1234");
+  await page.getByRole("button", { name: "Save parameters" }).click();
+  await expect(page.getByText("unsaved changes")).toHaveCount(0);
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "History of this model" });
+  await expect(list.getByRole("row", { name: /Gearbox stiffness/ }).first()).toContainText("1234");
+  await list.getByRole("button", { name: "Undo this change" }).click();
+  await expect(list).toHaveCount(0);
+  await expect(stiffness).toHaveValue(before);
+  expect(errors).toEqual([]);
 });
 
 test("tolerances are read back from a spreadsheet after a look at the changes", async ({ page }) => {

@@ -31,6 +31,7 @@ from motionproof.manufacturing.features import (
 )
 from motionproof.manufacturing.variants import fit_range, nominal_values
 from motionproof.model import MechanicalModel, ModelError
+from motionproof.persistence import history
 from motionproof.persistence.store import Store
 from motionproof.simulation.couplings import fighting, loose_joints, moved_by
 from motionproof.statistics.robustness import summarise
@@ -59,11 +60,15 @@ def run_experiment(store: Store, experiment_id: str, exp: Experiment, **options:
     except Exception:
         store.update_experiment(experiment_id, "failed")
         raise
-    summary = summarise(exp.manifest, exp.results())
-    store.update_experiment(experiment_id, out["status"],
-                            {key: summary[key] for key in
-                             ("scenarios", "all_constraints", "failure_categories")})
+    record_summary(store, experiment_id, exp, out["status"])
     return out
+
+
+def record_summary(store: Store, experiment_id: str, exp: Experiment, status: str) -> None:
+    """The headline numbers of the stored results, for the lists of experiments."""
+    summary = summarise(exp.manifest, exp.results())
+    store.update_experiment(experiment_id, status, {
+        key: summary[key] for key in ("scenarios", "all_constraints", "failure_categories")})
 
 
 # the shape of examples/experiment_reversal_1000.yaml, small enough to finish in under a minute;
@@ -244,18 +249,28 @@ def load_model(store: Store, model_id: str) -> MechanicalModel:
 
 
 def save_spec(store: Store, model_id: str, raw: dict[str, Any]) -> MechanicalModel:
-    """Validate and persist an edited specification (the previous file is kept as .bak)."""
+    """Validate and persist an edited specification (the file it replaces goes to the history)."""
     directory = Path(store.model(model_id)["directory"])
     with _editing(store, model_id):
         model = MechanicalModel.from_dict(raw, directory)  # validates, compiles dynamics
         if model.mj_model is not None and model.spec.drives:
             _ = model.engine  # checks joint and end-effector references
-        path = directory / "model.yaml"
-        if path.exists():
-            shutil.copy2(path, directory / "model.yaml.bak")
+        history.keep(directory, model.spec)
         model.save()
     store.audit("model.update", {"id": model_id, "fingerprint": model.fingerprint})
     return model
+
+
+def restore_spec(store: Store, model_id: str, number: int) -> MechanicalModel:
+    """Make an earlier version of a model the current one. The one it replaces is kept."""
+    with _editing(store, model_id):
+        model = load_model(store, model_id)
+        raw = history.read(model.directory, number)
+        before = MechanicalModelSpec.model_validate(raw).model_dump(mode="json", by_alias=True)
+        if not history.moves_alike(before, model.spec.model_dump(mode="json", by_alias=True)):
+            raise ModelError("the moving parts were set up anew since that version; it no longer "
+                             "fits the parts of this model")
+        return save_spec(store, model_id, raw)
 
 
 def model_detail(store: Store, model_id: str) -> dict[str, Any]:
@@ -488,6 +503,18 @@ def drive_findings(name: str, d: Any) -> list[tuple[str, str]]:
     if m.thermal_resistance is not None and not m.electrical:
         out.append(("warning", f"{name}: thermal resistance needs the torque constant and the "
                                "winding resistance (copper loss); it is ignored"))
+    r1, tw = m.winding_housing_resistance, m.winding_time_constant
+    if m.thermal_resistance is None and (m.thermal_time_constant or r1 or tw):
+        out.append(("warning", f"{name}: the thermal time constants need the thermal resistance "
+                               "from winding to surroundings; they are ignored"))
+    elif (r1 is None) != (tw is None):
+        out.append(("warning", f"{name}: the winding warms up on its own only with both its "
+                               "thermal resistance to the housing and its time constant; motor "
+                               "and winding are taken as one body"))
+    elif r1 is not None and m.thermal_resistance is not None and r1 >= m.thermal_resistance:
+        out.append(("error", f"{name}: the thermal resistance from winding to housing must be "
+                             "smaller than the one from winding to surroundings, which "
+                             "contains it"))
     if m.winding_inductance is not None and not stepper:
         out.append(("info", f"{name}: winding inductance is used for steppers only; a servo's "
                             "current loop is taken as ideal"))

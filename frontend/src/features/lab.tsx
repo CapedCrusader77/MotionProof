@@ -8,6 +8,7 @@ import { useArtifactJob } from "../hooks/useArtifactJob";
 import { useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import { nameOf, plainName, unitText, words } from "../lib/names";
+import { Coming } from "../components/Sketch";
 import { Alert, Badge, Empty, Field, Load, MetricNum, NeedSelection, Num, Panel, Screen, Spinner, Stat, Tabs, cap, fmt, metricFmt, metricLabel, metricUnit, pct, signed } from "../components/ui";
 import { Histogram, Lines, Points, Rate } from "../components/charts";
 import { EarlierRuns } from "../components/EarlierRuns";
@@ -81,7 +82,7 @@ export function ProcessScreen() {
           {!valid && features.length > 0 && <p className="note">Every dimension needs the name of its process, and every source a standard deviation.</p>}</Panel>
         <EarlierRuns kind="batch" modelId={modelId} current={job.artifactId} onPick={job.load} title="Earlier batches" /></>}
       leftFoot={<RunFoot a={{ job: job.job, busy: job.busy }} text="Generate" disabled={!valid} onRun={run}>{Number.isFinite(parts) && <span className="small muted">{whole(parts)} parts</span>}</RunFoot>}>
-      {r ? <BatchResult r={r} tols={tols} /> : !job.busy && <Empty title="No batch yet">Add the dimensions that the process makes on the left.</Empty>}
+      {r ? <BatchResult r={r} tols={tols} /> : !job.busy && <Coming title="No batch yet" kind="batches" sees="the parts in the order they are made: batch by batch, with the drift of the tool">Add on the left the dimensions that the process makes, and how far batches, setups and tools scatter.</Coming>}
     </Screen>
   );
 }
@@ -178,7 +179,7 @@ export function HardwareScreen() {
         <EarlierRuns kind="hardware" modelId={modelId} current={job.artifactId} onPick={job.load} title="Earlier sessions" /></>}
       leftFoot={<><label className="check"><input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} /><span>I have checked the rig, its stops and the emergency stop; start this one run.</span></label>
         {job.busy && <Spinner label="Running" />}<button className="btn primary" disabled={!confirm || job.busy || !test.joint || checks.some((c) => !c[1])} onClick={run}>Start test</button></>}>
-      {!r ? !job.busy && <Empty title="No session yet">Set the move and its limits, confirm, and start.</Empty> : (<>
+      {!r ? !job.busy && <Coming title="No session yet" kind="recording" sees="the recorded motion on top of what the model predicts">Set the move and its limits on the left, confirm, and start. The simulated device lets you try it without a rig.</Coming> : (<>
         <div className="grid4"><Stat label="Source" value={r.source === "SIMULATED DEVICE" ? "Simulated device" : r.source} /><Stat label="Status" value={words(r.status)} tone={r.status === "completed" ? undefined : "neg"} />
           <Stat label="Samples" value={whole(r.samples)} sub={`${r.lost_packets} lost, ${r.malformed_messages} malformed`} />
           {r.comparison?.measured_lost_motion !== undefined && <Stat label="Lost motion" value={`${fmt(r.comparison.measured_lost_motion * 1000, 3)} mrad`} sub={`the model says ${fmt((r.comparison.predicted_lost_motion ?? NaN) * 1000, 3)} mrad`} />}</div>
@@ -240,7 +241,7 @@ export function ChallengeScreen() {
         <EarlierRuns kind="challenge" modelId={modelId} current={job.artifactId} title="Earlier searches" onPick={(id) => { job.load(id); setTab("result"); }} /></>}
       rightFoot={tab === "setup" || job.busy ? <RunFoot a={{ job: job.job, busy: job.busy }} noun="candidates" text="Run optimisation" disabled={problems.length > 0} onRun={run} /> : <button className="btn" onClick={() => setTab("setup")}>Set up a new search</button>}>
       {(r || job.busy) && <Tabs tabs={[["setup", "Set up"], ["result", "Result"]]} value={tab} onChange={setTab} />}
-      {tab === "result" ? (r ? <ChallengeResult r={r} comparison={comp.data} /> : <Empty title={job.busy ? "Searching" : "Not run yet"}>{job.busy ? "Every candidate is simulated. This takes a while." : ""}</Empty>) : (<>
+      {tab === "result" ? (r ? <ChallengeResult r={r} comparison={comp.data} /> : <Coming title={job.busy ? "Searching" : "Not run yet"} kind="cost" sees="the cost of every specification that was tried against its pass rate">{job.busy ? "Every candidate is simulated. This takes a while." : "Fill in the task, what it has to achieve and which tolerances may change."}</Coming>) : (<>
         <Panel title="What the machine does">{task ? <div style={{ maxWidth: 640 }}><TaskEditor task={task} joints={joints} onChange={setTask} />
           <label className="check" style={{ marginTop: 12 }}><input type="checkbox" checked={!!payload} onChange={(e) => setPayload(e.target.checked ? [0, 0.5] : null)} /><span>The payload varies</span></label>
           {payload && <div className="form" style={{ marginTop: 8 }}><Field label="From (kg)"><Num value={payload[0]} min={0} onChange={(v) => setPayload([v, payload[1]])} /></Field><Field label="To (kg)"><Num value={payload[1]} min={0} onChange={(v) => setPayload([payload[0], v])} /></Field></div>}</div>
@@ -342,18 +343,21 @@ export function TrustScreen() {
 export function BenchmarksScreen() {
   const list = useAsync(() => adv.benchmarks(), []);
   const job = useArtifactJob<AnyJson[]>("benchmarks", () => list.reload());
-  const results: AnyJson[] | null = job.result ?? list.data?.latest ?? null;
+  const results: AnyJson[] | null = list.data?.latest ?? null;
   const [open, setOpen] = useState<string | null>(null);
+  const names: AnyJson[] = list.data?.benchmarks ?? [];
+  const rows: AnyJson[] = names.length ? names.map((b) => (results ?? []).find((r) => r.id === b.id) ?? { id: b.id, title: b.title }) : results ?? [];
   const ran = (results ?? []).filter((r) => r.status !== "NOT RUN"), good = ran.filter((r) => r.status === "PASS");
   return (
-    <Screen title={!results ? "Reference problems" : good.length === ran.length ? `All ${ran.length} reference problems that ran come out right` : `${ran.length - good.length} of ${ran.length} reference problems do not come out right`}
+    <Screen title={!results ? "Reference problems" : good.length === ran.length ? ran.length < 2 ? "The reference problem that ran comes out right" : `All ${ran.length} reference problems that ran come out right` : `${ran.length - good.length} of ${ran.length} reference problems do not come out right`}
       about="Problems with a known answer, solved by this installation. They check the calculation. None of them is a measurement of a real machine."
       actions={<button className={`btn ${results ? "" : "primary"}`} disabled={job.busy} onClick={() => job.start(() => adv.runBenchmarks())}>{job.busy ? "Running…" : "Run all"}</button>}>
       {job.busy && <Spinner label="Solving the reference problems" />}
       {!results ? <Load state={list}>{(l) => <div className="table-wrap"><table className="grid"><thead><tr><th style={{ width: 40 }}><span className="sr-only">Details</span></th><th>Problem</th><th><span className="sr-only">Details</span></th></tr></thead><tbody>
         {l.benchmarks.map((b: AnyJson) => <tr key={b.id}><td className="muted">{b.id}</td><td>{b.title}</td><td className="num"><button className="btn ghost small" disabled={job.busy} onClick={() => void job.start(() => adv.runBenchmarks([b.id]))}>Run</button></td></tr>)}</tbody></table></div>}</Load> : (
         <div className="table-wrap"><table className="grid"><thead><tr><th style={{ width: 40 }}><span className="sr-only">Details</span></th><th>Problem</th><th>Result</th><th className="num">Checks</th><th className="num">Time</th><th><span className="sr-only">Details</span></th></tr></thead><tbody>
-          {results.map((r) => { const on = open === r.id; return [
+          {rows.map((r) => { const on = open === r.id; return [
+            !r.checks ? <tr key={r.id}><td className="muted">{r.id}</td><td>{r.title}</td><td className="muted">Not run here</td><td /><td /><td className="num"><button className="btn ghost small" disabled={job.busy} onClick={() => void job.start(() => adv.runBenchmarks([r.id]))}>Run</button></td></tr> :
             <tr key={r.id} className={`click ${on ? "selected" : ""}`} tabIndex={0} aria-selected={on} onClick={() => setOpen(on ? null : r.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpen(on ? null : r.id); }}>
               <td className="muted">{r.id}</td><td>{r.title}<small>{r.fidelity}</small></td><td><Badge kind={r.status === "PASS" ? "ok" : r.status === "NOT RUN" ? "warn" : "bad"}>{r.status === "PASS" ? "right" : r.status === "NOT RUN" ? "not run" : "wrong"}</Badge></td>
               <td className="num">{r.checks.filter((c: AnyJson) => c.passed).length} of {r.checks.length}</td><td className="num">{r.seconds} s</td>

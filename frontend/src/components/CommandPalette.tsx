@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
+import { copyLink } from "../lib/links";
 import { STAGES } from "../lib/stages";
 import type { ExperimentRow, ModelRow, Project } from "../lib/types";
 import { useApp } from "../stores/app";
+import { openShortcuts } from "./Shortcuts";
 import { pct } from "./ui";
 
 interface Command { id: string; label: string; hint: string; also?: string; run: () => void }
@@ -56,6 +58,8 @@ export function CommandPalette() {
     ...data.projects.map((p) => ({ id: `p-${p.id}`, label: p.name, hint: "Project", also: p.id, run: () => { setProject(p.id); go("projects"); } })),
     ...data.experiments.filter((e) => !e.summary || e.status !== "completed").map((e) => ({ id: `r-${e.id}`, label: `Run ${e.name}`, hint: "Experiment", run: () => {
       setExperiment(e.id); setModel(e.model_id); void api.runExperiment(e.id).then(() => go("monitor"), () => go("monitor")); } })),
+    { id: "link", label: "Copy a link to this screen", hint: "Share", also: "address url", run: () => void copyLink() },
+    { id: "keys", label: "Keyboard shortcuts", hint: "Help", also: "keys ?", run: openShortcuts },
     { id: "theme", label: "Switch between light and dark", hint: "Appearance", also: "theme", run: toggleTheme },
   ], [data, go, setProject, setModel, setExperiment, toggleTheme]);
   const shown = commands.map((c, i) => ({ c, i, s: score(c, q) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.c).slice(0, q ? 14 : 60);

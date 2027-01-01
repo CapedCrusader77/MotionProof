@@ -8,6 +8,8 @@ import type { ProjectDetail } from "./lib/types";
 import { Badge, ErrorBoundary, Spinner, pct } from "./components/ui";
 import { CommandPalette, openPalette } from "./components/CommandPalette";
 import { Mark } from "./components/Mark";
+import { startLinks } from "./lib/links";
+import { Shortcuts, useShortcuts } from "./components/Shortcuts";
 import { StudySwitcher } from "./components/StudySwitcher";
 import { ProjectsScreen } from "./features/projects";
 import { PublicSite } from "./features/home";
@@ -39,6 +41,8 @@ const procurement = chunk(() => import("./features/procurement"));
 const gates = chunk(() => import("./features/gates"));
 const budget = chunk(() => import("./features/budget"));
 const versus = chunk(() => import("./features/versus"));
+const explore = chunk(() => import("./features/explore"));
+const tighter = chunk(() => import("./features/tighter"));
 
 const SCREEN: Record<Route, React.ComponentType> = {
   projects: ProjectsScreen,
@@ -53,18 +57,18 @@ const SCREEN: Record<Route, React.ComponentType> = {
   process: part(lab, "ProcessScreen"), hardware: part(lab, "HardwareScreen"), challenge: part(lab, "ChallengeScreen"), trust: part(lab, "TrustScreen"), benchmarks: part(lab, "BenchmarksScreen"),
   calibration: part(calibration, "CalibrationScreen"), reports: part(reports, "ReportsScreen"), settings: part(reports, "SettingsScreen"),
   external: part(external, "ExternalValidationScreen"), parts: part(procurement, "ProcurementScreen"), gates: part(gates, "GatesScreen"), budget: part(budget, "BudgetScreen"),
-  versus: part(versus, "VersusScreen"),
+  versus: part(versus, "VersusScreen"), tighter: part(tighter, "TighterScreen"), explore: part(explore, "ExploreScreen"),
 };
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
 
 /** Where the study stands, one figure per stage. */
-function factOf(stage: string, p: ProjectDetail | null, f: Facts | null, experimentId: string | null): { text: string; bad?: boolean } {
+function factOf(stage: string, p: ProjectDetail | null, f: Facts | null, experimentId: string | null, modelId: string | null): { text: string; bad?: boolean } {
   const e = p?.experiments.find((x) => x.id === experimentId);
   const s = e?.summary;
   switch (stage) {
     case "projects": return { text: p?.name ?? "none open" };
-    case "model": return { text: f ? `${count(f.parts, "part")}, ${count(f.drives, "drive")}` : p?.models.length ? "none chosen" : "none yet" };
+    case "model": return { text: f ? `${count(f.parts, "part")}, ${count(f.drives, "drive")}` : modelId ? "…" : p?.models.length ? "none chosen" : "none yet" };
     case "tolerances": return { text: !f ? "–" : f.tolerances ? count(f.tolerances, "dimension") : "none yet" };
     case "experiment": return { text: e?.status === "running" || e?.status === "queued" ? "running" : s ? count(s.scenarios.completed, "assembly", "assemblies") : e ? "not run" : p?.experiments.length ? "none chosen" : "none yet" };
     case "results": return s?.all_constraints.pass_fraction == null ? { text: s ? `${s.scenarios.failed} fail` : "–" } : { text: `${pct(s.all_constraints.pass_fraction, 0)} pass` };
@@ -81,6 +85,13 @@ export default function App() {
   useEffect(() => { setMap(false); }, [s.route]);
   const health = useAsync(() => api.health(), []);
   const project = useAsync(s.projectId ? () => api.project(s.projectId as string) : null, [s.projectId, s.route]);
+  // the figures in the header follow a run until it ends
+  const running = project.data?.experiments.some((e) => e.status === "running" || e.status === "queued");
+  useEffect(() => {
+    if (!running) return;
+    const t = window.setInterval(project.reload, 2500);
+    return () => window.clearInterval(t);
+  }, [running, project.reload]);
   // screens that load the model report its figures; without such a screen they are fetched here
   const known = s.facts?.id === s.modelId ? s.facts : null;
   useEffect(() => {
@@ -111,6 +122,9 @@ export default function App() {
   useEffect(() => {
     if (session.data && session.data.user.email !== s.user) s.login(session.data.user.email);
   }, [session.data, session.error]); // eslint-disable-line react-hooks/exhaustive-deps
+  const signedIn = !!session.data;
+  useEffect(() => (signedIn ? startLinks() : undefined), [signedIn]);
+  const keys = useShortcuts(signedIn);
   // A server on this computer needs no sign-in: it answers as the owner of the workspace.
   const local = useAsync(() => auth.config(), []);
   useEffect(() => {
@@ -133,7 +147,7 @@ export default function App() {
       <header className="bar">
         <button className="brand" onClick={() => s.go("projects")} aria-label="MotionProof, to the projects"><Mark />MotionProof</button>
         <nav className="stages" aria-label="Main navigation">
-          {STAGES.map((g) => { const f = factOf(g.key, project.data, known, s.experimentId); return (
+          {STAGES.map((g) => { const f = factOf(g.key, project.data, known, s.experimentId, s.modelId); return (
             <button key={g.key} className={`stage ${stage?.key === g.key ? "active" : ""}`} aria-current={stage?.key === g.key ? "true" : undefined} onClick={() => enter(g.key)}>
               <b>{g.label}</b><small className={f.bad ? "neg" : ""}>{f.text}</small></button>); })}
         </nav>
@@ -165,10 +179,11 @@ export default function App() {
         <div className="sitemap" role="dialog" aria-modal="true" aria-label="All screens">
           <div className="sitemap-head"><span className="brand"><Mark />MotionProof</span><button className="btn ghost" onClick={() => setMap(false)} aria-label="Close"><X /></button></div>
           {STAGES.map((g) => (
-            <section key={g.key}><h2>{g.label}<small>{factOf(g.key, project.data, known, s.experimentId).text}</small></h2>
+            <section key={g.key}><h2>{g.label}<small>{factOf(g.key, project.data, known, s.experimentId, s.modelId).text}</small></h2>
               <ul>{g.screens.map((x) => <li key={x.route}><button aria-current={s.route === x.route ? "page" : undefined} onClick={() => { setMap(false); s.go(x.route); }}>{x.label}</button></li>)}</ul></section>))}
         </div>)}
       <CommandPalette />
+      {keys.open && <Shortcuts onClose={keys.close} />}
       <div className="toasts" aria-live="polite">
         {s.toasts.map((t) => <div key={t.id} className={`toast ${t.kind}`} role="status" onClick={() => s.dismiss(t.id)}>{t.text}</div>)}
       </div>

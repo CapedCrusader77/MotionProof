@@ -7,11 +7,13 @@ import { driveSlides, effectTargets, jointOf, outputRatio, shown, unitsOf } from
 import { useApp } from "../stores/app";
 import type { Drive, ModelDetail, SimResult, Task } from "../lib/types";
 import type { Controller } from "../lib/types";
+import { History } from "../components/History";
 import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Screen, Spinner, Stat, cap, fmt, metricFmt, metricLabel, pct } from "../components/ui";
 import { MotionReplay } from "../components/MotionReplay";
 import { TraceCharts } from "../components/TraceCharts";
 import { nameOf, words } from "../lib/names";
 import { TaskEditor } from "../components/TaskEditor";
+import { HeatPanel } from "./heat";
 import { MechanismBuilder, MechanismSummary, NoDynamics } from "./mechanism";
 
 /** Save a run's time series (every trace column sampled on its time grid) as CSV. */
@@ -71,7 +73,7 @@ function JointsPane({ md, active, onPick, onAdd, onChange, busy }: { md: ModelDe
           {still && <label className="row center small" style={{ gap: 7, marginTop: 4 }}>Held at <span style={{ width: 80 }}><input className="input num" type="number" step="any" key={held[j]} aria-label={`${j} held at`} defaultValue={shown(held[j], k)}
             onBlur={(e) => { const v = Number(e.target.value) / k; if (e.target.value !== "" && Math.abs(v - held[j]) > 1e-12) void onChange((now) => ({ held_joints: { ...now.held_joints, [j]: v } }), `${j} is held at ${e.target.value}${u === "°" ? "" : " "}${u}`); }} /></span>{u}</label>}
           {(on || still || loose) && <div className="row wrap" style={{ gap: 6, marginTop: 5 }}>
-            {on ? <button className="btn ghost small" disabled={busy || used(j)} title={used(j) ? "Tolerances or gear stages act on this drive" : undefined} aria-label={`Remove the drive of ${j}`} onClick={() => void onChange((now) => ({ drives: without(now.drives, j) }), `Drive of ${j} removed`)}>Remove drive</button>
+            {on ? <button className="btn ghost small" disabled={busy || used(j)} title={used(j) ? "Tolerances or gear stages act on this drive" : undefined} aria-label={`Remove drive of ${j}`} onClick={() => void onChange((now) => ({ drives: without(now.drives, j) }), `Drive of ${j} removed`)}>Remove drive</button>
               : <><button className="btn small" disabled={busy} onClick={() => onAdd([j])} aria-label={`Add drive to ${j}`}>Add drive</button>
                 {still ? <button className="btn ghost small" disabled={busy} aria-label={`Release ${j}`} onClick={() => void onChange((now) => ({ held_joints: without(now.held_joints, j) }), `${j} is free`)}>Release</button>
                   : <button className="btn ghost small" disabled={busy} aria-label={`Hold ${j}`} onClick={() => void onChange((now) => ({ held_joints: { ...now.held_joints, [j]: rest(j) } }), `${j} is held in place`)}>Hold</button>}</>}</div>}
@@ -184,7 +186,7 @@ export function MechanicsScreen() {
       const building = !md.has_dynamics || rebuilding;
       return (
         <Screen title="Mechanical model" about={md.has_dynamics ? "What moves the joints. A run on this screen tries the values shown, saved or not; experiments use the saved ones." : "This model has geometry but nothing that moves yet."}
-          actions={!building && drive && <>{dirty && <span className="muted">unsaved changes</span>}<button className={`btn ${dirty ? "primary" : ""}`} disabled={!dirty || busy} onClick={save}>Save parameters</button></>}
+          actions={!building && drive && <><History modelId={modelId} onRestored={() => { setResult(null); model.reload(); readiness.reload(); }} />{dirty && <span className="muted">unsaved changes</span>}<button className={`btn ${dirty ? "primary" : ""}`} disabled={!dirty || busy} onClick={save}>Save parameters</button></>}
           leftLabel="Joints" leftWidth={268} left={md.has_dynamics && !rebuilding ? <JointsPane md={md} active={active} onPick={setJoint} onAdd={(j) => void addDrives(j)} onChange={change} busy={busy} /> : undefined}>
           {!md.has_dynamics ? <NoDynamics key={md.id} model={md} onBuilt={model.reload} />
             : rebuilding ? <MechanismBuilder key={md.fingerprint} model={md} onBuilt={() => { setRebuilding(false); setResult(null); model.reload(); }} onCancel={() => setRebuilding(false)} /> : (<>
@@ -231,6 +233,10 @@ export function MechanicsScreen() {
                         <OptNum label="Supply (V)" hint="With the two above: limits the torque at speed" value={drive.motor.supply_voltage} onChange={(v) => m({ supply_voltage: v })} />
                         <OptNum label="Inductance (H)" hint="Stepper: less torque at speed" value={drive.motor.winding_inductance} onChange={(v) => m({ winding_inductance: v })} />
                         <OptNum label="Thermal resistance (K/W)" hint="Winding to surroundings" value={drive.motor.thermal_resistance} onChange={(v) => m({ thermal_resistance: v })} />
+                        <OptNum label="Time constant (s)" hint="Of the motor as a whole: shows how fast it warms up" value={drive.motor.thermal_time_constant} onChange={(v) => m({ thermal_time_constant: v })} />
+                        <OptNum label="Winding to housing (K/W)" hint="Its part of the resistance above" value={drive.motor.winding_housing_resistance} onChange={(v) => m({ winding_housing_resistance: v })} />
+                        <OptNum label="Winding time constant (s)" hint="With the one before: short peaks" value={drive.motor.winding_time_constant} onChange={(v) => m({ winding_time_constant: v })} />
+                        <OptNum label="Winding up to (°C)" hint="Highest temperature it may reach" value={drive.motor.max_winding_temperature} onChange={(v) => m({ max_winding_temperature: v })} />
                         {drive.motor.torque_constant && drive.motor.winding_resistance ? <p className="small muted wide">Draws {fmt(drive.motor.peak_torque / drive.motor.torque_constant)} A at peak torque{drive.motor.supply_voltage ? ` and runs free at ${fmt(drive.motor.supply_voltage / drive.motor.torque_constant)} rad/s` : ""}.</p> : null}
                       </div></details>
                     <Field label="Source" wide><input className="input" value={drive.motor.source} onChange={(e) => m({ source: e.target.value })} /></Field>
@@ -307,6 +313,7 @@ export function MechanicsScreen() {
                 </div>
               </Panel>)}
             {drive && task && spec && active && <LoadsPanel key={md.id} modelId={modelId} task={task} drives={{ ...spec.drives, [active]: drive }} active={active} onPick={setJoint} onRatio={(v) => g({ ratio: v })} />}
+            {drive && task && spec && active && task.type !== "frequency_response" && <HeatPanel key={`${md.id}${active}`} modelId={modelId} task={task} drives={{ ...spec.drives, [active]: drive }} active={active} />}
             <MechanismSummary model={md} onEdit={() => setRebuilding(true)} />
             <div className="grid2">
               {acting.length > 0 && <Panel title="Which tolerances act on this drive" flush><table className="grid"><tbody>{acting.map(([x, y], i) => <tr key={i}><td>{x}</td><td className="muted">on {y}</td></tr>)}</tbody></table></Panel>}

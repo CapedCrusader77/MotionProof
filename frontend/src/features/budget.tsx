@@ -8,6 +8,7 @@ import { useTask } from "../hooks/useTask";
 import { useApp } from "../stores/app";
 import type { Budget, BudgetRow, Dict } from "../lib/types";
 import { unitText, words } from "../lib/names";
+import { Coming } from "../components/Sketch";
 import { Alert, Empty, Field, NeedSelection, Panel, Screen, cap, fmt, metricFmt, metricLabel, metricUnit } from "../components/ui";
 import { Left } from "../components/charts";
 import { TASK_LABEL, TaskEditor, taskMetrics } from "../components/TaskEditor";
@@ -53,7 +54,7 @@ export function BudgetScreen() {
         <Panel title="Which machine"><select value={which} onChange={(e) => setWhich(e.target.value as typeof which)} aria-label="Which machine"><option value="nominal">The nominal design</option>{experimentId && scenarioId && <option value="picked">Assembly {scenarioId}</option>}</select>
           <p className="note">{experimentId && scenarioId ? "Or the assembly chosen last under Results." : "Choose an assembly under Results to take that one instead."}</p></Panel></>}
       leftFoot={<RunFoot a={{ job, busy, cancel: () => { if (jobId) void api.cancelJob(jobId); } }} text="Split up the error" disabled={!task || (which === "picked" && !picked.data)} onRun={() => void run()} />}>
-      {!full ? !busy && <Empty title={out ? "No budget" : "Not computed yet"}>{out?.notes.join(" ") || "Choose a task on the left."}</Empty> : (<>
+      {!full ? !busy && <Coming title={out ? "No budget" : "Not computed yet"} kind="split" sees="the error that is left when backlash, windup, friction or the axis is taken out">{out?.notes.join(" ") || "Choose a task on the left and split up its error. It takes a few seconds."}</Coming> : (<>
         {out!.notes.map((n) => <Alert key={n} kind="warn">{cap(n)}</Alert>)}
         {loose && <Alert kind="warn">This error hangs on the pace of the move: it lies between {metricFmt(m, out!.range!.metrics![m][0])} and {metricFmt(m, out!.range!.metrics![m][1])} when the move is up to a tenth slower or faster. That happens where gravity does not hold the gears on one side. The bars are the middle of {out!.runs} runs; only a cure whose whole range is small will help. {experimentId && <>The safer guide counts many assemblies: <button className="linkish" onClick={() => go("sensitivity")}>Sensitivity</button>, By mechanism.</>}</Alert>}
         <Panel title={`${label(m)} without each mechanism`}>

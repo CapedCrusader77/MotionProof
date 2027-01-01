@@ -7,7 +7,7 @@ export type Route =
   | "builder" | "monitor" | "robustness" | "sensitivity" | "worstcase" | "optimisation"
   | "comparison" | "calibration" | "reports" | "settings" | "asbuilt" | "process" | "hardware"
   | "adaptive" | "workspace" | "degradation" | "fidelity" | "investigate" | "challenge"
-  | "trust" | "benchmarks" | "external" | "parts" | "gates" | "budget" | "versus";
+  | "trust" | "benchmarks" | "external" | "parts" | "gates" | "budget" | "versus" | "tighter" | "explore";
 
 /** The figures of the open model that the header shows. */
 export interface Facts { id: string; parts: number; drives: number; tolerances: number; measured: number }
@@ -25,6 +25,8 @@ interface AppState {
   experimentId: string | null;
   /** the assembly looked at last, so that the next screen opens on it */
   scenarioId: string | null;
+  /** the experiment whose set-up the builder starts with */
+  template: string | null;
   theme: "light" | "dark";
   /** the theme follows the computer until one is chosen */
   themeChosen: boolean;
@@ -36,10 +38,13 @@ interface AppState {
   login: (email: string) => void;
   logout: () => void;
   go: (route: Route) => void;
+  /** the same without a new address */
+  show: (route: Route) => void;
   setProject: (id: string | null) => void;
   setModel: (id: string | null) => void;
   setExperiment: (id: string | null) => void;
   setScenario: (id: string | null) => void;
+  setTemplate: (id: string | null) => void;
   setFacts: (f: Facts) => void;
   setTheme: (t: "light" | "dark" | "system") => void;
   toggleTheme: () => void;
@@ -71,11 +76,13 @@ const ROUTES: Route[] = ["projects", "import", "workbench", "features", "virtual
   "mechanics", "builder", "monitor", "robustness", "sensitivity", "worstcase", "optimisation",
   "comparison", "calibration", "reports", "settings", "asbuilt", "process", "hardware", "adaptive",
   "workspace", "degradation", "fidelity", "investigate", "challenge", "trust", "benchmarks", "external", "parts",
-  "gates", "budget", "versus"];
-const fromHash = (): Route => {
-  const h = window.location.hash.replace("#/", "") as Route;
+  "gates", "budget", "versus", "tighter", "explore"];
+/** The screen an address names; what follows a question mark says what is open there (lib/links). */
+export const routeOf = (hash: string): Route => {
+  const h = hash.replace("#/", "").split("?")[0] as Route;
   return ROUTES.includes(h) ? h : "projects";
 };
+const fromHash = (): Route => routeOf(window.location.hash);
 
 let toastId = 1;
 const saved = load();
@@ -90,6 +97,7 @@ export const useApp = create<AppState>((set, get) => ({
   modelId: saved.modelId ?? null,
   experimentId: saved.experimentId ?? null,
   scenarioId: null,
+  template: null,
   theme: saved.theme ?? system(),
   themeChosen: saved.theme !== undefined,
   facts: null,
@@ -99,9 +107,10 @@ export const useApp = create<AppState>((set, get) => ({
   login: (user) => { set({ user }); save(get()); },
   logout: () => { set({ user: null }); save(get()); },
   go: (route) => {
-    window.location.hash = `#/${route}`;
-    set({ route, last: visited(get().last, route) }); save(get());
+    if (route !== routeOf(window.location.hash)) window.location.hash = `#/${route}`;
+    get().show(route);
   },
+  show: (route) => { set({ route, last: visited(get().last, route) }); save(get()); },
   setProject: (projectId) => {
     if (projectId !== get().projectId) set({ projectId, modelId: null, experimentId: null });
     save(get());
@@ -109,6 +118,7 @@ export const useApp = create<AppState>((set, get) => ({
   setModel: (modelId) => { set({ modelId }); save(get()); },
   setExperiment: (experimentId) => { if (experimentId !== get().experimentId) set({ experimentId, scenarioId: null }); save(get()); },
   setScenario: (scenarioId) => set({ scenarioId }),
+  setTemplate: (template) => set({ template }),
   setFacts: (facts) => set({ facts }),
   setTheme: (t) => { set({ theme: t === "system" ? system() : t, themeChosen: t !== "system" }); save(get()); },
   toggleTheme: () => get().setTheme(get().theme === "light" ? "dark" : "light"),

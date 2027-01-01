@@ -107,9 +107,9 @@ def test_the_report_carries_the_budget_and_the_gates(run) -> None:  # type: igno
     wait(client, client.post(f"{API}/experiments/{eid}/optimise", json={
         "kind": "budget", "samples": 10}).json())
     rep = client.get(f"{API}/reports/{eid}").json()["analyses"]
-    assert rep["gates"]["gates"] == [gate] and rep["budget"]["mechanisms"]
+    assert rep["gates"]["gates"] == [gate | {"uncertainty": 0.0}] and rep["budget"]["mechanisms"]
     md = client.get(f"{API}/reports/{eid}?format=markdown").text
-    assert "## Inspection gates" in md and "| output_friction | no limit | 0.06 |" in md
+    assert "## Inspection gates" in md and "| output_friction | no limit | 0.06 | exact |" in md
     assert "## Error budget by mechanism" in md and "| Backlash |" in md
     assert client.get(f"{API}/reports/{eid}?format=pdf").content[:4] == b"%PDF"
 
@@ -146,9 +146,32 @@ def test_gates_are_judged_suggested_and_checked(run) -> None:  # type: ignore[no
                       json={"kind": "gates", "gates": [gate], "samples": 10}).json()
     wait(client, job)
     fresh = client.get(f"{API}/experiments/{eid}/analyses/gates").json()["result"]
-    assert fresh["scenarios"] == 10 and fresh["gates"] == [gate]
+    assert fresh["scenarios"] == 10 and fresh["gates"] == [gate | {"uncertainty": 0.0}]
     refused = client.post(f"{API}/experiments/{eid}/optimise", json={"kind": "gates"})
     assert 400 <= refused.status_code < 500 and "gate" in refused.text
+
+
+def test_matched_parts_are_judged_checked_and_reported(run) -> None:  # type: ignore[no-untyped-def]
+    client, _, eid = run
+    pair = {"tolerances": ["output_shaft_diameter", "bearing_bore_diameter"], "classes": 2,
+            "opposed": True}
+    out = client.post(f"{API}/experiments/{eid}/gates", json={"matches": [pair]}).json()
+    pop = client.get(f"{API}/experiments/{eid}/population?values=true").json()
+    a, b = (pop["values"][t] for t in pair["tolerances"])
+    ea, eb = (out["matches"][0]["edges"][t][0] for t in pair["tolerances"])
+    mated = [p for p, x, y in zip(pop["passed"], a, b, strict=True) if (x > ea) != (y > eb)]
+    assert (out["scenarios"], out["passed"]) == (len(mated), sum(mated)) and len(mated) > 15
+    few = client.get(f"{API}/experiments/{eid}/matches/suggest?classes=3")
+    assert few.status_code == 422 and "too few" in few.json()["error"]
+    none = client.post(f"{API}/experiments/{eid}/optimise", json={"kind": "gates"})
+    assert none.status_code == 422
+    wait(client, client.post(f"{API}/experiments/{eid}/optimise", json={
+        "kind": "gates", "samples": 12, "matches": [pair],
+        "gates": [{"tolerance": "output_friction", "high": 0.06, "uncertainty": 0.01}]}).json())
+    md = client.get(f"{API}/reports/{eid}?format=markdown").text
+    assert "| output_friction | no limit | 0.06 | 0.01 |" in md
+    assert "bearing_bore_diameter into 2 classes and mated large with small" in md
+    assert client.get(f"{API}/reports/{eid}?format=pdf").content[:4] == b"%PDF"
 
 
 def test_error_budget_of_a_machine_and_of_the_population(run) -> None:  # type: ignore[no-untyped-def]

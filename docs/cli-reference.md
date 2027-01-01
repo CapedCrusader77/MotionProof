@@ -30,6 +30,18 @@ blocked); 2 usage or input error. `--home` selects the workspace.
 | `motionproof experiment replay EXP [SCENARIO]` | Replay one or all scenarios |
 | `motionproof experiment analyse EXP METRIC` | Rank-correlation sensitivity |
 | `motionproof experiment compare EXP S1 S2` | Compare two scenarios |
+| `motionproof model heat MODEL TASK --pause S --hold --ambient C --hours H` | How warm the motors get when a task is repeated ([winding temperature](dynamic-simulation.md#winding-temperature-over-time)) |
+| `motionproof tolerance iso "20 H7" "20 p6"` | Limits of ISO 286 classes, and the fit of a hole with a shaft |
+| `motionproof project list`, `project export ID [FILE]`, `project import FILE` | Projects, and a project as one file ([project files](project-files.md)) |
+| `motionproof model history MDL_ID [--restore N]` | The edits of a model and what each changed; go back to before one of them |
+| `motionproof experiment list` | All experiments of the workspace with their pass rates and notes |
+| `motionproof experiment describe ID --name N --note TEXT` | Rename an experiment or write a note on it; the stored manifest stays as it is |
+| `motionproof experiment delete ID [--yes]` | Delete an experiment with its results and analyses |
+| `motionproof experiment extend ID SAMPLES` (or `--within POINTS`) | More assemblies, as a new experiment that keeps those already simulated ([batch forecast](batch-forecast.md#more-assemblies-for-an-experiment)) |
+| `motionproof experiment batch ID SIZE --good N` | How many machines of a batch will miss a requirement, and how many to build ([batch forecast](batch-forecast.md)) |
+| `motionproof experiment promise ID --share 99` | The value that a share of all machines will keep ([what you could promise](batch-forecast.md#what-you-could-promise)) |
+| `motionproof experiment tighter ID [--scale TOL=0.5]` | The pass rate with closer zones, from the stored assemblies; without `--scale` what each zone would gain alone ([closer tolerances](closer-tolerances.md)) |
+| `motionproof experiment judge ID --limit NAME=VALUE --require "METRIC<=VALUE" --drop NAME` | The same assemblies against other requirements ([other requirements](closer-tolerances.md#other-requirements)) |
 | `motionproof experiment versus BEFORE AFTER` | Two experiments side by side: the change of the pass rates with intervals, and what was changed ([comparing experiments](comparing-experiments.md)) |
 | `motionproof experiment budget EXP [--samples N]` | How many assemblies would pass without each mechanism |
 | `motionproof experiment gates EXP [--gate ID:LOW:HIGH ...] [--accept SHARE] [--check N]` | The pass rate behind inspection gates, or without `--gate` the ones that help most; `--check` simulates fresh assemblies made of accepted parts ([inspection gates](inspection-gates.md)) |

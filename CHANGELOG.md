@@ -18,6 +18,59 @@
   were inspected and only a narrower band accepted, from the assemblies that are already simulated, with
   the share of parts that are sorted out. It finds the gate that helps most and checks it with fresh
   assemblies. New screen and `motionproof experiment gates`.
+* **A batch that is going to be built** ([docs](docs/batch-forecast.md)). How many of twenty machines will
+  miss a requirement, and how many to build to have twenty good ones. On the Robustness screen and as
+  `motionproof experiment batch`.
+* **Matched parts** ([docs](docs/inspection-gates.md#matched-parts)). Selective assembly: sort two parts into
+  classes and mate large with large, or large with small, without refusing any. MotionProof finds the pairs
+  where it helps and checks them with fresh assemblies.
+* **Inspection gates know the error of the gauge** ([docs](docs/inspection-gates.md#a-gauge-with-an-error)):
+  how many bad parts it lets through, how many good ones it refuses, and what is left of the gain.
+* **Explore**: any dimension or result against any other over the assemblies that are simulated, as marks or as
+  a map of the share that passes; a mark opens its assembly.
+* **ISO tolerance classes** ([docs](docs/tolerance-modelling.md)). Type `g6` or `H7` as it stands on the drawing
+  and take its limits; `motionproof tolerance iso "20 H7" "20 p6"` names the fit. Mean and spread can be taken
+  from the Cp and Cpk that a supplier states.
+* **Run it again after a change.** An experiment can be run again on the model as it is now, with the same
+  task, requirements and seed, so that *Before and after* compares every assembly with itself; Robustness says
+  when the model has changed since. A new experiment can start from the set-up of another one.
+* **The report says what could be promised and what to expect of a batch**, with the value that 90, 95 and
+  99 % of all machines will keep.
+* **Closer tolerances, at once** ([docs](docs/closer-tolerances.md)). Drag the width of any zone and see how
+  many assemblies would pass, from those already simulated, with what every zone would gain on its own. New
+  screen *Closer tolerances* and `motionproof experiment tighter`.
+* **Other requirements for a finished run** ([docs](docs/closer-tolerances.md#other-requirements)). Every result
+  is stored, so other limits need no new simulation. *Other requirements* on the Robustness screen,
+  `motionproof experiment judge`.
+* **A project as one file** ([docs](docs/project-files.md)). Models, experiments, analyses and measurements in
+  one archive, to keep or to open in another workspace, where every experiment still replays to the last bit.
+  *Save as a file* and *Open a project file* on the Projects screen, `motionproof project export` and
+  `import`.
+* **What you could promise** ([docs](docs/batch-forecast.md#what-you-could-promise)). The value of every judged
+  result that 90, 95, 99 or 99.9 % of all machines will keep, with 95 % confidence and without assuming a
+  distribution. On the Robustness screen and as `motionproof experiment promise`.
+* **History of a model.** Every saved change is listed with what it changed and can be undone. *History* on
+  the Tolerances and Mechanical model screens, `motionproof model history`.
+* **More assemblies for a finished experiment** ([docs](docs/batch-forecast.md#more-assemblies-for-an-experiment)).
+  Say how precisely the pass rate has to be known; only the assemblies that are missing are simulated.
+  `motionproof experiment extend`.
+* **Winding temperature over time** ([docs](docs/dynamic-simulation.md#winding-temperature-over-time)). How warm
+  the motor gets when a task is repeated for hours, when it passes its limit, and which pause prevents that.
+  On the Mechanical model screen and as `motionproof model heat`.
+* **Fixed: the copper loss of open-loop steppers.** Their drivers keep the phase current up whatever the
+  load is; it was computed from the torque in use, so a stepper that stood still seemed to stay cold.
+  `current_peak`, `copper_loss_mean` and `winding_temperature_rise` change for steppers with a torque
+  constant and a winding resistance. **Rerun experiments that judge these.** Servos are not affected.
+* **Links say what is open.** The address names the experiment and the assembly, so it can be kept, sent to
+  a colleague who uses the same workspace, or opened in a second tab, and *back* returns to the experiment
+  that was open before. *Copy link* in the study menu.
+* **Keys for the way around**: `1` to `7` for the stages, `[` and `]` for the screens of a stage, `?` for the
+  list.
+* **Screens without a result show a sketch of what they will answer**, instead of an empty page.
+* **Fixed: running one reference problem hid the results of the others**, and the list showed ids
+  (`two_link`) instead of titles.
+* **Experiments and models can be renamed, given a note and deleted**, projects renamed and described. So
+  far only whole projects could be deleted. `motionproof experiment list`, `describe` and `delete`.
 * **Before and after** ([docs](docs/comparing-experiments.md)). One experiment against another: which
   passes more, how sure that is, and what was changed between them. With the same seed every assembly is
   compared with itself. New screen and `motionproof experiment versus`.

@@ -10,7 +10,7 @@ export interface ProjectDetail extends Omit<Project, "models" | "experiments"> {
   models: ModelRow[]; experiments: ExperimentRow[];
 }
 export interface ModelRow {
-  id: string; project_id: string; name: string; kind: string; synthetic: number; created: string;
+  id: string; project_id: string; name: string; kind: string; synthetic: number; created: string; note: string;
 }
 export interface Component {
   id: string; name: string; body: string; group: string; mesh: string | null;
@@ -55,6 +55,7 @@ export interface Motor {
   model?: string | null; continuous_torque: number; peak_torque: number; max_speed: number;
   torque_speed: [number, number][]; rotor_inertia: number; friction_torque: number;
   torque_constant?: number | null; winding_resistance?: number | null; supply_voltage?: number | null; thermal_resistance?: number | null; winding_inductance?: number | null;
+  thermal_time_constant?: number | null; winding_housing_resistance?: number | null; winding_time_constant?: number | null; max_winding_temperature?: number | null;
   source: string; confidence: string;
 }
 export interface Gearbox {
@@ -225,8 +226,30 @@ export interface Summary {
   conditions: string[];
 }
 export interface ExperimentRow {
-  id: string; project_id: string; model_id: string; name: string; status: string; created: string;
+  id: string; project_id: string; model_id: string; name: string; status: string; created: string; note: string;
   summary: { scenarios: Summary["scenarios"]; all_constraints: Proportion; failure_categories: Dict } | null;
+}
+/** One motor that repeats a task; `missing` says which data its model lacks. */
+export type Heat = { missing: string } | {
+  missing?: undefined; loss: number; cycle: number; settled_peak: number | null; runs_away: boolean; limit: number | null; within_limit: boolean | null; two_bodies: boolean;
+  time_to_limit?: number; pause_needed?: number | null; curve: { t: number[]; winding: number[]; housing?: number[] };
+};
+export interface PromiseList {
+  share: number; assemblies: number; needed: number;
+  promises: { name: string; metric: string; op: "<=" | ">="; limit: number; promise: number | null; holds: boolean }[];
+}
+/** One edit of a model: restoring `number` undoes it and all after it. */
+export interface ModelEdit { number: number; at: string; changes: SetupChange[]; more: number; restorable: boolean }
+export interface Weighted { pass_fraction: number | null; interval: [number, number] | null; effective: number }
+/** The pass rates with closer tolerances, from weighted stored assemblies. */
+export interface Tighter extends Weighted {
+  scales: Dict; scenarios: number; without: Weighted; notes: string[];
+  requirements: (Constraint & { before: Weighted; after: Weighted; quantile: number; value_before: number | null; value_after: number | null })[];
+}
+export interface TighterRank { factor: number; without: number; scenarios: number; tolerances: { tolerance: string; component: string; unit: string; width: number; gain: number; interval: [number, number]; pass_fraction: number; /** also when it is counted how many were tried */ sure: boolean }[] }
+export interface BatchForecast {
+  size: number; of: number; passed: number; expected_failures: number; failures: [number, number]; all_good: number;
+  distribution: { failures: number[]; step: number; probability: number[] }; good?: number; to_build?: number | null;
 }
 export interface ExperimentDetail extends ExperimentRow {
   manifest: {
@@ -271,17 +294,25 @@ export interface Versus {
 export interface TableRow { line: number; id: string; status: "new" | "changed" | "same"; changes: { field: string; before: unknown; after: unknown }[]; notes: string[] }
 /** What reading a table of tolerances back would do. */
 export interface TablePlan { rows: TableRow[]; errors: { line: number; id: string; message: string }[]; ignored_columns: string[]; untouched: string[]; applied: boolean }
-export interface Gate { tolerance: string; low: number | null; high: number | null }
+/** `uncertainty` is that of the gauge, expanded with a coverage factor of 2 */
+export interface Gate { tolerance: string; low: number | null; high: number | null; uncertainty: number }
+/** Two dimensions by which parts are sorted into classes and mated: alike, or large with small. */
+export interface Match { tolerances: [string, string]; classes: number; opposed: boolean }
+export interface MatchSuggestions {
+  classes: number; without: number; judged_on: number; tried: number;
+  matches: (Match & { fit: boolean; scenarios: number; passed: number; pass_fraction: number; interval: [number, number]; gain: number })[];
+}
 export interface GateResult {
-  gates: (Gate & { accepted: number; unit: string })[]; scenarios: number; of: number; passed: number; pass_fraction: number | null;
+  gates: (Gate & { accepted: number; unit: string; wrongly_accepted?: number; wrongly_refused?: number })[];
+  matches: (Match & { edges: Dict<number[]> })[]; scenarios: number; of: number; passed: number; pass_fraction: number | null;
   interval: [number, number] | null; without: { scenarios: number; passed: number; pass_fraction: number; interval: [number, number] };
   confidence: number; notes: string[]; method: string;
 }
 export interface GateSuggestions {
   accept: number; without: number; judged_on: number; method: string; confidence: number;
-  gates: (Gate & { unit: string; accepted: number; scenarios: number; passed: number; pass_fraction: number; interval: [number, number]; gain: number })[];
+  gates: (Omit<Gate, "uncertainty"> & { unit: string; accepted: number; scenarios: number; passed: number; pass_fraction: number; interval: [number, number]; gain: number })[];
 }
-export interface GateCheck { status: string; gates: Gate[]; scenarios: number; passed: number; invalid: number; pass_fraction: number | null; interval: [number, number] | null; seed: number; notes: string[]; method: string }
+export interface GateCheck { status: string; gates: Gate[]; matches?: Match[]; scenarios: number; passed: number; invalid: number; pass_fraction: number | null; interval: [number, number] | null; seed: number; notes: string[]; method: string }
 /** What the error of a task is made of: the results without each mechanism, and with each alone. */
 export interface BudgetRow { key: string; title: string; cure: string; joints: Dict<{ name: string; value: number; unit: string }[]>; without: Dict | null; alone: Dict | null; range: BudgetRange }
 /** The smallest and the greatest result over all paces of the move. */

@@ -5,7 +5,7 @@ uv sync
 ```
 
 ```bash
-uv run pytest
+uv run pytest -n auto --dist loadfile
 ```
 
 On Windows, stop `motionproof serve` first: `uv run` reinstalls the package and cannot replace

@@ -5,10 +5,15 @@ import { useAsync } from "../hooks/useAsync";
 import { useExperiment, useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import { nameOf, plainName, unitText, words } from "../lib/names";
+import { rerun } from "../lib/rerun";
 import { quantile, wilson } from "../lib/stats";
 import type { Constraint, PopulationColumns, Replay, Summary } from "../lib/types";
 import { Alert, Badge, Empty, Load, NeedSelection, Panel, Screen, Spinner, cap, fmt, metricFmt, metricLabel, metricUnit, pct, signed } from "../components/ui";
 import { Population, Rate, ZoneMark } from "../components/charts";
+import { Batch } from "./batch";
+import { Promises } from "./promise";
+import { Judge } from "../components/Judge";
+import { Extend } from "../components/Manage";
 import { MotionReplay } from "../components/MotionReplay";
 
 const whole = (n: number) => n.toLocaleString("en-GB");
@@ -22,7 +27,7 @@ export function RobustnessScreen() {
   if (!experimentId) return <NeedSelection what="experiment" />;
   if (exp.data && !exp.data.summary && state.error) return (
     <Screen title={exp.data.name} about="This experiment has no results yet."><div><button className="btn primary" onClick={() => go("monitor")}>Go to the run</button></div></Screen>);
-  return <Load state={state} label="Reading the results">{([a, pop]) => <Results key={experimentId} id={experimentId} s={a.summary} pop={pop} synthetic={!!exp.data?.manifest.model.synthetic} />}</Load>;
+  return <Load state={state} label="Reading the results">{([a, pop]) => <Results key={experimentId} id={experimentId} s={a.summary} metrics={a.metrics} pop={pop} synthetic={!!exp.data?.manifest.model.synthetic} />}</Load>;
 }
 
 function headline(s: Summary, pop: PopulationColumns): { title: string; about: string } {
@@ -35,18 +40,23 @@ function headline(s: Summary, pop: PopulationColumns): { title: string; about: s
     about: `That is ${pct(all.pass_fraction)}${all.interval ? `, with a 95 % interval from ${range(all.interval)}` : ""}. ${all.failed === 0 && all.interval ? `No failure in ${whole(n)} does not mean that none can happen.` : ""} ${!all.interval && all.note ? `${cap(all.note) as string}.` : ""} ${rest}` };
 }
 
-function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: PopulationColumns; synthetic: boolean }) {
-  const { go, setScenario } = useApp();
+function Results({ id, s, metrics: stored, pop, synthetic }: { id: string; s: Summary; metrics: string[]; pop: PopulationColumns; synthetic: boolean }) {
+  const { go, scenarioId, setScenario } = useApp();
   const cons = pop.constraints;
   // open on the requirement that fails most often
   const worst = useMemo(() => [...cons].sort((x, y) => (s.constraints[y.name]?.failed ?? 0) - (s.constraints[x.name]?.failed ?? 0))[0]?.name ?? "", [cons, s]);
   const [shown, setShown] = useState(worst);
   const [picked, setPicked] = useState<string | null>(null);
+  // an address may name one assembly, and so may the screen that was open before
+  useEffect(() => { setPicked(scenarioId && pop.ids.includes(scenarioId) ? scenarioId : null); }, [scenarioId, pop]);
   const [moved, setMoved] = useState<number | null>(null);
   const [filter, setFilter] = useState("failed");
   const [more, setMore] = useState(40);
   const [sort, setSort] = useState<{ key: string; down: boolean } | null>(null);
   const detail = useRef<HTMLDivElement>(null);
+  const [longer, setLonger] = useState(false), [judging, setJudging] = useState(false);
+  const row = useExperiment().data, model = useModel().data;
+  const changed = !!row && !!model && row.model_id === model.id && row.manifest.model.fingerprint !== model.fingerprint;
   const head = headline(s, pop);
   const c = cons.find((x) => x.name === shown);
   const [k, u] = metricUnit(c?.metric ?? "");
@@ -62,24 +72,27 @@ function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: Popul
     return [...keep].sort((x, y) => (sort.down ? v(y) - v(x) : v(x) - v(y)));
   }, [pop, filter, sort]);
   const categories = Object.entries(s.failure_categories).sort((x, y) => y[1] - x[1]);
+  const canGrow = pop.independent && s.scenarios.completed === s.scenarios.total && s.method.replicates === 1 && !!s.all_constraints.interval;
   const metrics = [...new Map(cons.map((x) => [x.metric, x])).values()];
 
   return (
-    <Screen title={head.title} about={<>{head.about}{synthetic && " The design is a synthetic reference with assumed tolerances: it shows the method, not a piece of hardware."}</>}
-      actions={<><button className="btn" onClick={() => go("sensitivity")}>What drives it</button>{s.scenarios.failed > 0 && <button className="btn" onClick={() => go("gates")}>What would help</button>}<button className="btn" onClick={() => go("reports")}>Report</button></>}>
-      <Panel title="Requirements" flush>
-        <div className="table-wrap"><table className="grid"><thead><tr><th>Requirement</th><th>Limit</th><th className="num">Meet it</th><th className="wide-only" style={{ width: "26%", minWidth: 130 }}>with 95 % interval, 0 to 100 %</th><th className="num">Median</th><th className="num">Worst</th></tr></thead><tbody>
+    <Screen title={head.title} about={<>{head.about}{canGrow && <> <button className="linkish" onClick={() => setLonger(true)}>Make it more certain</button>.</>}{synthetic && " The design is a synthetic reference with assumed tolerances: it shows the method, not a piece of hardware."}</>}
+      actions={<><button className="btn" onClick={() => go("sensitivity")}>What drives it</button>{s.scenarios.failed > 0 && <button className="btn" onClick={() => go("tighter")}>What would help</button>}<button className="btn" onClick={() => go("reports")}>Report</button></>}>
+      {changed && <Alert kind="info">The model was changed since this run. <button className="linkish" onClick={() => void rerun(id)}>Run it again on the model as it is now</button> and compare the two.</Alert>}
+      <Panel title="Requirements" flush actions={<button className="btn small" onClick={() => setJudging(true)}>Other requirements</button>}>
+        <div className="table-wrap"><table className="grid"><thead><tr><th>Requirement</th><th>Limit</th><th className="num">Meet it</th><th className="wide-only" style={{ width: "26%", minWidth: 130 }}>with 95 % interval, 0 to 100 %</th><th className="num wide-only">Median</th><th className="num">Worst</th></tr></thead><tbody>
           {cons.map((x) => { const p = s.constraints[x.name], m = s.metrics[x.metric]; return (
             <tr key={x.name} className={`click ${x.name === shown ? "selected" : ""}`} aria-selected={x.name === shown} tabIndex={0} onClick={() => { setShown(x.name); setMoved(null); }} onKeyDown={(e) => { if (e.key === "Enter") { setShown(x.name); setMoved(null); } }}>
               <td><b style={{ fontWeight: 600 }}>{nameOf(x.name)}</b></td><td>{cap(metricLabel(x.metric)) as string} {sign(x.op)} {metricFmt(x.metric, x.limit)}</td>
               <td className="num">{p.pass_fraction === null ? `${whole(p.passed)} of ${whole(p.n)}` : pct(p.pass_fraction)}</td><td className="mid wide-only"><Rate value={p.pass_fraction} interval={p.interval} /></td>
-              <td className="num">{metricFmt(x.metric, m?.p50)}</td><td className={`num ${p.failed ? "neg" : ""}`}>{metricFmt(x.metric, x.op === "<=" ? m?.max : m?.min)}</td></tr>); })}
-          {loose > 0 && <tr><td><b style={{ fontWeight: 600 }}>Goes together</b></td><td>No fit or gear mesh binds</td><td className="num">{pct(1 - loose / nValid)}</td><td className="mid wide-only"><Rate value={1 - loose / nValid} interval={pop.independent ? wilson(nValid - loose, nValid) : null} /></td><td /><td className="num neg">{whole(loose)} bind</td></tr>}
+              <td className="num wide-only">{metricFmt(x.metric, m?.p50)}</td><td className={`num ${p.failed ? "neg" : ""}`}>{metricFmt(x.metric, x.op === "<=" ? m?.max : m?.min)}</td></tr>); })}
+          {loose > 0 && <tr><td><b style={{ fontWeight: 600 }}>Goes together</b></td><td>No fit or gear mesh binds</td><td className="num">{pct(1 - loose / nValid)}</td><td className="mid wide-only"><Rate value={1 - loose / nValid} interval={pop.independent ? wilson(nValid - loose, nValid) : null} /></td><td className="wide-only" /><td className="num neg">{whole(loose)} bind</td></tr>}
           {cons.length === 0 && <tr><td colSpan={6} className="muted">This experiment has no requirement, so every assembly passes. Add one in the experiment builder.</td></tr>}
         </tbody></table></div>
       </Panel>
       {c && items.length > 0 && <Explorer key={c.name} c={c} items={items} unit={u} k={k} moved={moved} onMove={setMoved} picked={picked} onPick={pick} independent={pop.independent} />}
-      <div ref={detail}>{picked && <Assembly experimentId={id} scenario={picked} constraints={cons} onClose={() => setPicked(null)} />}</div>
+      <div ref={detail}>{picked && <Assembly experimentId={id} scenario={picked} constraints={cons} onClose={() => { setPicked(null); setScenario(null); }} />}</div>
+      {pop.independent && cons.length > 0 && nValid > 0 && <><Promises id={id} /><Batch id={id} /></>}
       <Panel title="Assemblies" flush actions={
         <div className="seg" role="group" aria-label="Which assemblies are listed">{[["failed", `Fail ${whole(s.scenarios.failed)}`], ...(categories.length > 1 ? categories.map(([x, n]) => [x, `${words(x)} ${whole(n)}`]) : []), ["passed", `Pass ${whole(s.scenarios.passed)}`], ...(s.scenarios.invalid ? [["invalid", `Not simulated ${whole(s.scenarios.invalid)}`]] : []), ["all", "All"]].map(([key, text]) =>
           <button key={key} className={filter === key ? "on" : ""} aria-pressed={filter === key} onClick={() => { setFilter(key); setMore(40); }}>{text}</button>)}</div>}>
@@ -93,6 +106,8 @@ function Results({ id, s, pop, synthetic }: { id: string; s: Summary; pop: Popul
           </tbody></table></div>
           {rows.length > more && <p className="small muted" style={{ padding: "10px 8px" }}>{more} of {whole(rows.length)} shown. <button className="linkish" onClick={() => setMore(more + 200)}>Show more</button></p>}</>)}
       </Panel>
+      {judging && row && <Judge id={id} name={row.name} constraints={cons} metrics={stored} onClose={() => setJudging(false)} />}
+      {longer && row && <Extend exp={row} onClose={() => setLonger(false)} />}
     </Screen>
   );
 }

@@ -98,6 +98,24 @@ def condition(name: str, ok: bool, detail: str) -> dict[str, Any]:
 
 # ---- A geometry and fits ------------------------------------------------------------------
 
+TITLES = {
+    "A": "Shaft and bearing fit; as-built scan recovery",
+    "B": "Two-stage planetary gearbox (NEMA 17 reference, 33:1)",
+    "C": "Two-link arm kinematics and gravity torque",
+    "D": "Joint reversal and replay",
+    "E": "Misaligned assembly",
+    "F": "Loaded arm: torque requirement and motor margin",
+    "G": "Hierarchical manufacturing variation",
+    "H": "Workspace reliability map",
+    "I": "Lifetime degradation",
+    "J": "Hardware measurements",
+    "K": "Adaptive versus random sampling",
+    "L": "Multi-fidelity agreement and sufficiency",
+    "M": "Engineering Challenge on an analytic case",
+    "N": "Root cause of a deliberate failure",
+}
+
+
 def bench_a() -> dict[str, Any]:
     from motionproof.cad.features import measure_shaft_in_bore
     from motionproof.manufacturing.variants import fit_range
@@ -146,7 +164,7 @@ def bench_a() -> dict[str, Any]:
                         f.diameter, 0.002, unit="mm"))
     checks.append(condition("registration accepted for inspection", reg.valid_for_inspection,
                             f"RMS {reg.rms:.4f} mm, {reg.iterations} iterations"))
-    return {"title": "Shaft and bearing fit; as-built scan recovery", "area": "geometry",
+    return {"title": TITLES["A"], "area": "geometry",
             "fidelity": "F1 geometry", "synthetic": True,
             "purpose": "Fit limits, Monte Carlo clearance statistics, exact B-rep gap and "
                        "diameter recovery from a scan, each against an independent value.",
@@ -190,7 +208,7 @@ def bench_b() -> dict[str, Any]:
     defl = res.measurements[-1]["angle_error"]["shoulder"]
     checks.append(check("output deflection = b/2 + tau/k", jv.backlash / 2 + tau / jv.stiffness,
                         defl, 0.01, rel=True, unit="rad"))
-    return {"title": "Two-stage planetary gearbox (NEMA 17 reference, 33:1)",
+    return {"title": TITLES["B"],
             "area": "transmission", "fidelity": "F2 reduced order", "synthetic": True,
             "purpose": "Ratios, lost-motion relation, transmission error and the static "
                        "torque path of the reference gearbox.",
@@ -258,7 +276,7 @@ def bench_c() -> dict[str, Any]:
     ee = eng.reference_ee({"shoulder": 0.0, "elbow": 0.0})
     checks.append(check("workspace outer radius", reach, float(np.hypot(*(ee - sh)[[0, 2]])),
                         1e-9, unit="m"))
-    return {"title": "Two-link arm kinematics and gravity torque", "area": "robotics",
+    return {"title": TITLES["C"], "area": "robotics",
             "fidelity": "kinematics", "synthetic": True,
             "purpose": "Forward and inverse kinematics against closed form, gravity torque "
                        "against the mass distribution.",
@@ -295,7 +313,7 @@ def bench_d() -> dict[str, Any]:
     rep = [exp.replay(r["id"], m)["reproduced"] for r in exp.results()]
     checks.append(condition("replay reproduces every stored scenario exactly", all(rep),
                             f"{sum(rep)}/{len(rep)} reproduced"))
-    return {"title": "Joint reversal and replay", "area": "transmission",
+    return {"title": TITLES["D"], "area": "transmission",
             "fidelity": "F2 reduced order", "synthetic": True,
             "purpose": "Dead-band lost motion on reversal and bit-exact replay.",
             "formulation": "no gravity, output friction f, stiffness k: lost motion = b + 2f/k "
@@ -337,7 +355,7 @@ def bench_e() -> dict[str, Any]:
                         b.radial_play - a.radial_play, 1e-12, unit="m"))
     checks.append(check("axis tilt from extra play = play / bearing span", 0.006e-3 / 0.015,
                         b.tilt_y - a.tilt_y, 1e-12, unit="rad"))
-    return {"title": "Misaligned assembly", "area": "geometry", "fidelity": "F2 reduced order",
+    return {"title": TITLES["E"], "area": "geometry", "fidelity": "F2 reduced order",
             "synthetic": True,
             "purpose": "A known offset, tilt and clearance change propagate to the expected "
                        "tip error and joint misalignment.",
@@ -369,7 +387,7 @@ def bench_f() -> dict[str, Any]:
                             and r.metrics["angle_error_final"] > 0.1,
                             f"saturated {r.metrics['saturated_fraction']:.2f}, angle error "
                             f"{r.metrics['angle_error_final']:.3f} rad"))
-    return {"title": "Loaded arm: torque requirement and motor margin", "area": "robotics",
+    return {"title": TITLES["F"], "area": "robotics",
             "fidelity": "F2 reduced order", "synthetic": True,
             "purpose": "Payload torque, utilisation, deflection and overload behaviour.",
             "formulation": "tau = (m + mp) g L; tau_motor = tau / N; deflection = tau / k",
@@ -420,7 +438,7 @@ def bench_g() -> dict[str, Any]:
     checks.append(check("tool-wear drift rate recovered", 2e-5,
                         fit_linear_drift(bw["actual"]["bore"])["rate"], 0.1, rel=True,
                         unit="mm/part"))
-    return {"title": "Hierarchical manufacturing variation", "area": "manufacturing",
+    return {"title": TITLES["G"], "area": "manufacturing",
             "fidelity": "statistical process model", "synthetic": True,
             "purpose": "Variance components, shared setup effects and drift are recovered "
                        "from a SYNTHETIC batch with known parameters.",
@@ -446,7 +464,7 @@ def bench_h() -> dict[str, Any]:
         direct = verify_pose(m, {"shoulder": q}, rows)
         checks.append(check(f"map RMS error vs direct Level 2 simulation at q = {q}",
                             direct["error_rms"], cell["error_rms"], 0.05, rel=True, unit="m"))
-    return {"title": "Workspace reliability map", "area": "reliability",
+    return {"title": TITLES["H"], "area": "reliability",
             "fidelity": "L1 map checked against L2", "synthetic": True,
             "purpose": "Level 1 workspace map against direct dynamic simulation at grid poses.",
             "formulation": "per pose: static deflection b/2 + tau(q)/k propagated through FK",
@@ -474,7 +492,7 @@ def bench_i() -> dict[str, Any]:
                                           limit=0.005)], pose={"j": 0.0})
     checks.append(check("threshold crossing (cycles)", expected,
                         res["threshold_crossings"]["a"]["cycles"], 1e-3, rel=True))
-    return {"title": "Lifetime degradation", "area": "reliability", "fidelity": "L1",
+    return {"title": TITLES["I"], "area": "reliability", "fidelity": "L1",
             "synthetic": True,
             "purpose": "Recovery of a SYNTHETIC linear wear law and its requirement crossing.",
             "formulation": "b(n) = b0 + r n; crossing where b/2 + tau/k = limit",
@@ -484,7 +502,7 @@ def bench_i() -> dict[str, Any]:
 # ---- J hardware ---------------------------------------------------------------------------
 
 def bench_j() -> dict[str, Any]:
-    return {"title": "Hardware measurements", "area": "hardware", "fidelity": "L4 physical",
+    return {"title": TITLES["J"], "area": "hardware", "fidelity": "L4 physical",
             "synthetic": False, "status": "NOT RUN",
             "purpose": "Predicted versus measured behaviour of a physical rig.",
             "formulation": "-", "checks": [],
@@ -519,7 +537,7 @@ def bench_k() -> dict[str, Any]:
                         float(np.median(a_err)) < float(np.median(r_err)),
                         f"median relative error adaptive {np.median(a_err):.3f}, random "
                         f"{np.median(r_err):.3f}; mean true evaluations {np.mean(sims):.1f}")]
-    return {"title": "Adaptive versus random sampling", "area": "reliability",
+    return {"title": TITLES["K"], "area": "reliability",
             "fidelity": "analytic limit state", "synthetic": True,
             "purpose": "Failure-probability accuracy at equal true-evaluation budgets, 10 seeds.",
             "formulation": "g = 3 - (x1 + x2)/sqrt(2), x ~ N(0, I); P(fail) = Phi(-3) = 1.35e-3",
@@ -551,7 +569,7 @@ def bench_l() -> dict[str, Any]:
                             not flag["sufficient"],
                             f"L1/L2 difference with friction {band * 1e6:.1f} um; verdict "
                             f"{flag['verdict']}"))
-    return {"title": "Multi-fidelity agreement and sufficiency", "area": "reliability",
+    return {"title": TITLES["L"], "area": "reliability",
             "fidelity": "L1 vs L2", "synthetic": True,
             "purpose": "Analytic vs L1 vs L2, and the rule that refuses an L1 verdict near a "
                        "limit.", "formulation": "deflection = b/2 + m g L cos q / k",
@@ -608,7 +626,7 @@ def bench_m() -> dict[str, Any]:
                             ych["cost"], 1e-12, rel=True))
         checks.append(condition("yield model: chosen scale inside the analytic band 0.5 to 0.75",
                                 0.5 <= s <= 0.75, f"scale {s:.4f}"))
-    return {"title": "Engineering Challenge on an analytic case", "area": "optimisation",
+    return {"title": TITLES["M"], "area": "optimisation",
             "fidelity": "L1 search, L2 verification", "synthetic": True,
             "purpose": "Known feasible and infeasible requirements; optimum against the "
                        "analytic band.",
@@ -636,7 +654,7 @@ def bench_n() -> dict[str, Any]:
     failed = [r for r in exp.results() if not r["passed"]]
     rc = investigate(exp, failed[0]["id"], m)
     top = rc["contributions"][0]
-    return {"title": "Root cause of a deliberate failure", "area": "reliability",
+    return {"title": TITLES["N"], "area": "reliability",
             "fidelity": "F2 reduced order", "synthetic": True,
             "purpose": "The variable that causes the failure is ranked first by counterfactual "
                        "rerun.", "formulation": "tip error = L (b/2 + tau/k); payload minor",

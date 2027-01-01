@@ -137,6 +137,10 @@ class MechanicalModel:
             for key in ("travel_per_rev", "thermal_expansion"):
                 if drive["gearbox"][key] is None:
                     del drive["gearbox"][key]
+            for key in ("thermal_time_constant", "winding_housing_resistance",
+                        "winding_time_constant", "max_winding_temperature"):
+                if drive["motor"][key] is None:
+                    del drive["motor"][key]
         for body in data.get("mechanism", {}).get("bodies", []):
             if body["motion"] == "revolute":
                 del body["motion"]

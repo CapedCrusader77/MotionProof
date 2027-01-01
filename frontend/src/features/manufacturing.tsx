@@ -5,6 +5,7 @@ import { useAsync } from "../hooks/useAsync";
 import { useModel, usePose } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import type { AsMade, Distribution, Effect, Feature, GeometryEffect, GeometryParameter, ModelDetail, Tolerance, Variant } from "../lib/types";
+import { History } from "../components/History";
 import { Alert, Badge, Basis, Empty, Field, Load, Modal, NeedSelection, Num, Panel, Screen, Spinner, cap, fmt, pct, signed } from "../components/ui";
 import { Density, Zone } from "../components/charts";
 import { ToleranceTable } from "../components/ToleranceTable";
@@ -27,6 +28,33 @@ function defaultDistribution(type: Distribution["type"], t: Tolerance): Distribu
     case "discrete": return { type, values: [lo, mid, hi], probabilities: null };
     case "empirical": return { type, samples: [lo, mid, hi] };
   }
+}
+
+/** Limits from an ISO tolerance class, as it stands on the drawing: g6, H7. */
+function IsoClass({ t, onLimits }: { t: Tolerance; onLimits: (lower: number, upper: number) => void }) {
+  const [code, setCode] = useState(""), [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => { setCode(""); setSaid(null); }, [t.id]);
+  const use = async () => {
+    if (!code.trim()) return;
+    try { const r = await api.isoClass(t.nominal, code.trim()); onLimits(r.lower, r.upper); setSaid({ ok: true, text: `${fmt(t.nominal)} ${r.name}, a ${r.hole ? "hole" : "shaft"}: ${signed(1000 * r.upper)} / ${signed(1000 * r.lower)} µm.` }); }
+    catch (e) { setSaid({ ok: false, text: (e as Error).message }); }
+  };
+  return (<div className="wide">
+    <div className="row" style={{ gap: 8, alignItems: "flex-end" }}><div className="grow"><Field label="ISO class (g6, H7…)"><input className="input" value={code} maxLength={8} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void use(); } }} /></Field></div>
+      <button className="btn" disabled={!code.trim() || !(t.nominal > 0)} onClick={() => void use()}>Take its limits</button></div>
+    {said && <p className={`small ${said.ok ? "muted" : "neg"}`} role="status" style={{ marginTop: 4 }}>{cap(said.text) as string}</p>}</div>);
+}
+
+/** Mean and spread from the capability indices that a supplier states. */
+function FromCapability({ t, onChange }: { t: Tolerance; onChange: (mean: number, std: number) => void }) {
+  const [cp, setCp] = useState(NaN), [cpk, setCpk] = useState(NaN), [high, setHigh] = useState(false);
+  const width = t.upper - t.lower, ok = cp > 0 && Number.isFinite(cpk) && cpk <= cp && width > 0;
+  return (
+    <details className="fold wide"><summary>From Cp and Cpk</summary><div className="form three">
+      <Field label="Cp"><Num value={cp} min={0} step={0.01} onChange={setCp} /></Field><Field label="Cpk"><Num value={cpk} step={0.01} onChange={setCpk} /></Field>
+      <Field label="Mean lies"><select value={high ? "high" : "low"} disabled={cp === cpk} onChange={(e) => setHigh(e.target.value === "high")}><option value="low">low</option><option value="high">high</option></select></Field>
+      <p className="small muted wide">{Number.isFinite(cp) && Number.isFinite(cpk) && cpk > cp ? "Cpk cannot be larger than Cp." : "The spread is the width of the zone over 6 Cp. Cpk says how far the mean lies off the middle, not to which side. The distribution becomes normal and is not cut, because the indices count the parts outside the limits."}</p>
+      <div className="wide"><button className="btn small" disabled={!ok} onClick={() => onChange(Number((t.nominal + (t.lower + t.upper) / 2 + (high ? 1 : -1) * (1 - cpk / cp) * width / 2).toPrecision(9)), Number((width / (6 * cp)).toPrecision(6)))}>Take them</button></div></div></details>);
 }
 
 function DistributionEditor({ d, onChange }: { d: Distribution; onChange: (d: Distribution) => void }) {
@@ -270,6 +298,7 @@ export function TolerancesScreen() {
           actions={<>
             {data.tolerances.length > 8 && <input className="input" style={{ width: 180 }} placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter tolerances" />}
             {m && drivenJoints(m).length > 1 && <button className="btn" onClick={() => setSeveral(true)}>For several joints</button>}
+            {modelId && <History modelId={modelId} onRestored={() => { made.current = null; setIsNew(false); setSelected(null); setDraft(null); list.reload(); model.reload(); }} />}
             <button className="btn" onClick={() => setAsTable(true)}>As a table</button>
             <button className="btn" onClick={create}>Add tolerance</button></>}
           rightLabel="Tolerance" rightWidth={392}
@@ -287,6 +316,8 @@ export function TolerancesScreen() {
                   <Field label="Nominal"><Num value={draft.nominal} onChange={(v) => patch({ nominal: v })} /></Field>
                   <Field label="Lower deviation"><Num value={draft.lower} onChange={(v) => patch({ lower: v })} /></Field>
                   <Field label="Upper deviation"><Num value={draft.upper} onChange={(v) => patch({ upper: v })} /></Field>
+                  {draft.unit.trim() === "mm" && ["diameter", "length", "thickness"].includes(draft.characteristic) && <IsoClass t={draft} onLimits={(lower, upper) => { const next = { ...draft, lower, upper }; const kind = draft.distribution.type;
+                    patch({ lower, upper, ...(["uniform", "normal", "truncated_normal"].includes(kind) ? { distribution: defaultDistribution(kind, next) } : {}) }); }} />}
                   <Field label="Unit"><input className="input" value={draft.unit} onChange={(e) => patch({ unit: e.target.value })} /></Field>
                   <Field label="Datum"><select value={draft.datum ?? ""} onChange={(e) => patch({ datum: e.target.value || null })}><option value="">None</option>
                     {m?.spec.datums.map((d) => <option key={d.id}>{d.id}</option>)}</select></Field>
@@ -299,6 +330,7 @@ export function TolerancesScreen() {
                   <Field label="Type" wide><select value={draft.distribution.type} onChange={(e) => patch({ distribution: defaultDistribution(e.target.value as Distribution["type"], draft) })}>
                     {["uniform", "normal", "truncated_normal", "lognormal", "discrete", "empirical"].map((t) => <option key={t} value={t}>{words(t)}</option>)}</select></Field>
                   <DistributionEditor d={draft.distribution} onChange={(d) => patch({ distribution: d })} />
+                  {(draft.distribution.type === "normal" || draft.distribution.type === "truncated_normal") && <FromCapability key={draft.id} t={draft} onChange={(mean, std) => patch({ distribution: { type: "normal", mean, std } })} />}
                 </div>
                 {rev && !isNew && <div style={{ marginTop: 10 }}><Density x={rev.curve.x} y={rev.curve.density} lower={rev.lower_limit} upper={rev.upper_limit} design={rev.design_value} unit={unitText(draft.unit)} name={draft.id} />
                   <dl className="kv"><dt>Outside the limits</dt><dd>{pct(rev.fraction_out_of_spec, 2)}</dd><dt>Mean, standard deviation</dt><dd>{fmt(rev.mean, 6)}, {fmt(rev.std, 3)}</dd>

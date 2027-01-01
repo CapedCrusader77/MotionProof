@@ -131,6 +131,11 @@ def test_everything_is_on_the_sheets_and_inside_their_margins(experiment: Experi
     for sentence_ in (*rep["assumptions"], *rep["limitations"]):
         assert sentence_.split(";")[0].split("^")[0][:30] in said
     assert "Nothing here was measured on hardware" in said
+    b = rep["outlook"]["batch"]
+    assert f"Of 20 machines that are built, {b['failures'][0]} to {b['failures'][1]} will" in said
+    assert "takes 59 assemblies" in said  # 16 are too few to promise anything for 95 %
+    text = report.to_markdown(rep)
+    assert "## What could be promised" in text and "too few assemblies" in text
     assert f"{len(sheets.pages)} of {len(sheets.pages)}" in said and "Reversal $x_1$" in said
 
 

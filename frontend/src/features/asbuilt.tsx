@@ -5,7 +5,8 @@ import { isActive, useAsync, useJob } from "../hooks/useAsync";
 import { useModel } from "../hooks/useModel";
 import { useApp } from "../stores/app";
 import { nameOf, unitText } from "../lib/names";
-import { Alert, Badge, Empty, Field, Load, NeedSelection, Num, Panel, Screen, Spinner, cap, fmt, pct, signed } from "../components/ui";
+import { Coming } from "../components/Sketch";
+import { Alert, Badge, Field, Load, NeedSelection, Num, Panel, Screen, Spinner, cap, fmt, pct, signed } from "../components/ui";
 import { CameraLink, DeviationLegend, ScanView } from "../components/ScanViewer";
 import { Histogram, ZoneMark } from "../components/charts";
 
@@ -122,7 +123,7 @@ export function AsBuiltScreen() {
         <Panel title="The machine as built"><Load state={built}>{(b) => b.used.length === 0 ? <p className="muted">No approved measurement yet: every dimension still comes from its tolerance.</p> : (<>
           <table className="grid"><tbody>{b.used.map((u: AnyJson) => <tr key={u.id}><td>{nameOf(u.tolerance)}</td><td className="num">{fmt(u.value, 7)} {unitText(u.unit)}</td><td><Badge kind={u.in_spec ? "ok" : "bad"}>{u.in_spec ? "in limits" : "outside"}</Badge></td></tr>)}</tbody></table>
           {(b.variant?.violations ?? []).map((v: AnyJson, i: number) => <Alert key={i} kind="bad">{nameOf(v.subject)}: {v.message}</Alert>)}<p className="note">{cap(b.representation)}</p></>)}</Load></Panel></> : undefined}>
-      {!scanId ? <Empty title="No scan yet">Import a point cloud on the left.</Empty> : (<>
+      {!scanId ? <Coming title="No scan yet" kind="deviation" sees="how far the real surface lies off the drawn one, point by point">Import a point cloud on the left and say which unit it is in.</Coming> : (<>
         <div className="grid2" style={{ gap: 12 }}>
           <ScanView id="nominal" link={link} meshUrl={meshUrl} caption="As drawn" height={380} empty="Choose the part to compare with." />
           <ScanView id="asbuilt" link={link} meshUrl={meshUrl} meshOpacity={0.18} points={dev?.heatmap?.points} values={dev?.heatmap?.deviation} limit={usedLimit} missing={dev?.missing} height={380} caption="As scanned" empty={reg ? "Analyse the scan to see how far it is off." : "Align the scan first."} /></div>

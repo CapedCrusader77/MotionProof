@@ -271,6 +271,32 @@ def _requirements(s: Sheets, rep: dict[str, Any], values: dict[str, list[float]]
         s.y += 43
 
 
+def _outlook(s: Sheets, o: dict[str, Any]) -> None:
+    """What could go on a data sheet, and what to expect of a small batch."""
+    b = o["batch"]
+    low, high = b["failures"]
+    some = f"{low}" if low == high else f"{low} to {high}"
+    s.heading(f"Of {b['size']} machines that are built, {some} will miss a requirement", keep=48)
+    more = (f"Build {b['to_build']:,} to have {b['good']} good ones. " if b["to_build"] else "")
+    s.paragraph(f"With 95{NB}% confidence, for machines that are independent of each other. {more}"
+                "The table gives the value that a share of all machines will keep, also with "
+                f"95{NB}% confidence and without assuming a distribution.", 8.5, GREY)
+
+    def cell(r: dict[str, Any], i: int) -> T:
+        v = r["values"][i]
+        if v is None:
+            few = o["assemblies"] < o["needed"][i]
+            return T(f"takes {o['needed'][i]:,} assemblies" if few else "nothing", colour=GREY)
+        kept = v <= r["limit"] if r["op"] == "<=" else v >= r["limit"]
+        return T(limit_text(r["metric"], r["op"], v), colour=INK if kept else RED)
+    s.table([Col("Could be promised", 54), Col("Required", 27, "right"),
+             *(Col(f"{100 * p:g}{NB}% of all", 31, "right") for p in o["shares"])],
+            [[T(sentence(plain_name(r["name"])), "" if plain_name(r["name"]) == metric_label(
+                r["metric"]) else metric_label(r["metric"])),
+              limit_text(r["metric"], r["op"], r["limit"]),
+              *(cell(r, i) for i in range(len(o["shares"])))] for r in o["promises"]], size=8.5)
+
+
 def _sensitivity(s: Sheets, sens: dict[str, Any]) -> None:
     rows = sens["rank_correlation"]["rows"][:12]
     if not rows:
@@ -327,19 +353,35 @@ def _budget(s: Sheets, b: dict[str, Any]) -> None:
 
 
 def _gates(s: Sheets, g: dict[str, Any], units: dict[str, str]) -> None:
-    if not g.get("gates") or g.get("pass_fraction") is None:
+    gates, matches = g.get("gates") or [], g.get("matches") or []
+    if not (gates or matches) or g.get("pass_fraction") is None:
         return
-    s.heading(f"With these inspection limits {share(g['pass_fraction'])} of the assemblies pass",
-              keep=30)
-    s.paragraph(f"Checked with {g['scenarios']:,} fresh assemblies made only of parts inside the "
-                f"limits ({between(g['interval'])} with 95{NB}% confidence).", 8.5, GREY)
+    how = " and ".join((["these inspection limits"] if gates else [])
+                       + (["matched parts"] if matches else []))
+    s.heading(f"With {how} {share(g['pass_fraction'])} of the assemblies pass", keep=30)
+    s.paragraph(f"Checked with {g['scenarios']:,} fresh assemblies made only of parts that were "
+                f"{'accepted' if gates else 'sorted'} ({between(g['interval'])} with 95{NB}% "
+                "confidence).", 8.5, GREY)
+    if matches:
+        s.table([Col("Sorted by", 62), Col("mated with", 62), Col("Classes", 16, "right"),
+                 Col("Order", 34)],
+                [[*(sentence(plain_name(t)) for t in m["tolerances"]),
+                  str(m["classes"]), "large with small" if m["opposed"] else "large with large"]
+                 for m in matches], size=8.5)
+    if not gates:
+        return
 
     def edge(gate: dict[str, Any], side: str) -> str:
         v = gate[side]
         return "no limit" if v is None else f"{number(v)} {units.get(gate['tolerance'], '')}"
-    s.table([Col("Dimension", 94), Col("Accept from", 40, "right"), Col("to", 40, "right")],
-            [[sentence(plain_name(x["tolerance"])), edge(x, "low"), edge(x, "high")]
-             for x in g["gates"]], size=8.5)
+
+    def gauge(gate: dict[str, Any]) -> str:
+        u = gate.get("uncertainty")
+        return f"{number(u)} {units.get(gate['tolerance'], '')}" if u else "exact"
+    s.table([Col("Dimension", 74), Col("Accept from", 34, "right"), Col("to", 34, "right"),
+             Col("Gauge, U (k = 2)", 32, "right")],
+            [[sentence(plain_name(x["tolerance"])), edge(x, "low"), edge(x, "high"), gauge(x)]
+             for x in gates], size=8.5)
 
 
 def _worst(s: Sheets, w: dict[str, Any], units: dict[str, str]) -> None:
@@ -591,6 +633,8 @@ def compose(rep: dict[str, Any], manifest: dict[str, Any], results: Iterable[dic
         s.y += 1.6
     s.y += 4
     _requirements(s, rep, values)
+    if rep.get("outlook"):
+        _outlook(s, rep["outlook"])
     if rep["sensitivity"]:
         _sensitivity(s, rep["sensitivity"])
     a = rep["analyses"]

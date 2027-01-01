@@ -29,11 +29,12 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE TABLE IF NOT EXISTS models (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), name TEXT NOT NULL,
     kind TEXT NOT NULL, synthetic INTEGER NOT NULL, directory TEXT NOT NULL,
-    created TEXT NOT NULL);
+    created TEXT NOT NULL, note TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS experiments (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
     model_id TEXT NOT NULL REFERENCES models(id), name TEXT NOT NULL, status TEXT NOT NULL,
-    directory TEXT NOT NULL, summary TEXT, created TEXT NOT NULL);
+    directory TEXT NOT NULL, summary TEXT, created TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS artifacts (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, model_id TEXT, experiment_id TEXT,
     kind TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, directory TEXT NOT NULL,
@@ -64,6 +65,9 @@ class Store:
         self._lock = threading.Lock()
         with self._conn() as c:
             c.executescript(SCHEMA)
+            for table in ("models", "experiments"):  # workspaces made before notes existed
+                if "note" not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN note TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
@@ -127,10 +131,33 @@ class Store:
             for table in ("artifacts", "experiments", "models"):
                 c.execute(f"DELETE FROM {table} WHERE project_id = ?", (pid,))
             c.execute("DELETE FROM projects WHERE id = ?", (pid,))
-        target = (self.home / "projects" / pid).resolve()
-        if target.parent == (self.home / "projects").resolve() and target.is_dir():
-            shutil.rmtree(target)
+        self._remove(self.home / "projects" / pid)
         self.audit("project.delete", {"id": pid})
+
+    def _remove(self, directory: str | Path) -> None:
+        """Delete a directory of this workspace. One outside it (the command line registers models
+        where they lie) belongs to somebody else and stays."""
+        target, root = Path(directory).resolve(), (self.home / "projects").resolve()
+        if root in target.parents and target.is_dir():
+            shutil.rmtree(target)
+
+    def describe(self, table: str, row_id: str, **fields: str | None) -> None:
+        """Change the name or the note of a project, a model or an experiment. What was simulated
+        is not touched: the manifest of an experiment keeps the name it was created with."""
+        allowed = {"projects": {"name", "description"}, "models": {"name", "note"},
+                   "experiments": {"name", "note"}}[table]
+        change = {k: v.strip() for k, v in fields.items() if v is not None}
+        if not set(change) <= allowed:
+            raise ValueError(f"cannot change {sorted(set(change) - allowed)}")
+        if not change.get("name", "x"):
+            raise ValueError("a name cannot be empty")
+        if not change:
+            return
+        with self._conn() as c:
+            if not c.execute(f"UPDATE {table} SET {', '.join(f'{k} = ?' for k in change)} "
+                             "WHERE id = ?", (*change.values(), row_id)).rowcount:
+                raise NotFound(f"{table[:-1]} {row_id!r} not found")
+        self.audit(f"{table[:-1]}.describe", {"id": row_id} | change)
 
     # ------------------------------------------------------------------ models
 
@@ -144,7 +171,7 @@ class Store:
     def register_model(self, mid: str, pid: str, name: str, kind: str, synthetic: bool,
                        directory: Path) -> dict[str, Any]:
         with self._conn() as c:
-            c.execute("INSERT INTO models VALUES(?, ?, ?, ?, ?, ?, ?)",
+            c.execute("INSERT INTO models VALUES(?, ?, ?, ?, ?, ?, ?, '')",
                       (mid, pid, name, kind, int(synthetic), str(directory), _now()))
         self.audit("model.register", {"id": mid, "project": pid, "kind": kind})
         return self.model(mid)
@@ -162,6 +189,21 @@ class Store:
             raise NotFound(f"model {mid!r} not found")
         return dict(row)
 
+    def delete_model(self, mid: str) -> None:
+        """A model with everything that was made from it: experiments, scans, maps, runs."""
+        row = self.model(mid)
+        for e in self.experiments(row["project_id"]):
+            if e["model_id"] == mid:
+                self.delete_experiment(e["id"])
+        self._delete_artifacts("model_id", mid)
+        with self._conn() as c:
+            c.execute("DELETE FROM models WHERE id = ?", (mid,))
+        # the command line may have registered the same folder in another project
+        shared = {Path(m["directory"]).resolve() for m in self.models()}
+        if Path(row["directory"]).resolve() not in shared:
+            self._remove(row["directory"])
+        self.audit("model.delete", {"id": mid})
+
     # ------------------------------------------------------------------ experiments
 
     def new_experiment_dir(self, pid: str) -> tuple[str, Path]:
@@ -171,7 +213,7 @@ class Store:
     def register_experiment(self, eid: str, pid: str, mid: str, name: str,
                             directory: Path) -> dict[str, Any]:
         with self._conn() as c:
-            c.execute("INSERT INTO experiments VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+            c.execute("INSERT INTO experiments VALUES(?, ?, ?, ?, ?, ?, ?, ?, '')",
                       (eid, pid, mid, name, "created", str(directory), None, _now()))
         self.audit("experiment.create", {"id": eid, "model": mid})
         return self.experiment(eid)
@@ -203,6 +245,13 @@ class Store:
         out["summary"] = json.loads(out["summary"]) if out["summary"] else None
         return out
 
+    def delete_experiment(self, eid: str) -> None:
+        row = self.experiment(eid)
+        self._delete_artifacts("experiment_id", eid)
+        with self._conn() as c:
+            c.execute("DELETE FROM experiments WHERE id = ?", (eid,))
+        self._remove(row["directory"])
+        self.audit("experiment.delete", {"id": eid})
 
     # ------------------------------------------------------------------ artifacts
     # scans, process batches, adaptive runs, workspace maps, degradation projections,
@@ -253,6 +302,14 @@ class Store:
         for r in rows:
             r["summary"] = json.loads(r["summary"]) if r["summary"] else None
         return rows
+
+    def _delete_artifacts(self, column: str, value: str) -> None:
+        with self._conn() as c:
+            rows = c.execute(f"SELECT id, directory FROM artifacts WHERE {column} = ?",
+                             (value,)).fetchall()
+            c.execute(f"DELETE FROM artifacts WHERE {column} = ?", (value,))
+        for r in rows:
+            self._remove(r["directory"])
 
     def save_json(self, aid: str, name: str, data: Any) -> Path:
         path = Path(self.artifact(aid)["directory"]) / f"{name}.json"

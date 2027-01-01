@@ -83,7 +83,36 @@ in `model.yaml` or on the **Mechanical model** screen (Control, friction and end
 | Encoder resolution | `controller.encoder_counts` | Counts per revolution of the sensed shaft. The measured position is quantised; a motor encoder resolves `2 pi / (counts N)` at the output. | – |
 | Load-dependent bearing friction | `drives.<j>.bearing_friction_arm` (m) | Friction coefficient times bore radius: adds `arm * |F_radial|` to the output friction, where `F_radial` is the joint's reaction force perpendicular to its axis (from MuJoCo), so payload and pose change the friction. | `bearing_radial_load_max` (N) |
 | End stops | `drives.<j>.limits: [lower, upper]` (rad) | A stiff, critically damped one-sided joint limit at the output. | `end_stop_hits`, `end_stop_impact_speed` |
-| Electrical motor | `motor.torque_constant`, `winding_resistance`, `supply_voltage` | With all three, available torque is also capped by back EMF, `kt (V - kt w) / R`. With `kt` and `R`, winding current is `tau / kt` and copper loss `R I^2`; with `thermal_resistance` (K/W), the steady winding temperature rise if the task repeats without a pause is `R_th` times the mean loss. | `current_peak` (A), `copper_loss_mean` (W), `winding_temperature_rise` (K) |
+| Electrical motor | `motor.torque_constant`, `winding_resistance`, `supply_voltage` | With all three, available torque is also capped by back EMF, `kt (V - kt w) / R`. With `kt` and `R`, winding current is `tau / kt` and copper loss `R I^2`; with `thermal_resistance` (K/W), the steady winding temperature rise if the task repeats without a pause is `R_th` times the mean loss. The driver of an open-loop stepper keeps the phase current up whatever the load is, so its loss is that of the holding torque, at rest too. | `current_peak` (A), `copper_loss_mean` (W), `winding_temperature_rise` (K) |
+
+### Winding temperature over time
+
+`motionproof/transmissions/thermal.py`. With `motor.thermal_time_constant` (s) the panel below a run on the
+*Mechanical model* screen, and `motionproof model heat`, say how warm the winding gets when the task is
+repeated for hours with a pause after every run: where it settles, when it passes
+`motor.max_winding_temperature`, and which pause would prevent that.
+
+```
+C_w dT_w/dt = R I² (1 + 0.00393 (T_w - 25)) - (T_w - T_h) / R_1
+C_h dT_h/dt = (T_w - T_h) / R_1 - (T_h - T_amb) / R_2
+```
+
+`R_1` (`winding_housing_resistance`) and the time constant `C_w R_1` of the winding
+(`winding_time_constant`) are the values of a motor data sheet, `R_1 + R_2` is `thermal_resistance`, and
+`C_h R_2` is `thermal_time_constant`. Without the data of the winding, motor and winding are one body. Copper
+resists more the warmer it is; when `0.00393 R I² R_th` reaches 1 the winding heats itself faster than it
+cools, and the result says that it never settles. For a current that is constant over each stretch of the run
+the equations are linear and solved exactly, whole cycles at a time, so eight hours cost no more than a
+minute.
+
+`tests/physics/test_thermal.py`: constant current, intermittent use, the pause that is needed and the time to
+the limit against closed formulas; winding and housing under a changing current against a separate numerical
+integration. Not modelled: iron losses, the heat of the gearbox, a motor cooled by its frame, and magnets that
+weaken when warm.
+
+```bash
+motionproof model heat model.yaml task.json --pause 5 --ambient 40 --hours 8   # --hold: loaded in the pause
+```
 
 A worked comparison on the reference elbow (servo with motor encoder, dual loop, open-loop
 stepper; reversal, frequency response and a payload sweep to step loss) is in

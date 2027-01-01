@@ -13,6 +13,7 @@ from typing import Any
 from motionproof.core.display import metric_text, metric_unit
 from motionproof.experiments.runner import Experiment
 from motionproof.sensitivity.analysis import analyse
+from motionproof.statistics import batch, promise
 from motionproof.statistics.robustness import summarise
 
 log = logging.getLogger(__name__)
@@ -30,6 +31,25 @@ LIMITATIONS = [
     "Parts do not touch each other: collisions and contacts are not simulated.",
     "Values marked 'assumed' are placeholders and carry no evidential weight.",
 ]
+
+
+SHARES = (0.9, 0.95, 0.99)  # of all machines, for what could be promised
+BATCH = 20                  # machines, for what to expect of a batch
+
+
+def outlook(manifest: dict[str, Any], results: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """What could be promised and what a batch would bring; nothing for probes of the limits."""
+    if not manifest["design"]["independent"] or not manifest["config"]["constraints"] \
+            or not any(r["valid"] for r in results):
+        return None
+    said = {p: promise.of_experiment(manifest, results, p) for p in SHARES}
+    rows = []
+    for i, c in enumerate(manifest["config"]["constraints"]):
+        rows.append({k: c[k] for k in ("name", "metric", "op", "limit")} | {
+            "values": [said[p]["promises"][i]["promise"] for p in SHARES]})
+    return {"shares": list(SHARES), "needed": [said[p]["needed"] for p in SHARES],
+            "assemblies": len(results), "promises": rows,
+            "batch": batch.of_experiment(manifest, results, BATCH, BATCH)}
 
 
 def build(experiment: Experiment, sensitivity_metric: str | None = None) -> dict[str, Any]:
@@ -81,6 +101,7 @@ def build(experiment: Experiment, sensitivity_metric: str | None = None) -> dict
         "operating": m["config"]["operating"],
         "constraints": m["config"]["constraints"],
         "summary": summary,
+        "outlook": outlook(m, results),
         "sensitivity": sens,
         "failures": failures[:500],
         "failure_count": len(failures),
@@ -119,7 +140,9 @@ def drive_summary(joint: str, d: dict[str, Any]) -> dict[str, Any]:
     electrical = [f"{label} {motor[k]:g} {unit}" for k, label, unit in (
         ("torque_constant", "kt", "N*m/A"), ("winding_resistance", "R", "ohm"),
         ("winding_inductance", "L", "H"), ("supply_voltage", "V", "V"),
-        ("thermal_resistance", "Rth", "K/W")) if motor.get(k) is not None]
+        ("thermal_resistance", "Rth", "K/W"),
+        ("thermal_time_constant", "thermal time constant", "s"),
+        ("max_winding_temperature", "winding up to", "degC")) if motor.get(k) is not None]
     limits = d.get("limits")
     return {
         "joint": joint, "motor": motor.get("model") or "motor",
@@ -206,6 +229,24 @@ def to_markdown(rep: dict[str, Any]) -> str:
         factor, unit = metric_unit(k)
         lines.append(f"| {k} | {unit or '-'} | " + " | ".join(
             f"{v[q] * factor + 0.0:.5g}" for q in ("mean", "p05", "p50", "p95", "max")) + " |")
+    out = rep.get("outlook")
+    if out:
+        lines += ["", "## What could be promised", "",
+                  "The value that a share of all machines will keep, with 95 % confidence "
+                  "(distribution-free tolerance limits).", "",
+                  "| Constraint | Required | " + " | ".join(
+                      f"{100 * p:g} % of the machines" for p in out["shares"]) + " |",
+                  "|---|---|" + "---|" * len(out["shares"])]
+        lines += [f"| {r['name']} | {r['op']} {metric_text(r['metric'], r['limit'])} | "
+                  + " | ".join("too few assemblies" if out["assemblies"] < n else "nothing"
+                               if v is None else f"{r['op']} {metric_text(r['metric'], v)}"
+                               for v, n in zip(r["values"], out["needed"], strict=True)) + " |"
+                  for r in out["promises"]]
+        b = out["batch"]
+        lines += ["", f"Of {b['size']} machines that are built, {b['failures'][0]} to "
+                      f"{b['failures'][1]} will miss a requirement (95 % confidence). For "
+                      f"{b['good']} good ones build "
+                      f"{b['to_build'] or 'more than 10,000'}."]
     if rep["sensitivity"]:
         sens = rep["sensitivity"]
         lines += ["", f"## Sensitivity of `{sens['metric']}`", "",
@@ -247,15 +288,21 @@ def to_markdown(rep: dict[str, Any]) -> str:
                   f"{_pct(r['interval'][1])} | {r['fixed']} | {r['broken']} | {r['cure']} |"
                   for r in budget["mechanisms"]]
     gates = rep["analyses"].get("gates")
-    if gates and gates.get("gates"):
+    if gates and (gates.get("gates") or gates.get("matches")) and gates.get("interval"):
         lines += ["", "## Inspection gates", "",
                   f"{gates['passed']} of {gates['scenarios']} fresh assemblies made of accepted "
                   f"parts pass: {_pct(gates['pass_fraction'])} (interval "
                   f"{_pct(gates['interval'][0])} to {_pct(gates['interval'][1])}).", "",
-                  "| Dimension | Accept from | to |", "|---|---|---|"]
+                  ]
+        if gates["gates"]:
+            lines += ["| Dimension | Accept from | to | Gauge, U (k = 2) |", "|---|---|---|---|"]
         lines += [f"| {g['tolerance']} | " + " | ".join(
-            "no limit" if g[k] is None else f"{g[k]:g}" for k in ("low", "high")) + " |"
-            for g in gates["gates"]]
+            "no limit" if g[k] is None else f"{g[k]:g}" for k in ("low", "high"))
+            + f" | {g.get('uncertainty') or 'exact'} |" for g in gates["gates"]]
+        lines += [f"\nParts are sorted by {m['tolerances'][0]} and {m['tolerances'][1]} into "
+                  f"{m['classes']} classes and mated large with "
+                  f"{'small' if m['opposed'] else 'large'}."
+                  for m in gates.get("matches") or []]
     lines += ["", "## Manufacturing inputs", "",
               "| Tolerance | Nominal | Limits | Unit | Distribution | Confidence |",
               "|---|---|---|---|---|---|"]

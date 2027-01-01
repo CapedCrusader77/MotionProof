@@ -9,8 +9,12 @@ uv run mypy motionproof
 ```
 
 ```bash
-uv run pytest
+uv run pytest -n auto --dist loadfile
 ```
+
+`-n auto` uses every core, `--dist loadfile` keeps the tests of a file together, since some build on the ones
+before them. On four cores the suite takes 2 to 3 minutes instead of 9. Without the options it runs one test
+at a time.
 
 ```bash
 cd frontend && npm run typecheck && npm run build && npm run e2e
