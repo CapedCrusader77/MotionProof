@@ -158,6 +158,15 @@ def test_correlated_dimensions_are_named(tmp_path: Path, spec) -> None:
     assert not behind_gates(exp, both)["notes"]
 
 
+def test_a_dimension_held_at_one_value_is_shown_with_it(tmp_path: Path, spec) -> None:
+    exp = made_up(tmp_path, np.random.default_rng(0).random((12, 2)), ["x", "y"],
+                  np.ones(12, dtype=bool), spec)
+    exp.manifest["config"]["fixed"] = {"x": 0.25}
+    exp = Experiment(tmp_path, exp.manifest)
+    values = population.columns(exp, values=True)["values"]
+    assert values["x"] == [0.25] * 12 and len(set(values["y"])) == 12
+
+
 def test_columns_hold_every_scenario(tmp_path: Path, spec) -> None:
     design = np.random.default_rng(0).random((12, 2))
     ok = design[:, 0] <= 0.5

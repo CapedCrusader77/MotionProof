@@ -53,7 +53,7 @@ function FromCapability({ t, onChange }: { t: Tolerance; onChange: (mean: number
     <details className="fold wide"><summary>From Cp and Cpk</summary><div className="form three">
       <Field label="Cp"><Num value={cp} min={0} step={0.01} onChange={setCp} /></Field><Field label="Cpk"><Num value={cpk} step={0.01} onChange={setCpk} /></Field>
       <Field label="Mean lies"><select value={high ? "high" : "low"} disabled={cp === cpk} onChange={(e) => setHigh(e.target.value === "high")}><option value="low">low</option><option value="high">high</option></select></Field>
-      <p className="small muted wide">{Number.isFinite(cp) && Number.isFinite(cpk) && cpk > cp ? "Cpk cannot be larger than Cp." : "The spread is the width of the zone over 6 Cp. Cpk says how far the mean lies off the middle, not to which side."}</p>
+      <p className="small muted wide">{Number.isFinite(cp) && Number.isFinite(cpk) && cpk > cp ? "Cpk cannot be larger than Cp." : "The spread is the width of the zone over 6 Cp. Cpk says how far the mean lies off the middle, not to which side. The distribution becomes normal and is not cut, because the indices count the parts outside the limits."}</p>
       <div className="wide"><button className="btn small" disabled={!ok} onClick={() => onChange(Number((t.nominal + (t.lower + t.upper) / 2 + (high ? 1 : -1) * (1 - cpk / cp) * width / 2).toPrecision(9)), Number((width / (6 * cp)).toPrecision(6)))}>Take them</button></div></div></details>);
 }
 
@@ -330,7 +330,7 @@ export function TolerancesScreen() {
                   <Field label="Type" wide><select value={draft.distribution.type} onChange={(e) => patch({ distribution: defaultDistribution(e.target.value as Distribution["type"], draft) })}>
                     {["uniform", "normal", "truncated_normal", "lognormal", "discrete", "empirical"].map((t) => <option key={t} value={t}>{words(t)}</option>)}</select></Field>
                   <DistributionEditor d={draft.distribution} onChange={(d) => patch({ distribution: d })} />
-                  {(draft.distribution.type === "normal" || draft.distribution.type === "truncated_normal") && <FromCapability key={draft.id} t={draft} onChange={(mean, std) => patch({ distribution: { ...draft.distribution, mean, std } as Distribution })} />}
+                  {(draft.distribution.type === "normal" || draft.distribution.type === "truncated_normal") && <FromCapability key={draft.id} t={draft} onChange={(mean, std) => patch({ distribution: { type: "normal", mean, std } })} />}
                 </div>
                 {rev && !isNew && <div style={{ marginTop: 10 }}><Density x={rev.curve.x} y={rev.curve.density} lower={rev.lower_limit} upper={rev.upper_limit} design={rev.design_value} unit={unitText(draft.unit)} name={draft.id} />
                   <dl className="kv"><dt>Outside the limits</dt><dd>{pct(rev.fraction_out_of_spec, 2)}</dd><dt>Mean, standard deviation</dt><dd>{fmt(rev.mean, 6)}, {fmt(rev.std, 3)}</dd>

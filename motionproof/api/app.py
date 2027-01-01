@@ -183,7 +183,7 @@ class ReplayIn(_Body):
 
 class OptimiseIn(_Body):
     kind: Literal["worst_case", "minimise", "allocation", "sobol", "one_at_a_time", "comparison",
-                  "procurement", "gates", "budget"]
+                  "procurement", "gates", "budget", "closer"]
     metric: str | None = None
     direction: Literal["maximise", "minimise"] = "maximise"
     algorithm: worst_case.Algorithm = "differential_evolution"
@@ -932,7 +932,7 @@ def create_app(home: str | Path | None = None) -> FastAPI:
             raise ValueError(f"{body.kind} needs a metric")
         if body.kind == "allocation" and body.allocation is None:
             raise ValueError("allocation needs an allocation configuration")
-        if body.kind == "comparison" and not body.variants:
+        if body.kind in ("comparison", "closer") and not body.variants:
             raise ValueError("comparison needs at least one variant")
         if body.kind == "gates" and not body.gates and not body.matches:
             raise ValueError("a verification needs at least one gate or one pair of matched "
@@ -1009,8 +1009,12 @@ def create_app(home: str | Path | None = None) -> FastAPI:
                 out = population.verify(exp, body.gates or [], body.samples, body.seed,
                                         body.matches, progress=progress, cancel=cancel)
             else:
-                out = alloc.compare_specs(model, cfg, body.variants or {}, body.samples,
-                                               body.seed)
+                # a check of closer zones must not meet the assemblies it was judged on
+                seed = body.seed + (cfg.sampling.seed + 104_729 if body.kind == "closer" else 0)
+                out = alloc.compare_specs(model, cfg, body.variants or {}, body.samples, seed,
+                                          progress, cancel)
+                if out.get("status") == "cancelled":
+                    return {"kind": body.kind, "status": "cancelled"}
             write_atomic(exp.directory / f"{body.kind}.json", json.dumps(out, default=float))
             return {"kind": body.kind, "status": out.get("status", "completed")}
         return jobs.submit(body.kind, experiment_id, work)
@@ -1018,7 +1022,7 @@ def create_app(home: str | Path | None = None) -> FastAPI:
     @app.get(f"{API}/experiments/{{experiment_id}}/analyses/{{name}}")
     def experiment_analysis_file(experiment_id: str, name: str) -> Any:
         if name not in ("worst_case", "minimise", "allocation", "sobol", "one_at_a_time",
-                        "comparison", "procurement", "gates", "budget"):
+                        "comparison", "procurement", "gates", "budget", "closer"):
             raise NotFound(f"unknown analysis {name!r}")
         path = experiment(experiment_id).directory / f"{name}.json"
         job_state = jobs.latest(experiment_id, name)

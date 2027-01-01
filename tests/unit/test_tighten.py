@@ -72,6 +72,31 @@ def test_correlated_and_cut_distributions_against_new_draws(tmp_path: Path) -> N
     assert out["interval"][0] < truth < out["interval"][1]
 
 
+def test_a_partner_that_is_lognormal_or_discrete(tmp_path: Path) -> None:
+    """The partner of a closed dimension is not closed itself, but its place in its distribution
+    belongs to the weight. A discrete value stands for a range of places, so that is refused."""
+    log = {"type": "lognormal", "mu": -1.0, "sigma": 0.5}
+    tied = {"correlations": [{"parameters": ["x", "y"], "coefficient": 0.8, "basis": "assumed"}]}
+    spec = spec_of(tolerance("x", 0.0, 1.0), tolerance("y", 0.0, 2.0, log), **tied)
+
+    def good(v: np.ndarray) -> np.ndarray:
+        return np.asarray(v[:, 1] + v[:, 0] <= 0.9)
+    x = drawn(spec, 60_000, 8)
+    out = tighter(made_up(tmp_path, x, ["x", "y"], good(x), spec), {"x": 0.5})
+    truth = good(drawn(spec, 400_000, 9, {"x": 0.5})).mean()
+    assert abs(truth - out["without"]["pass_fraction"]) > 0.01
+    assert out["interval"][0] < truth < out["interval"][1]
+    assert out["pass_fraction"] == pytest.approx(truth, abs=0.01)
+    steps = spec_of(tolerance("x", 0.0, 1.0), tolerance("z", 0.0, 1.0),
+                    tolerance("y", 0.0, 1.0, {"type": "discrete", "values": [0.2, 0.8]}), **tied)
+    (tmp_path / "d").mkdir()
+    v = drawn(steps, 200, 10)
+    exp = made_up(tmp_path / "d", v, ["x", "z", "y"], v[:, 0] < 0.7, steps)
+    with pytest.raises(ExperimentError, match="correlated with a discrete"):
+        tighter(exp, {"x": 0.5})
+    assert [r["tolerance"] for r in rank(exp)["tolerances"]] == ["z"]
+
+
 def test_the_intervals_keep_their_promise(tmp_path: Path) -> None:
     """300 experiments of 150 assemblies: the true pass rate, 90 %, and the true gain of closing
     the zone to 80 %, from 70 to 75 %, lie inside the intervals about as often as they say."""

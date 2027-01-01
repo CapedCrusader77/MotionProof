@@ -1177,8 +1177,11 @@ def experiment_judge(
         metric, found, value = (p.strip() for p in text.partition(op))
         if not found:
             fail(f"--require {text!r}: use METRIC<=VALUE or METRIC>=VALUE")
-        wanted[metric] = Constraint.model_validate(
-            {"name": metric, "metric": metric, "op": op, "limit": float(value)})
+        key, n = metric, 2
+        while key in wanted:  # one more requirement, never another in its place
+            key, n = f"{metric} {n}", n + 1
+        wanted[key] = Constraint.model_validate(
+            {"name": key, "metric": metric, "op": op, "limit": float(value)})
     eid, directory = store.new_experiment_dir(row["project_id"])
     title = name or f"{row['name']}, other requirements"
     new = exp.judged_by(list(wanted.values()), directory, eid, title)

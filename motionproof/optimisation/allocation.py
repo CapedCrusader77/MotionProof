@@ -233,16 +233,25 @@ def allocate(model: MechanicalModel, experiment: ExperimentConfig, config: Alloc
 
 def compare_specs(model: MechanicalModel, experiment: ExperimentConfig,
                   variants: dict[str, dict[str, float]], samples: int = 100,
-                  seed: int = 0) -> dict[str, Any]:
-    """Evaluate several tolerance-scale variants with common random numbers."""
-    rows = {}
+                  seed: int = 0, progress: Callable[[dict[str, Any]], None] | None = None,
+                  cancel: threading.Event | None = None) -> dict[str, Any]:
+    """Evaluate several tolerance-scale variants with common random numbers. One that is stopped
+    has no result: the variants would not have the same assemblies."""
+    rows: dict[str, Any] = {}
     metrics: set[str] = set()
     for name, scales in variants.items():
         vm = MechanicalModel(scaled_spec(model.spec, scales), model.directory)
         space = VariableSpace.from_model(vm.spec, experiment.operating)
         design = space.design("monte_carlo", samples, seed)
-        res = [evaluate_scenario(vm, experiment, dict(zip(space.names, r.tolist(), strict=True)))
-               for r in design.values]
+        res = []
+        for r in design.values:
+            if cancel is not None and cancel.is_set():
+                return {"status": "cancelled"}
+            res.append(evaluate_scenario(vm, experiment,
+                                         dict(zip(space.names, r.tolist(), strict=True))))
+            if progress is not None:
+                progress({"done": len(rows) * samples + len(res),
+                          "total": len(variants) * samples})
         valid = [r for r in res if r["valid"]]
         passed = sum(r["passed"] for r in valid)
         keys = sorted(set.intersection(*(set(r["metrics"]) for r in valid))) if valid else []

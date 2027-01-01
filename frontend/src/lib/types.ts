@@ -246,7 +246,7 @@ export interface Tighter extends Weighted {
   scales: Dict; scenarios: number; without: Weighted; notes: string[];
   requirements: (Constraint & { before: Weighted; after: Weighted; quantile: number; value_before: number | null; value_after: number | null })[];
 }
-export interface TighterRank { factor: number; without: number; scenarios: number; tolerances: { tolerance: string; gain: number; interval: [number, number]; pass_fraction: number; /** also when it is counted how many were tried */ sure: boolean }[] }
+export interface TighterRank { factor: number; without: number; scenarios: number; tolerances: { tolerance: string; component: string; unit: string; width: number; gain: number; interval: [number, number]; pass_fraction: number; /** also when it is counted how many were tried */ sure: boolean }[] }
 export interface BatchForecast {
   size: number; of: number; passed: number; expected_failures: number; failures: [number, number]; all_good: number;
   distribution: { failures: number[]; step: number; probability: number[] }; good?: number; to_build?: number | null;

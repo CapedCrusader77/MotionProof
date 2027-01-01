@@ -29,6 +29,7 @@ from scipy.special import ndtri
 
 from motionproof.core.schema import (
     Distribution,
+    LogNormal,
     MechanicalModelSpec,
     Normal,
     TruncatedNormal,
@@ -63,6 +64,8 @@ def _score(d: Distribution, x: Arr) -> Arr:
         u = (x - d.low) / (d.high - d.low)
     elif isinstance(d, Normal):
         return (x - d.mean) / d.std
+    elif isinstance(d, LogNormal):
+        return (np.log(x) - d.mu) / d.sigma
     elif isinstance(d, TruncatedNormal):
         a, b = (d.low - d.mean) / d.std, (d.high - d.mean) / d.std
         u = stats.truncnorm.cdf(x, a, b, d.mean, d.std)
@@ -94,11 +97,27 @@ class _Population:
             at = [space.names.index(n) for n in order]
             self.order = order
             self.pull = np.linalg.inv(space.correlation[np.ix_(at, at)]) - np.eye(len(at))
+            # a discrete or measured value stands for a range of scores, so its own is not known
+            self.unknown = {space.names[i] for i in at if not isinstance(
+                space.variables[i].distribution, Uniform | Normal | TruncatedNormal | LogNormal)}
             self.scores = np.column_stack([
-                _score(v.distribution, self.x[:, i]) if isinstance(
-                    v.distribution, Uniform | Normal | TruncatedNormal) else np.zeros(len(self.x))
-                for i, v in ((space.names.index(n), space.variables[space.names.index(n)])
-                             for n in order)])
+                np.zeros(len(self.x)) if space.names[i] in self.unknown
+                else _score(space.variables[i].distribution, self.x[:, i]) for i in at])
+
+    def _judged(self, t: str) -> bool:
+        """Whether the weight of closing this zone is known: not when the dimension hangs together
+        with one whose place in its distribution cannot be told from its value."""
+        if t not in self.tied or not self.unknown:
+            return True
+        reached, waiting = {t}, [t]
+        while waiting:
+            i = self.order.index(waiting.pop())
+            for j in np.flatnonzero(np.abs(self.pull[i]) > 1e-12):
+                n = self.order[int(j)]
+                if n not in reached:
+                    reached.add(n)
+                    waiting.append(n)
+        return not reached & self.unknown
 
     def may_change(self) -> list[str]:
         """The tolerances that vary here and whose distribution has a width to close."""
@@ -107,7 +126,7 @@ class _Population:
             if t.id in self.exp.config.fixed or not isinstance(
                     t.distribution, Uniform | Normal | TruncatedNormal):
                 continue
-            if np.ptp(self.x[:, self.exp.names.index(t.id)]) > 0:
+            if np.ptp(self.x[:, self.exp.names.index(t.id)]) > 0 and self._judged(t.id):
                 out.append(t.id)
         return out
 
@@ -154,7 +173,8 @@ def tighter(exp: Experiment, scales: dict[str, float], confidence: float = 0.95)
     can = pop.may_change()
     for t, k in scales.items():
         if t not in can:
-            raise ExperimentError(f"{t!r} has no width that could be closed in this experiment")
+            raise ExperimentError(f"{t!r} has no width that could be closed in this experiment, or "
+                                  "it is correlated with a discrete or measured dimension")
         if not 0.01 <= k <= 1.0:
             raise ExperimentError(f"{t!r}: a share of 1 to 100 % of today's width can be judged; "
                                   "nothing was simulated outside today's zones")
@@ -204,9 +224,12 @@ def rank(exp: Experiment, factor: float = 0.8, confidence: float = 0.95) -> dict
         p1 = float((w * y).mean())
         pull = w * (y - p1) - (y - p0)
         se = float(np.std(pull, ddof=1)) / math.sqrt(n) if n > 1 else math.inf
-        rows.append({"tolerance": t, "gain": p1 - p0, "interval": [p1 - p0 - z * se,
-                                                                  p1 - p0 + z * se],
-                     "pass_fraction": p1, "sure": abs(p1 - p0) > strict * se > 0})
+        spec = pop.spec.tolerance(t)
+        rows.append({"tolerance": t, "component": spec.component, "unit": spec.unit,
+                     "width": spec.upper - spec.lower, "gain": p1 - p0,
+                     "interval": [p1 - p0 - z * se, p1 - p0 + z * se],
+                     "pass_fraction": p1,
+                     "sure": abs(p1 - p0) > strict * se > 0})
     rows.sort(key=lambda r: -r["gain"])
     return {"factor": factor, "without": p0, "scenarios": n, "tolerances": rows,
             "confidence": confidence,

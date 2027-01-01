@@ -86,7 +86,9 @@ def columns(exp: Experiment, metrics: list[str] | None = None, values: bool = Fa
     }
     if values:
         design = np.array([exp.manifest["design"]["values"][r["index"]] for r in rows])
-        out["values"] = {n: _clean(design[:, i].tolist()) if len(rows) else []
+        pinned = exp.config.fixed  # drawn all the same, but every assembly was built with this
+        out["values"] = {n: [pinned[n]] * len(rows) if n in pinned else
+                         _clean(design[:, i].tolist()) if len(rows) else []
                          for i, n in enumerate(exp.names)}
     return out
 

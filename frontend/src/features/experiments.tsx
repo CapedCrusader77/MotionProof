@@ -51,6 +51,7 @@ export function BuilderScreen() {
   const [volt, setVolt] = useState<Range | null>(null);
   const [warm, setWarm] = useState<Range | null>(null);
   const [constraints, setConstraints] = useState<Constraint[]>([]);
+  const [fixed, setFixed] = useState<Record<string, number>>({});
   const [probe, setProbe] = useState<{ metrics: Record<string, number>; seconds: number } | null>(null);
   const [probing, setProbing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -69,6 +70,9 @@ export function BuilderScreen() {
       setPayload(span("payload_mass")); setSpeed(span("speed_scale")); setVolt(span("supply_voltage_scale")); setWarm(span("temperature_change"));
       const lost = Object.entries(c.operating).filter(([k]) => !span(k)).map(([k]) => plainName(k));
       if (lost.length) notify("info", `Set ${lost.join(" and ")} yourself: here it varies evenly between two values, in that experiment it does not.`);
+      const held = Object.entries(c.fixed ?? {}).filter(([t]) => model.data!.spec.tolerances.some((x) => x.id === t));
+      setFixed(Object.fromEntries(held));
+      if (s.replicates > 1 && !["latin_hypercube", "sobol"].includes(s.method)) notify("info", `That experiment has ${s.replicates} replicates of ${s.samples} assemblies; this one has one.`);
       setConstraints(c.constraints); setName(nextName(e.name, (others.data ?? []).map((x) => x.name))); setTemplate(null);
     }, (e: Error) => { if (live) { notify("error", e.message); setTemplate(null); } });
     return () => { live = false; };
@@ -111,7 +115,7 @@ export function BuilderScreen() {
   if (warm && !(warm[1] > warm[0])) problems.push("The temperature must go to a larger value.");
 
   const config: ExperimentConfig | null = task ? {
-    name: name.trim(), task, sampling: { method, samples, seed, replicates: spread ? replicates : 1 }, operating, constraints } : null;
+    name: name.trim(), task, sampling: { method, samples, seed, replicates: spread ? replicates : 1 }, operating, constraints, ...(Object.keys(fixed).length ? { fixed } : {}) } : null;
   const launch = async () => {
     if (!config) return;
     setBusy(true);
@@ -171,6 +175,7 @@ export function BuilderScreen() {
         </Panel>}
         <Panel title="What varies">
           <p>{tols.length === 0 ? <>No tolerance is defined. <button className="linkish" onClick={() => go("tolerances")}>Define them</button></> : <>{tols.length} dimensions, as set under <button className="linkish" onClick={() => go("tolerances")}>Tolerances</button>{assumed > 0 && <span className="muted">; {assumed === tols.length ? "all of them" : assumed} <span style={{ display: "inline-flex", verticalAlign: "-2px" }}><Basis value="assumed" /></span></span>}.</>}</p>
+          {Object.keys(fixed).length > 0 && <p style={{ marginTop: 6 }}>Held at one value: {Object.entries(fixed).map(([t, v], i) => <span key={t}>{i > 0 && ", "}{plainName(t)} at {fmt(v, 6)} <button className="linkish" onClick={() => setFixed(Object.fromEntries(Object.entries(fixed).filter(([k]) => k !== t)))}>let it vary</button></span>)}.</p>}
           <div className="col" style={{ gap: 8, marginTop: 12 }}>
             <Varies label="Payload" unit="kg" range={payload} onChange={setPayload} start={[0, 0.5]} min={0} />
             <Varies label="Speed of the move, as a factor" range={speed} onChange={setSpeed} start={[0.8, 1.2]} min={0.01} />

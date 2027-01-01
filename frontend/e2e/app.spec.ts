@@ -738,6 +738,7 @@ test("limits come from an ISO class and the spread from Cp and Cpk", async ({ pa
   await page.getByRole("button", { name: "Take them" }).click();
   await expect(page.getByLabel("Mean", { exact: true })).toHaveValue("8.007"); // 5.5 + (1 - 1 / 1.5) 4.5 um
   await expect(page.getByLabel("Standard deviation")).toHaveValue("0.001");
+  await expect(page.getByLabel("Lower truncation")).toHaveCount(0); // the indices speak of parts outside the limits
   await page.getByLabel(/^ISO class/).fill("k99");
   await page.keyboard.press("Enter");
   await expect(page.getByText(/There is no grade 99/)).toBeVisible();

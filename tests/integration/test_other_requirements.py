@@ -101,5 +101,30 @@ def test_through_the_api_and_the_command_line(tmp_path: Path) -> None:
     assert said.exit_code == 0 and "the 40 assemblies of" in said.output, said.output
     assert run("judge", eid, "--limit", "nothing=1.0").exit_code == 2
     assert run("judge", eid, "--drop", "direction").exit_code == 0
+    both = run("judge", eid, "--require", "lost_motion>=0", "--require", "lost_motion<=0.0001",
+               "--require", "direction_error_ee<=1")
+    assert "lost_motion 2" in both.output and "0 passed" in both.output  # both of them count
+
+    # fresh assemblies for closer zones: others than the stored ones, beside a comparison
+    def analysis(kind: str, **more: Any) -> Any:
+        job = client.post(f"{API}/experiments/{eid}/optimise", json={
+            "kind": kind, "samples": 40, "variants": {"current": {}, "v": {"output_friction": 0.5}}}
+            | more).json()
+        while (now := client.get(f"{API}/jobs/{job['id']}").json())["status"] in (
+                "queued", "running"):
+            if more.get("budget") == 11:  # a mark for: stop it
+                client.post(f"{API}/jobs/{job['id']}/cancel")
+            time.sleep(0.02)
+        return now, client.get(f"{API}/experiments/{eid}/analyses/{kind}").json().get("result")
+    _, compared = analysis("comparison", seed=5)
+    done, fresh = analysis("closer")
+    assert done["progress"] == {"done": 80, "total": 80}
+    stored = client.get(f"{API}/experiments/{eid}").json()["summary"]["scenarios"]["passed"]
+    assert compared["variants"]["current"]["passed"] == stored  # the seed of the experiment
+    assert fresh["seed"] != 5 and fresh["variants"]["current"]["metrics"] != compared[
+        "variants"]["current"]["metrics"]
+    assert client.get(f"{API}/experiments/{eid}/analyses/comparison").json()["result"] == compared
+    stopped, after = analysis("closer", samples=5000, budget=11)
+    assert stopped["status"] == "cancelled" and after == fresh
     assert "one zone closed to 80%" in run("tighter", eid).output
     assert "would pass" in run("tighter", eid, "--scale", "output_friction=0.6").output

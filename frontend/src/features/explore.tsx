@@ -56,7 +56,7 @@ function Explore({ id, a }: { id: string; a: Analysis }) {
   const limit = y.startsWith("m:") ? cons.find((c) => c.metric === y.slice(2)) : undefined;
   const choose = (label: string, value: Axis | null, set: (k: Axis) => void) => (
     <label className="row center" style={{ gap: 8 }}><span className="muted">{label}</span><select value={value ?? ""} style={{ width: 270 }} aria-label={`What goes ${label}`} onChange={(e) => { set(e.target.value); setPicked(null); }}>
-      <optgroup label="Dimensions and conditions">{a.variables.map((v) => <option key={v} value={`d:${v}`}>{nameOf(v)}</option>)}</optgroup>
+      <optgroup label="Dimensions and conditions">{a.variables.filter((v) => !(v in (exp.data?.manifest.config.fixed ?? {}))).map((v) => <option key={v} value={`d:${v}`}>{nameOf(v)}</option>)}</optgroup>
       <optgroup label="Results">{a.metrics.map((m) => <option key={m} value={`m:${m}`}>{cap(metricLabel(m)) as string}</option>)}</optgroup></select></label>);
   return (
     <Screen title={x ? `${cap(plain(y)) as string} against ${plain(x)}` : "Explore"} about={x && points.length > 3 ? <>{Math.abs(rho) < reach ? "No trend that the number of assemblies would show" : `${cap(plain(y)) as string} ${rho > 0 ? "rises" : "falls"} with ${plain(x)}`}: rank correlation {signed(rho, 2)} over {points.length.toLocaleString("en-GB")} assemblies. A trend is a hint, not a cause.</> : "Any dimension or result against any other."}
