@@ -158,7 +158,8 @@ def test_a_stepper_is_as_warm_at_rest_as_at_work(tmp_path: Path) -> None:
 
 def test_models_without_the_new_data_keep_their_fingerprint(tmp_path: Path) -> None:
     """Stored experiments compare it; it was recorded before the thermal data existed."""
-    (tmp_path / "single.xml").write_text(SINGLE_XML, encoding="utf-8")
+    # the file is part of the fingerprint: the same bytes on every system, not Windows line ends
+    (tmp_path / "single.xml").write_bytes(SINGLE_XML.encode())
     plain = MechanicalModel.from_dict(single_joint_dict(), tmp_path)
     assert plain.fingerprint == "3cf458d546337490"
 

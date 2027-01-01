@@ -123,7 +123,7 @@ def test_what_must_not_be_read(packed: tuple[Store, str, Path], tmp_path: Path) 
     link = zipfile.ZipInfo("models/MDL_001/geometry/link.stl")
     link.external_attr = 0o120777 << 16
     outside = "outside"
-    mesh = f'<mujoco><asset><mesh name="m" file="{secret}"/></asset></mujoco>'
+    mesh = f'<mujoco><asset><mesh name="m" file="{secret.as_posix()}"/></asset></mujoco>'
     up = '<mujoco><include file="../../../../secret.xml"/></mujoco>'
     folder = '<mujoco><compiler meshdir="/etc"/></mujoco>'
     entity = '<!DOCTYPE a [<!ENTITY e SYSTEM "file:///etc/passwd">]><mujoco>&e;</mujoco>'
@@ -135,11 +135,11 @@ def test_what_must_not_be_read(packed: tuple[Store, str, Path], tmp_path: Path) 
         (outside, same, {"../evil.txt": b"x"}),
         (outside, same, {"/tmp/evil.txt": b"x"}),
         (outside, same, {"models/MDL_001/../../../evil.txt": b"x"}),
-        (outside, same, {"models\\evil.txt": b"x"}),
+        (outside, same, {"models\\..\\..\\evil.txt": b"x"}),
         (outside, xml(mesh), {}), (outside, xml(up), {}), (outside, xml(folder), {}),
         ("entities", xml(entity), {}),
         (outside, swap("MDL_001/geometry/inventory.json", '"mesh": "meshes/housing.stl"',
-                       f'"mesh": "{secret}"'), {}),
+                       f'"mesh": "{secret.as_posix()}"'), {}),
         (outside, lambda n, d: d.replace(b"kind: reference_design",
                                          b"kind: mjcf\n  file: ../../x.xml")
          if n.endswith("model.yaml") else d, {}),
@@ -223,6 +223,8 @@ def test_a_model_made_by_hand_takes_along_what_it_refers_to(tmp_path: Path) -> N
     mine = by_hand(tmp_path / "arm")
     store.register_model("MDL_009", pid, "arm", "mjcf", True, mine)
     archive.write(store, pid, tmp_path / "p.zip")
+    with zipfile.ZipFile(tmp_path / "p.zip") as z:
+        assert len(z.namelist()) == len(set(z.namelist()))
     row = archive.read(store, tmp_path / "p.zip")
     (copy,) = store.models(row["id"])
     model = services.load_model(store, copy["id"])

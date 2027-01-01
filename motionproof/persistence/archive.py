@@ -94,6 +94,7 @@ def _belonging(home: Path, main: Path) -> list[Path]:
         if not at:
             raise ArchiveError(f"{main.name} refers to {value!r}, which was not found")
         found += [p for p in at if p not in found]
+    found = list(dict.fromkeys(found))  # one file may be named by several ways
     for p in found:
         if not p.resolve().is_relative_to(home.resolve()):
             raise ArchiveError(f"{main.name} refers to {p}, which lies outside the folder of the "
